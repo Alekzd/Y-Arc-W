@@ -14,6 +14,7 @@ import {
   openTab,
   overlay,
   overlayKind,
+  pageWithUrl,
   sidebar,
   space,
   state,
@@ -549,4 +550,22 @@ test('Remove in Settings uninstalls an extension once the question is confirmed,
   expect(Object.values((await state()).extensions).flat().map((extension) => extension.id)).not.toContain(id)
   await expect.poll(pinsInFront).not.toContain(id)
   await expect(actionButton(ui, id)).toHaveCount(0)
+})
+
+test('Options in Settings opens an extension’s options page in a tab, beside its whole name with the id in its tooltip, and an extension without one has no such button', async () => {
+  const id = await installExtension({ 'manifest.json': { manifest_version: 3, name: 'configurable download manager', version: '1.0', options_ui: { page: 'options.html' } }, 'options.html': 'its options' })
+  await installExtension({ 'manifest.json': { manifest_version: 3, name: 'plain', version: '1.0' } })
+  await dispatch({ type: 'overlay', mode: { kind: 'settings', section: 'extensions' } })
+  const settings = await overlay()
+  await expect(settings.locator('.set-ext', { hasText: 'plain' }).getByRole('button', { name: 'Remove' })).toBeVisible()
+  await expect(settings.locator('.set-ext', { hasText: 'plain' }).getByRole('button', { name: 'Options' })).toHaveCount(0)
+
+  const configurable = settings.locator('.set-ext', { hasText: 'configurable' })
+  expect(await configurable.locator('.set-row-title').evaluate((title) => title.scrollWidth <= title.clientWidth)).toBe(true)
+  await expect(configurable.locator('.set-ext-id')).toHaveAttribute('title', `configurable download manager\n${id}`)
+
+  await configurable.getByRole('button', { name: 'Options' }).click()
+
+  await expect((await pageWithUrl(`chrome-extension://${id}/options.html`)).locator('body')).toHaveText('its options')
+  await expect.poll(overlayKind).toBe('none')
 })

@@ -144,6 +144,7 @@ export type Action =
   | { type: 'appMenu'; x: number; y: number }
   | { type: 'extensionsStore' }
   | { type: 'removeExtension'; profileId: ID; id: string }
+  | { type: 'extensionOptions'; profileId: ID; id: string }
   | { type: 'adblockToggleSite'; id?: ID }
   /** `anchor`: the shield, in the coordinates of the view that sent it. */
   | { type: 'adblockPopover'; anchor: Rect }

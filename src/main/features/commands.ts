@@ -742,6 +742,13 @@ export async function dispatch(browser: Browser, action: Action): Promise<void> 
       browser.setOverlay({ kind: 'none' }, false)
       browser.tabs.newTab('https://chromewebstore.google.com/category/extensions')
       return
+    case 'extensionOptions': {
+      const optionsUrl = browser.extensionList[action.profileId]?.find((extension) => extension.id === action.id)?.optionsUrl
+      if (!optionsUrl) return
+      browser.setOverlay({ kind: 'none' }, false)
+      browser.tabs.newTab(optionsUrl)
+      return
+    }
     case 'removeExtension':
       return browser.extensions.remove(action.profileId, action.id)
     case 'bend':

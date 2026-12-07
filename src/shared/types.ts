@@ -316,6 +316,7 @@ export interface ExtensionInfo {
   id: string
   name: string
   icon?: string
+  optionsUrl?: string
 }
 
 export interface AppState extends PersistedState {

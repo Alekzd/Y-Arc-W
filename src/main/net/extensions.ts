@@ -1,4 +1,4 @@
-import { MenuItem, screen, session, type BaseWindow, type BrowserWindow, type ContextMenuParams, type Menu, type Point, type Rectangle, type Session, type WebContents } from 'electron'
+import { MenuItem, screen, session, type BaseWindow, type BrowserWindow, type ContextMenuParams, type Extension, type Menu, type Point, type Rectangle, type Session, type WebContents } from 'electron'
 import { ElectronChromeExtensions } from 'electron-chrome-extensions'
 import { installChromeWebStore, uninstallExtension, updateExtensions } from 'electron-chrome-web-store'
 import { readdirSync } from 'node:fs'
@@ -167,7 +167,7 @@ export class Extensions {
       b.extensionList[rt.id] = rt.session.extensions
         .getAllExtensions()
         .filter((extension) => extension.id !== unloadedId)
-        .map((extension) => ({ id: extension.id, name: extension.name }))
+        .map((extension) => ({ id: extension.id, name: extension.name, optionsUrl: optionsUrl(extension) }))
       this.syncUpdateTimers(rt.id)
       b.emitSoon()
     }
@@ -263,6 +263,11 @@ export class Extensions {
   contextMenuItems(tab: LiveTab, params: ContextMenuParams): MenuItem[] {
     return this.byProfile.get(tab.profileId)?.library.getContextMenuItems(tab.wc, params) ?? []
   }
+}
+
+function optionsUrl(extension: Extension): string | undefined {
+  const page = extension.manifest.options_ui?.page || extension.manifest.options_page
+  return typeof page === 'string' && URL.canParse(page, extension.url) ? new URL(page, extension.url).href : undefined
 }
 
 /** The ids in a profile's Extensions folder (`<id>/<version>/`), read without loading any. */
