@@ -19,6 +19,7 @@ import { uiView, uiWindow } from './ui-view'
 import { startNativeWindowsDrag, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE } from './win32-drag'
 
 export const PAD = 8
+export const DARK_WINDOW_BG = '#09090b'
 
 const mac = process.platform === 'darwin'
 export const TRAFFIC_LIGHTS = { x: 13, y: 16 }
@@ -92,7 +93,7 @@ export class MainWindow {
       options.visualEffectState = 'active'
       options.backgroundColor = '#00000000'
     } else {
-      options.backgroundColor = nativeTheme.shouldUseDarkColors ? '#09090b' : '#e9e7f3'
+      options.backgroundColor = nativeTheme.shouldUseDarkColors ? DARK_WINDOW_BG : '#e9e7f3'
       this.captionDark = nativeTheme.shouldUseDarkColors
       options.titleBarOverlay = { color: '#00000000', symbolColor: captionSymbols(this.captionDark), height: CAPTION_H }
     }

@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { PinnedFolder } from '../../src/shared/types'
 import {
+  activeTabId,
   answerSaveDialogWith,
   app,
   base,
@@ -277,4 +278,47 @@ test('a pinned tab (root and inside a folder) unloads on close (-) then deletes 
   await expect.poll(async () => (await space()).today.map((tab) => tab.url)).toContain(`${base}/pinned-nested`)
   await dispatch({ type: 'reopenClosed' })
   await expect.poll(async () => (await space()).today.map((tab) => tab.url)).toContain(`${base}/pinned-root`)
+})
+
+const pageColorAt = (tabId: string) => () =>
+  app.evaluate(async (_electron, targetId) => {
+    const tab = (globalThis as any).arcBrowser.live.get(targetId)
+    if (!tab) return 'no tab'
+    try {
+      const image = await tab.wc.capturePage({ x: 250, y: 250, width: 4, height: 4 })
+      const bitmap = image.toBitmap()
+      return [bitmap[2], bitmap[1], bitmap[0]]
+    } catch (error) {
+      return String(error)
+    }
+  }, tabId)
+
+test('in dark mode, a page with no background of its own still paints white', async () => {
+  await dispatch({ type: 'settings', patch: { theme: 'dark' } })
+  const id = await openTab('/dark-plain')
+  await expect.poll(pageColorAt(id)).toEqual([255, 255, 255])
+})
+
+test('in dark mode, a site-opened blank popup written with document.write paints white', async () => {
+  await dispatch({ type: 'settings', patch: { theme: 'dark' } })
+  const openerId = await openTab('/dark-opener')
+  const page = await pageWithUrl('/dark-opener')
+  await page.evaluate(() => {
+    const popup = window.open('')
+    if (!popup) throw new Error('popup blocked')
+    popup.document.write('<body>written</body>')
+    popup.document.close()
+  })
+  await expect.poll(activeTabId).not.toBe(openerId)
+  const popupId = await activeTabId()
+  await expect.poll(pageColorAt(popupId)).toEqual([255, 255, 255])
+})
+
+test('in dark mode, an unstyled page that is still loading already shows white', async () => {
+  await dispatch({ type: 'settings', patch: { theme: 'dark' } })
+  await dispatch({ type: 'open', url: `${base}/streaming-unstyled`, where: 'tab' })
+  const id = await activeTabId()
+  await expect.poll(async () => (await state()).live[id]?.title).toBe('Streaming')
+  await expect.poll(pageColorAt(id)).toEqual([255, 255, 255])
+  expect((await state()).live[id]?.loading).toBe(true)
 })
