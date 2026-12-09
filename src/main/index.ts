@@ -19,6 +19,9 @@ if (app.isPackaged && ['remote-debugging-port', 'remote-debugging-pipe'].some((s
   process.exit(1)
 }
 
+// Chromium offers pages FedCM, but Electron has no sign-in prompt for it: Google's library asks it, gets "dismissed" and never opens its popup.
+app.commandLine.appendSwitch('disable-blink-features', 'FedCm')
+
 if (process.env.YARC_USER_DATA) app.setPath('userData', process.env.YARC_USER_DATA)
 else app.setPath('userData', profileDir(app.getPath('appData'), app.isPackaged ? 'YARC Work' : 'YARC Work (dev)'))
 startLog(join(app.isPackaged && !process.env.YARC_USER_DATA ? app.getPath('logs') : join(app.getPath('userData'), 'logs'), 'main.log'))

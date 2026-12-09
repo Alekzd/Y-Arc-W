@@ -25,6 +25,7 @@ Stack: **Electron 45.2.x+** (Chromium 156, Node 24.22.x, V8 15.6), TypeScript, `
 - **Microsoft Teams exception (`CHROME_UA_HOSTS`):** Teams servers treat `Electron/` in UA as the Teams desktop client, redirecting `/meet/` links to desktop-only `/statics/evergreen-assets/...` (blank 404) and stalling `/v2/` on load. `teams.microsoft.com`, `teams.live.com`, `teams.cloud.microsoft` require stripping `Electron/` in **both** `navigator.userAgent` (`did-start-navigation` -> `wc.setUserAgent`) AND request headers (`session.webRequest.onBeforeSendHeaders` filtered to those hosts).
 - **`createWindow` UA bug (Electron 45.3.3):** Renderer-initiated `window.open` navigations ignore `did-start-navigation` `wc.setUserAgent` for `navigator.userAgent` because Chromium only applies the override on entries marked by `loadURL`. `setWindowOpenHandler` (`src/main/core/tab.ts`) denies tab opens to `CHROME_UA_HOSTS` and re-opens via `loadURL` (sized popups with features keep `action: 'allow'` for `window.opener`).
 - **CDP `Emulation.setUserAgentOverride`:** Updates `navigator.userAgentData` without setting `navigator.webdriver`, but still sends zero `Sec-CH-UA` headers and locks out DevTools. Avoid.
+- **FedCM disabled (`src/main/index.ts`):** `app.commandLine.appendSwitch('disable-blink-features', 'FedCm')` hides `IdentityCredential` because Electron has no native account chooser; without this, Google Sign-In libraries stall on "Prompt dismissed" instead of opening their popup.
 
 ## 4. Chrome Sync: not available (blocker for "use my Google bookmarks and history")
 
