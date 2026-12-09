@@ -1,12 +1,14 @@
+import { getDomain } from 'tldts-experimental'
 import type { DropTarget } from '../../shared/actions'
-import { paneIds, removeFromSplits, splitOf } from '../../shared/split'
-import { containsNode, findCanvas, findFolder, findInPinned, findItem, profileOfItem, spaceItems, stripKind, walkPinned } from '../../shared/tree'
+import { effectiveArchiveHours } from '../../shared/settings.ts'
+import { paneIds, planTidyToday, removeFromSplits, restoreTodayOrder, splitOf } from '../../shared/split.ts'
+import { containsNode, findCanvas, findFolder, findInPinned, findItem, profileOfItem, reorderSpaceCanvas, spaceItems, stripKind, walkPinned } from '../../shared/tree.ts'
 import type { ID, PinnedNode, PinnedTab, Space, SplitAt, TabItem } from '../../shared/types'
-import { resolveInput } from '../../shared/url'
+import { hostOf, resolveInput } from '../../shared/url.ts'
 import type { Browser } from '../browser'
-import { MAX_ARCHIVE, newId } from '../core/store'
+import { MAX_ARCHIVE, newId } from '../core/store.ts'
 import type { LiveTab } from '../core/tab'
-import { inAnyView } from './window-state'
+import { inAnyView } from './window-state.ts'
 
 const UNLOAD_HIDDEN_AFTER = 3600_000
 
@@ -22,6 +24,7 @@ export class Tabs {
   mru: ID[] = []
   private closedTabs: ClosedTab[] = []
   private hiddenSince = new Map<ID, number>()
+  private tidyUndoBySpace = new Map<ID, ID[]>()
   private readonly browser: Browser
 
   constructor(browser: Browser) {
@@ -88,6 +91,7 @@ export class Tabs {
     const space = loc.kind === 'favorite' ? this.browser.space : this.browser.store.space(loc.spaceId)!
     const split = splitOf(space.splits, id)
     const partner = split && paneIds(split.root).find((paneId) => paneId !== id)
+    const splitCanvasId = this.browser.workPages.clearSplitForTab(id)
     const wasActive = space.activeItemId === id
     space.splits = removeFromSplits(space.splits, id)
     this.browser.dropLive(id)
@@ -97,7 +101,28 @@ export class Tabs {
       this.archiveClosed(found.item, space.id)
     } else if (found.item.savedUrl) found.item.url = found.item.savedUrl
     if (wasActive) {
-      space.activeItemId = this.nextActiveAfter(space, id, partner)
+      space.activeItemId = this.nextActiveAfter(space, id, partner ?? splitCanvasId)
+      if (space.activeItemId) return this.browser.activate(space.activeItemId)
+    }
+    this.browser.relayout()
+  }
+
+  removePinned(id: ID): void {
+    const found = findItem(this.browser.state, id)
+    if (!found || found.loc.kind !== 'pinned') return
+    const space = this.browser.store.space(found.loc.spaceId)
+    if (!space) return
+    const splitCanvasId = this.browser.workPages.clearSplitForTab(id)
+    const split = splitOf(space.splits, id)
+    const partner = split && paneIds(split.root).find((p) => p !== id)
+    const wasActive = space.activeItemId === id
+    space.splits = removeFromSplits(space.splits, id)
+    this.browser.dropLive(id)
+    this.mru = this.mru.filter((r) => r !== id)
+    found.loc.list.splice(found.loc.index, 1)
+    this.archiveClosed(found.item, space.id)
+    if (wasActive) {
+      space.activeItemId = this.nextActiveAfter(space, id, partner ?? splitCanvasId)
       if (space.activeItemId) return this.browser.activate(space.activeItemId)
     }
     this.browser.relayout()
@@ -119,12 +144,19 @@ export class Tabs {
   }
 
   autoArchive(): void {
-    const hours = this.browser.state.settings.archiveAfterHours
-    if (!hours) return
-    const cutoff = Date.now() - hours * 3600_000
+    const settings = this.browser.state.settings
+    const now = Date.now()
+    let captured = false
     let any = false
-    this.browser.captureCurrent()
     for (const space of this.browser.state.spaces) {
+      const profile = this.browser.store.profile(space.profileId)
+      const hours = effectiveArchiveHours(profile, settings)
+      if (!hours) continue
+      if (!captured) {
+        this.browser.captureCurrent()
+        captured = true
+      }
+      const cutoff = now - hours * 3600_000
       const keep: TabItem[] = []
       for (const item of space.today) {
         if (!this.shownOrPlaying(item.id) && item.lastActive < cutoff) {
@@ -155,15 +187,48 @@ export class Tabs {
 
   clearToday(): void {
     const space = this.browser.space
+    this.tidyUndoBySpace.delete(space.id)
     for (const item of [...space.today]) {
       this.archiveClosed(item, space.id)
       space.splits = removeFromSplits(space.splits, item.id)
+      this.browser.workPages.clearSplitForTab(item.id)
       this.browser.dropLive(item.id)
     }
     const wasToday = space.today.some((item) => item.id === space.activeItemId)
     space.today = []
     if (wasToday) space.activeItemId = undefined
     this.browser.relayout()
+  }
+
+  tidyToday(spaceId = this.browser.space.id): boolean {
+    const space = this.browser.store.space(spaceId)
+    if (!space) return false
+    const domainOf = (url: string) => getDomain(url) ?? hostOf(url)
+    const { items, previousOrder, changed } = planTidyToday(space.today, space.splits, domainOf)
+    if (!changed) {
+      this.browser.toast('Today tabs are already tidy')
+      return false
+    }
+    this.tidyUndoBySpace.set(space.id, previousOrder)
+    space.today = items
+    this.browser.changed()
+    this.browser.toast('Tidied Today tabs')
+    return true
+  }
+
+  undoTidyToday(spaceId = this.browser.space.id): boolean {
+    const space = this.browser.store.space(spaceId)
+    if (!space) return false
+    const previousOrder = this.tidyUndoBySpace.get(space.id)
+    if (!previousOrder) {
+      this.browser.toast('Nothing to undo')
+      return false
+    }
+    this.tidyUndoBySpace.delete(space.id)
+    space.today = restoreTodayOrder(space.today, previousOrder)
+    this.browser.changed()
+    this.browser.toast('Restored Today tab order')
+    return true
   }
 
   showStart(): void {
@@ -226,8 +291,16 @@ export class Tabs {
       node = found.item
       fromList = found.loc.list
     }
-    // Folders and canvases move as they are, and only among pinned items.
-    const isFolder = 'kind' in node && (node.kind === 'folder' || node.kind === 'canvas')
+    // Pure canvases live in the dedicated Canvas section and only reorder among canvases.
+    const isCanvas = 'kind' in node && node.kind === 'canvas'
+    if (isCanvas) {
+      if (to.section !== 'canvas') return
+      if (reorderSpaceCanvas(space, id, to.index)) this.browser.relayout()
+      return
+    }
+    if (to.section === 'canvas') return
+    // Folders move as they are, and only among pinned items.
+    const isFolder = 'kind' in node && node.kind === 'folder'
     let target: unknown[]
     if (to.section === 'favorites') target = profile.favorites
     else if (to.section === 'today') target = space.today
@@ -266,12 +339,21 @@ export class Tabs {
     const canvas = findCanvas(this.browser.state, id)
     if (canvas) return this.moveCanvasToSpace(id, spaceId)
     const found = findItem(this.browser.state, id)
+    if (!found) {
+      const workMeta = this.browser.work.findCanvasMeta(
+        this.browser.state.profiles.map((p) => p.id),
+        id
+      )
+      if (workMeta) return this.browser.workPages.moveToSpace(id, spaceId)
+      return
+    }
     const target = this.browser.store.space(spaceId)
-    if (!found || !target || found.loc.kind === 'favorite') return
+    if (!target || found.loc.kind === 'favorite') return
     const from = this.browser.store.space(found.loc.spaceId)!
     if (from.id === target.id) return
     found.loc.list.splice(found.loc.index, 1)
     from.splits = removeFromSplits(from.splits, id)
+    this.browser.workPages.clearSplitForTab(id)
     const item = stripKind(found.item)
     if (found.loc.kind === 'pinned') target.pinned.push({ ...item, kind: 'tab' })
     else target.today.unshift(item)
@@ -289,6 +371,7 @@ export class Tabs {
       if (node.kind !== 'tab') continue
       this.browser.dropLive(node.id)
       space.splits = removeFromSplits(space.splits, node.id)
+      this.browser.workPages.clearSplitForTab(node.id)
       this.mru = this.mru.filter((recent) => recent !== node.id)
       if (space.activeItemId === node.id) space.activeItemId = this.nextActiveAfter(space, node.id)
     }

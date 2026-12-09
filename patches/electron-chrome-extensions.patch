@@ -1,8 +1,34 @@
 diff --git a/dist/cjs/browser-action.js b/dist/cjs/browser-action.js
-index c20b7dc693640cd0e809aa7c8904e804ed8fcb97..1bda2acbb69289ba0cad8d21050c367ead5abe3c 100644
+index c20b7dc693640cd0e809aa7c8904e804ed8fcb97..fc82d46a60efe1b22aeae83b5e4cf6bb4c9d2654 100644
 --- a/dist/cjs/browser-action.js
 +++ b/dist/cjs/browser-action.js
-@@ -170,7 +170,9 @@ var injectBrowserAction = () => {
+@@ -113,6 +113,10 @@ var injectBrowserAction = () => {
+       }
+       constructor() {
+         super();
++        this._mouseDownAt = 0;
++        this.addEventListener("mousedown", () => {
++          this._mouseDownAt = Date.now();
++        });
+         this.addEventListener("click", this.onClick.bind(this));
+         this.addEventListener("contextmenu", this.onContextMenu.bind(this));
+       }
+@@ -137,11 +141,14 @@ var injectBrowserAction = () => {
+       }
+       activate(event) {
+         const rect = this.getBoundingClientRect();
++        const mouseDownAt = event.type === "click" && this._mouseDownAt ? this._mouseDownAt : 0;
++        if (event.type === "click") this._mouseDownAt = 0;
+         browserAction.activate(this.partition || DEFAULT_PARTITION, {
+           eventType: event.type,
+           extensionId: this.id,
+           tabId: this.tab,
+           alignment: this.alignment,
++          mouseDownAt,
+           anchorRect: {
+             x: rect.left,
+             y: rect.top,
+@@ -170,7 +177,9 @@ var injectBrowserAction = () => {
        }
        update() {
          if (this.updateId) return;
@@ -14,10 +40,42 @@ index c20b7dc693640cd0e809aa7c8904e804ed8fcb97..1bda2acbb69289ba0cad8d21050c367e
        updateIcon(info) {
          const iconSize = 32;
 diff --git a/dist/cjs/index.js b/dist/cjs/index.js
-index a91ca8fd07194abb081e9bb35fad0060fefddf91..e161d57e709ba22421fd0674bcccde405962c767 100644
+index a91ca8fd07194abb081e9bb35fad0060fefddf91..fc5fbced7f2af5310d632fbe652690c4502dd347 100644
 --- a/dist/cjs/index.js
 +++ b/dist/cjs/index.js
-@@ -193,7 +193,8 @@ var _PopupView = class _PopupView extends import_node_events.EventEmitter {
+@@ -137,6 +137,10 @@ var _PopupView = class _PopupView extends import_node_events.EventEmitter {
+     this.hidden = true;
+     /** Preferred size changes are only received in Electron v12+ */
+     this.usingPreferredSize = supportsPreferredSize();
++    this.receivedPreferredSize = false;
++    this.preferredSize = void 0;
++    this.closedByBlurAt = 0;
++    this.blurredOnAnchor = false;
+     this.destroy = () => {
+       if (this.destroyed) return;
+       this.destroyed = true;
+@@ -168,11 +172,20 @@ var _PopupView = class _PopupView extends import_node_events.EventEmitter {
+         d("preventing close due to focus residing outside of the app");
+         return;
+       }
++      // YARC: record blur-close timestamp so clicking the extension button to toggle close doesn't immediately re-open on mouseup/click.
++      this.closedByBlurAt = Date.now();
++      this.emit("will-blur-close");
+       this.destroy();
+     };
+     this.updatePreferredSize = (event, size) => {
+       d("updatePreferredSize", size);
++      // YARC: ignore degenerate preferred-size emissions (0 on either axis or <= minWidth x minHeight before CSS/layout paints).
++      const w = size?.width || 0;
++      const h = size?.height || 0;
++      if (w <= 0 || h <= 0) return;
++      if (w <= _PopupView.BOUNDS.minWidth && h <= _PopupView.BOUNDS.minHeight) return;
+       this.usingPreferredSize = true;
++      this.receivedPreferredSize = true;
+       this.setSize(size);
+       this.updatePosition();
+       if (this.hidden) this.show();
+@@ -193,7 +206,8 @@ var _PopupView = class _PopupView extends import_node_events.EventEmitter {
        resizable: false,
        skipTaskbar: true,
        backgroundColor: "#ffffff",
@@ -27,15 +85,90 @@ index a91ca8fd07194abb081e9bb35fad0060fefddf91..e161d57e709ba22421fd0674bcccde40
        webPreferences: {
          session: opts.session,
          sandbox: true,
-@@ -222,6 +223,7 @@ var _PopupView = class _PopupView extends import_node_events.EventEmitter {
+@@ -222,16 +236,21 @@ var _PopupView = class _PopupView extends import_node_events.EventEmitter {
      } catch (e) {
        console.error(e);
      }
 +    this.finishedLoading = true;
      if (this.destroyed) return;
-     if (this.usingPreferredSize) {
-       this.setSize({ width: _PopupView.BOUNDS.minWidth, height: _PopupView.BOUNDS.minHeight });
-@@ -581,7 +583,7 @@ var BrowserActionAPI = class {
+-    if (this.usingPreferredSize) {
+-      this.setSize({ width: _PopupView.BOUNDS.minWidth, height: _PopupView.BOUNDS.minHeight });
++    if (this.receivedPreferredSize) {
++      this.updatePosition();
++      if (this.hidden) this.show();
+     } else {
+-      this.setSize({ width: _PopupView.BOUNDS.maxWidth, height: _PopupView.BOUNDS.maxHeight });
+-      await new Promise((resolve) => setTimeout(resolve, 100));
+-      if (this.destroyed) return;
+-      await this.queryPreferredSize();
++      // YARC: wait briefly for preferred-size-changed; if still absent, measure DOM directly without collapsing to 25x25.
++      await new Promise((resolve) => setTimeout(resolve, 60));
+       if (this.destroyed) return;
+-      this.show();
++      if (!this.receivedPreferredSize) {
++        await this.queryPreferredSize();
++        if (this.destroyed) return;
++      }
++      this.updatePosition();
++      if (this.hidden) this.show();
+     }
+   }
+   isDestroyed() {
+@@ -252,6 +271,7 @@ var _PopupView = class _PopupView extends import_node_events.EventEmitter {
+     const size = { width, height };
+     d(`setSize`, size);
+     this.emit("will-resize", size);
++    this.preferredSize = { width: size.width, height: size.height };
+     this.browserWindow?.setBounds({
+       ...this.browserWindow.getBounds(),
+       ...size
+@@ -263,7 +283,8 @@ var _PopupView = class _PopupView extends import_node_events.EventEmitter {
+     const winBounds = this.parent.getBounds();
+     const winContentBounds = this.parent.getContentBounds();
+     const nativeTitlebarHeight = winBounds.height - winContentBounds.height;
+-    const viewBounds = this.browserWindow.getBounds();
++    const rawBounds = this.browserWindow.getBounds();
++    const viewBounds = this.preferredSize ? { ...rawBounds, ...this.preferredSize } : rawBounds;
+     let x = winBounds.x + this.anchorRect.x + this.anchorRect.width - viewBounds.width;
+     let y = winBounds.y + nativeTitlebarHeight + this.anchorRect.y + this.anchorRect.height + _PopupView.POSITION_PADDING;
+     if (this.alignment?.includes("right")) x = winBounds.x + this.anchorRect.x;
+@@ -275,21 +296,29 @@ var _PopupView = class _PopupView extends import_node_events.EventEmitter {
+     d(`updatePosition`, position);
+     this.emit("will-move", position);
+     this.browserWindow.setBounds({
+-      ...this.browserWindow.getBounds(),
++      ...viewBounds,
+       ...position
+     });
+     this.emit("moved");
+   }
+-  /** Backwards compat for Electron <12 */
++  /** Backwards compat for Electron <12 and fallback when preferred-size-changed does not fire */
+   async queryPreferredSize() {
+-    if (this.usingPreferredSize || this.destroyed) return;
++    if (this.receivedPreferredSize || this.destroyed) return;
+     const rect = await this.browserWindow.webContents.executeJavaScript(
+       `((${() => {
+-        const rect2 = document.body.getBoundingClientRect();
+-        return { width: rect2.width, height: rect2.height };
++        const body = document.body;
++        const doc = document.documentElement;
++        if (!body) return { width: 0, height: 0 };
++        const br = body.getBoundingClientRect();
++        const dr = doc ? doc.getBoundingClientRect() : br;
++        return {
++          width: br.width > 0 ? br.width : dr.width,
++          height: Math.max(br.height, body.scrollHeight || 0)
++        };
+       }})())`
+     );
+-    if (this.destroyed) return;
++    if (this.destroyed || this.receivedPreferredSize) return;
++    if ((rect?.width || 0) <= 0 || (rect?.height || 0) <= 0) return;
+     this.setSize({ width: rect.width, height: rect.height });
+     this.updatePosition();
+   }
+@@ -581,19 +610,36 @@ var BrowserActionAPI = class {
          this.activateClick(details);
          break;
        case "contextmenu":
@@ -44,10 +177,26 @@ index a91ca8fd07194abb081e9bb35fad0060fefddf91..e161d57e709ba22421fd0674bcccde40
          break;
        default:
          console.debug(`Ignoring unknown browserAction.activate event '${eventType}'`);
-@@ -591,6 +593,11 @@ var BrowserActionAPI = class {
-     const { extensionId, tabId, anchorRect, alignment } = details;
+     }
+   }
+   activateClick(details) {
+-    const { extensionId, tabId, anchorRect, alignment } = details;
++    const { extensionId, tabId, anchorRect, alignment, mouseDownAt } = details;
      if (this.popup) {
-       const toggleExtension = !this.popup.isDestroyed() && this.popup.extensionId === extensionId;
+-      const toggleExtension = !this.popup.isDestroyed() && this.popup.extensionId === extensionId;
++      const sameExtension = this.popup.extensionId === extensionId;
++      const alive = !this.popup.isDestroyed();
++      const toggleExtension = alive && sameExtension;
++      // YARC: if blur on mousedown just closed THIS extension's popup as part of this click, keep it closed instead of re-opening.
++      const blurAt = this.popup.closedByBlurAt || 0;
++      const now = Date.now();
++      const closedByThisClick =
++        !alive &&
++        sameExtension &&
++        blurAt > 0 &&
++        ((this.popup.blurredOnAnchor && now - blurAt < 1000) ||
++          (mouseDownAt > 0 && Math.abs(mouseDownAt - blurAt) < 120) ||
++          (!mouseDownAt && now - blurAt < 250));
 +      // YARC: a popup still loading keeps one more click (the second of a double click; closing it then made it flash open and shut). The click after closes it, so one that never loads can still be closed.
 +      if (toggleExtension && !this.popup.finishedLoading && !this.popup.keptThroughClick) {
 +        this.popup.keptThroughClick = true;
@@ -55,8 +204,12 @@ index a91ca8fd07194abb081e9bb35fad0060fefddf91..e161d57e709ba22421fd0674bcccde40
 +      }
        this.popup.destroy();
        this.popup = void 0;
-       if (toggleExtension) {
-@@ -669,6 +676,8 @@ var BrowserActionAPI = class {
+-      if (toggleExtension) {
++      if (toggleExtension || closedByThisClick) {
+         d2("skipping activate to close popup");
+         return;
+       }
+@@ -669,6 +715,8 @@ var BrowserActionAPI = class {
          }
        });
      }
@@ -65,7 +218,19 @@ index a91ca8fd07194abb081e9bb35fad0060fefddf91..e161d57e709ba22421fd0674bcccde40
      menu.popup({
        x: Math.floor(anchorRect.x),
        y: Math.floor(anchorRect.y + anchorRect.height)
-@@ -1829,7 +1838,8 @@ async function readNativeMessagingHostConfig(application) {
+@@ -969,8 +1017,9 @@ var _TabsAPI = class _TabsAPI {
+     return tabs.map(this.getTabDetails.bind(this));
+   }
+   getCurrent(event) {
+-    const tab = this.ctx.store.getActiveTabOfCurrentWindow();
+-    return tab ? this.getTabDetails(tab) : void 0;
++    // YARC: per Chrome Extensions API, tabs.getCurrent() returns the caller's tab or undefined in non-tab contexts (popups, service workers).
++    if (event?.type !== "frame" || !event.sender || !this.ctx.store.tabs.has(event.sender)) return void 0;
++    return this.getTabDetails(event.sender);
+   }
+   async create(event, details = {}) {
+     const url = details.url ? validateExtensionUrl(details.url, event.extension) : void 0;
+@@ -1829,7 +1878,8 @@ async function readNativeMessagingHostConfig(application) {
        const config = JSON.parse(data.toString());
        if (isValidConfig(config)) {
          d7("read config in %s", filePath, config);
@@ -75,7 +240,7 @@ index a91ca8fd07194abb081e9bb35fad0060fefddf91..e161d57e709ba22421fd0674bcccde40
        } else {
          d7("%s contained invalid config", filePath, config);
        }
-@@ -1849,14 +1859,23 @@ var NativeMessagingHost = class {
+@@ -1849,14 +1899,23 @@ var NativeMessagingHost = class {
      this.receiveExtensionMessage = (_event, message) => {
        this.send(message);
      };
@@ -106,7 +271,7 @@ index a91ca8fd07194abb081e9bb35fad0060fefddf91..e161d57e709ba22421fd0674bcccde40
        }
      };
      this.keepAlive = keepAlive;
-@@ -1907,6 +1926,10 @@ var NativeMessagingHost = class {
+@@ -1907,6 +1966,10 @@ var NativeMessagingHost = class {
      this.process = (0, import_node_child_process.spawn)(config.path, [extensionUrl], {
        shell: false
      });
@@ -117,7 +282,7 @@ index a91ca8fd07194abb081e9bb35fad0060fefddf91..e161d57e709ba22421fd0674bcccde40
      this.process.stdout.on("data", this.receive);
      this.process.stderr.on("data", (data) => {
        d7("stderr: %s", data.toString());
-@@ -1934,10 +1957,11 @@ var NativeMessagingHost = class {
+@@ -1934,10 +1997,11 @@ var NativeMessagingHost = class {
        d7("send: pending");
        return;
      }
@@ -132,10 +297,36 @@ index a91ca8fd07194abb081e9bb35fad0060fefddf91..e161d57e709ba22421fd0674bcccde40
    }
    sendAndReceive(message) {
 diff --git a/dist/esm/browser-action.mjs b/dist/esm/browser-action.mjs
-index cc2e3ece8344bb82d23c4895462e1191a231d137..5e6cfda652038f79898d35d8bc0b517d22306d85 100644
+index cc2e3ece8344bb82d23c4895462e1191a231d137..b699465821279e73448f247a51071dc65bfef9f8 100644
 --- a/dist/esm/browser-action.mjs
 +++ b/dist/esm/browser-action.mjs
-@@ -146,7 +146,9 @@ var injectBrowserAction = () => {
+@@ -89,6 +89,10 @@ var injectBrowserAction = () => {
+       }
+       constructor() {
+         super();
++        this._mouseDownAt = 0;
++        this.addEventListener("mousedown", () => {
++          this._mouseDownAt = Date.now();
++        });
+         this.addEventListener("click", this.onClick.bind(this));
+         this.addEventListener("contextmenu", this.onContextMenu.bind(this));
+       }
+@@ -113,11 +117,14 @@ var injectBrowserAction = () => {
+       }
+       activate(event) {
+         const rect = this.getBoundingClientRect();
++        const mouseDownAt = event.type === "click" && this._mouseDownAt ? this._mouseDownAt : 0;
++        if (event.type === "click") this._mouseDownAt = 0;
+         browserAction.activate(this.partition || DEFAULT_PARTITION, {
+           eventType: event.type,
+           extensionId: this.id,
+           tabId: this.tab,
+           alignment: this.alignment,
++          mouseDownAt,
+           anchorRect: {
+             x: rect.left,
+             y: rect.top,
+@@ -146,7 +153,9 @@ var injectBrowserAction = () => {
        }
        update() {
          if (this.updateId) return;
@@ -147,10 +338,42 @@ index cc2e3ece8344bb82d23c4895462e1191a231d137..5e6cfda652038f79898d35d8bc0b517d
        updateIcon(info) {
          const iconSize = 32;
 diff --git a/dist/esm/index.mjs b/dist/esm/index.mjs
-index 43929222572e4d6875cc192aca0750da79d8ff14..76d47dbc75b5faddc612c3dc777e5b2afe651e92 100644
+index 43929222572e4d6875cc192aca0750da79d8ff14..ad89150c3deb73b503b6af0d84693205dae4fb5a 100644
 --- a/dist/esm/index.mjs
 +++ b/dist/esm/index.mjs
-@@ -156,7 +156,8 @@ var _PopupView = class _PopupView extends EventEmitter {
+@@ -100,6 +100,10 @@ var _PopupView = class _PopupView extends EventEmitter {
+     this.hidden = true;
+     /** Preferred size changes are only received in Electron v12+ */
+     this.usingPreferredSize = supportsPreferredSize();
++    this.receivedPreferredSize = false;
++    this.preferredSize = void 0;
++    this.closedByBlurAt = 0;
++    this.blurredOnAnchor = false;
+     this.destroy = () => {
+       if (this.destroyed) return;
+       this.destroyed = true;
+@@ -131,11 +135,20 @@ var _PopupView = class _PopupView extends EventEmitter {
+         d("preventing close due to focus residing outside of the app");
+         return;
+       }
++      // YARC: record blur-close timestamp so clicking the extension button to toggle close doesn't immediately re-open on mouseup/click.
++      this.closedByBlurAt = Date.now();
++      this.emit("will-blur-close");
+       this.destroy();
+     };
+     this.updatePreferredSize = (event, size) => {
+       d("updatePreferredSize", size);
++      // YARC: ignore degenerate preferred-size emissions (0 on either axis or <= minWidth x minHeight before CSS/layout paints).
++      const w = size?.width || 0;
++      const h = size?.height || 0;
++      if (w <= 0 || h <= 0) return;
++      if (w <= _PopupView.BOUNDS.minWidth && h <= _PopupView.BOUNDS.minHeight) return;
+       this.usingPreferredSize = true;
++      this.receivedPreferredSize = true;
+       this.setSize(size);
+       this.updatePosition();
+       if (this.hidden) this.show();
+@@ -156,7 +169,8 @@ var _PopupView = class _PopupView extends EventEmitter {
        resizable: false,
        skipTaskbar: true,
        backgroundColor: "#ffffff",
@@ -160,15 +383,90 @@ index 43929222572e4d6875cc192aca0750da79d8ff14..76d47dbc75b5faddc612c3dc777e5b2a
        webPreferences: {
          session: opts.session,
          sandbox: true,
-@@ -185,6 +186,7 @@ var _PopupView = class _PopupView extends EventEmitter {
+@@ -185,16 +199,21 @@ var _PopupView = class _PopupView extends EventEmitter {
      } catch (e) {
        console.error(e);
      }
 +    this.finishedLoading = true;
      if (this.destroyed) return;
-     if (this.usingPreferredSize) {
-       this.setSize({ width: _PopupView.BOUNDS.minWidth, height: _PopupView.BOUNDS.minHeight });
-@@ -544,7 +546,7 @@ var BrowserActionAPI = class {
+-    if (this.usingPreferredSize) {
+-      this.setSize({ width: _PopupView.BOUNDS.minWidth, height: _PopupView.BOUNDS.minHeight });
++    if (this.receivedPreferredSize) {
++      this.updatePosition();
++      if (this.hidden) this.show();
+     } else {
+-      this.setSize({ width: _PopupView.BOUNDS.maxWidth, height: _PopupView.BOUNDS.maxHeight });
+-      await new Promise((resolve) => setTimeout(resolve, 100));
+-      if (this.destroyed) return;
+-      await this.queryPreferredSize();
++      // YARC: wait briefly for preferred-size-changed; if still absent, measure DOM directly without collapsing to 25x25.
++      await new Promise((resolve) => setTimeout(resolve, 60));
+       if (this.destroyed) return;
+-      this.show();
++      if (!this.receivedPreferredSize) {
++        await this.queryPreferredSize();
++        if (this.destroyed) return;
++      }
++      this.updatePosition();
++      if (this.hidden) this.show();
+     }
+   }
+   isDestroyed() {
+@@ -215,6 +234,7 @@ var _PopupView = class _PopupView extends EventEmitter {
+     const size = { width, height };
+     d(`setSize`, size);
+     this.emit("will-resize", size);
++    this.preferredSize = { width: size.width, height: size.height };
+     this.browserWindow?.setBounds({
+       ...this.browserWindow.getBounds(),
+       ...size
+@@ -226,7 +246,8 @@ var _PopupView = class _PopupView extends EventEmitter {
+     const winBounds = this.parent.getBounds();
+     const winContentBounds = this.parent.getContentBounds();
+     const nativeTitlebarHeight = winBounds.height - winContentBounds.height;
+-    const viewBounds = this.browserWindow.getBounds();
++    const rawBounds = this.browserWindow.getBounds();
++    const viewBounds = this.preferredSize ? { ...rawBounds, ...this.preferredSize } : rawBounds;
+     let x = winBounds.x + this.anchorRect.x + this.anchorRect.width - viewBounds.width;
+     let y = winBounds.y + nativeTitlebarHeight + this.anchorRect.y + this.anchorRect.height + _PopupView.POSITION_PADDING;
+     if (this.alignment?.includes("right")) x = winBounds.x + this.anchorRect.x;
+@@ -238,21 +259,29 @@ var _PopupView = class _PopupView extends EventEmitter {
+     d(`updatePosition`, position);
+     this.emit("will-move", position);
+     this.browserWindow.setBounds({
+-      ...this.browserWindow.getBounds(),
++      ...viewBounds,
+       ...position
+     });
+     this.emit("moved");
+   }
+-  /** Backwards compat for Electron <12 */
++  /** Backwards compat for Electron <12 and fallback when preferred-size-changed does not fire */
+   async queryPreferredSize() {
+-    if (this.usingPreferredSize || this.destroyed) return;
++    if (this.receivedPreferredSize || this.destroyed) return;
+     const rect = await this.browserWindow.webContents.executeJavaScript(
+       `((${() => {
+-        const rect2 = document.body.getBoundingClientRect();
+-        return { width: rect2.width, height: rect2.height };
++        const body = document.body;
++        const doc = document.documentElement;
++        if (!body) return { width: 0, height: 0 };
++        const br = body.getBoundingClientRect();
++        const dr = doc ? doc.getBoundingClientRect() : br;
++        return {
++          width: br.width > 0 ? br.width : dr.width,
++          height: Math.max(br.height, body.scrollHeight || 0)
++        };
+       }})())`
+     );
+-    if (this.destroyed) return;
++    if (this.destroyed || this.receivedPreferredSize) return;
++    if ((rect?.width || 0) <= 0 || (rect?.height || 0) <= 0) return;
+     this.setSize({ width: rect.width, height: rect.height });
+     this.updatePosition();
+   }
+@@ -544,19 +573,36 @@ var BrowserActionAPI = class {
          this.activateClick(details);
          break;
        case "contextmenu":
@@ -177,10 +475,26 @@ index 43929222572e4d6875cc192aca0750da79d8ff14..76d47dbc75b5faddc612c3dc777e5b2a
          break;
        default:
          console.debug(`Ignoring unknown browserAction.activate event '${eventType}'`);
-@@ -554,6 +556,11 @@ var BrowserActionAPI = class {
-     const { extensionId, tabId, anchorRect, alignment } = details;
+     }
+   }
+   activateClick(details) {
+-    const { extensionId, tabId, anchorRect, alignment } = details;
++    const { extensionId, tabId, anchorRect, alignment, mouseDownAt } = details;
      if (this.popup) {
-       const toggleExtension = !this.popup.isDestroyed() && this.popup.extensionId === extensionId;
+-      const toggleExtension = !this.popup.isDestroyed() && this.popup.extensionId === extensionId;
++      const sameExtension = this.popup.extensionId === extensionId;
++      const alive = !this.popup.isDestroyed();
++      const toggleExtension = alive && sameExtension;
++      // YARC: if blur on mousedown just closed THIS extension's popup as part of this click, keep it closed instead of re-opening.
++      const blurAt = this.popup.closedByBlurAt || 0;
++      const now = Date.now();
++      const closedByThisClick =
++        !alive &&
++        sameExtension &&
++        blurAt > 0 &&
++        ((this.popup.blurredOnAnchor && now - blurAt < 1000) ||
++          (mouseDownAt > 0 && Math.abs(mouseDownAt - blurAt) < 120) ||
++          (!mouseDownAt && now - blurAt < 250));
 +      // YARC: a popup still loading keeps one more click (the second of a double click; closing it then made it flash open and shut). The click after closes it, so one that never loads can still be closed.
 +      if (toggleExtension && !this.popup.finishedLoading && !this.popup.keptThroughClick) {
 +        this.popup.keptThroughClick = true;
@@ -188,8 +502,12 @@ index 43929222572e4d6875cc192aca0750da79d8ff14..76d47dbc75b5faddc612c3dc777e5b2a
 +      }
        this.popup.destroy();
        this.popup = void 0;
-       if (toggleExtension) {
-@@ -632,6 +639,8 @@ var BrowserActionAPI = class {
+-      if (toggleExtension) {
++      if (toggleExtension || closedByThisClick) {
+         d2("skipping activate to close popup");
+         return;
+       }
+@@ -632,6 +678,8 @@ var BrowserActionAPI = class {
          }
        });
      }
@@ -198,7 +516,19 @@ index 43929222572e4d6875cc192aca0750da79d8ff14..76d47dbc75b5faddc612c3dc777e5b2a
      menu.popup({
        x: Math.floor(anchorRect.x),
        y: Math.floor(anchorRect.y + anchorRect.height)
-@@ -1792,7 +1801,8 @@ async function readNativeMessagingHostConfig(application) {
+@@ -932,8 +980,9 @@ var _TabsAPI = class _TabsAPI {
+     return tabs.map(this.getTabDetails.bind(this));
+   }
+   getCurrent(event) {
+-    const tab = this.ctx.store.getActiveTabOfCurrentWindow();
+-    return tab ? this.getTabDetails(tab) : void 0;
++    // YARC: per Chrome Extensions API, tabs.getCurrent() returns the caller's tab or undefined in non-tab contexts (popups, service workers).
++    if (event?.type !== "frame" || !event.sender || !this.ctx.store.tabs.has(event.sender)) return void 0;
++    return this.getTabDetails(event.sender);
+   }
+   async create(event, details = {}) {
+     const url = details.url ? validateExtensionUrl(details.url, event.extension) : void 0;
+@@ -1792,7 +1841,8 @@ async function readNativeMessagingHostConfig(application) {
        const config = JSON.parse(data.toString());
        if (isValidConfig(config)) {
          d7("read config in %s", filePath, config);
@@ -208,7 +538,7 @@ index 43929222572e4d6875cc192aca0750da79d8ff14..76d47dbc75b5faddc612c3dc777e5b2a
        } else {
          d7("%s contained invalid config", filePath, config);
        }
-@@ -1812,14 +1822,23 @@ var NativeMessagingHost = class {
+@@ -1812,14 +1862,23 @@ var NativeMessagingHost = class {
      this.receiveExtensionMessage = (_event, message) => {
        this.send(message);
      };
@@ -239,7 +569,7 @@ index 43929222572e4d6875cc192aca0750da79d8ff14..76d47dbc75b5faddc612c3dc777e5b2a
        }
      };
      this.keepAlive = keepAlive;
-@@ -1870,6 +1889,10 @@ var NativeMessagingHost = class {
+@@ -1870,6 +1929,10 @@ var NativeMessagingHost = class {
      this.process = spawn2(config.path, [extensionUrl], {
        shell: false
      });
@@ -250,7 +580,7 @@ index 43929222572e4d6875cc192aca0750da79d8ff14..76d47dbc75b5faddc612c3dc777e5b2a
      this.process.stdout.on("data", this.receive);
      this.process.stderr.on("data", (data) => {
        d7("stderr: %s", data.toString());
-@@ -1897,10 +1920,11 @@ var NativeMessagingHost = class {
+@@ -1897,10 +1960,11 @@ var NativeMessagingHost = class {
        d7("send: pending");
        return;
      }

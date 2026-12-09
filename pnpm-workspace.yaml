@@ -1,6 +1,8 @@
 # Electron's binary is fetched by our own postinstall; Squirrel.Windows isn't used (NSIS is).
+# koffi ships prebuilt N-API binaries for all target platforms and does not require install build scripts.
 allowBuilds:
   electron-winstaller: false
+  koffi: false
 
 # Security overrides until upstream bumps these.
 overrides:

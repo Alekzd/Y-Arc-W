@@ -5,7 +5,7 @@ import type { BoardActions } from './canvas-actions'
 import { copyText } from './canvas-clipboard'
 import type { Point } from './canvas-view'
 
-export interface MenuEntry {
+interface MenuEntry {
   label: string
   keys?: string
   checked?: boolean

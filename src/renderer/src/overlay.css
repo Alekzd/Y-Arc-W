@@ -1,0 +1,68 @@
+/* Unified GPU-only pop-in animations for overlay surfaces (.panel.command, .panel.sheet, .toast, .popover). */
+
+@keyframes overlay-gpu-pop {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes overlay-gpu-pop-centered {
+  from {
+    opacity: 0;
+    transform: translateX(-50%) translateY(-4px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0) scale(1);
+  }
+}
+
+:root .panel.command,
+:root .panel.sheet {
+  animation: overlay-gpu-pop-centered var(--duration-pop) var(--ease-spring);
+}
+
+:root .panel.command.placed,
+:root .notices .toast,
+:root .popover {
+  animation: overlay-gpu-pop var(--duration-pop) var(--ease-spring);
+}
+
+:root .panel.command .result {
+  transition: background var(--duration-fade) var(--ease), color var(--duration-fade) var(--ease);
+}
+
+:root .panel .icon-btn,
+:root .panel .btn {
+  transition:
+    background var(--duration-fade) var(--ease),
+    color var(--duration-fade) var(--ease),
+    border-color var(--duration-fade) var(--ease),
+    transform var(--duration-fade) var(--ease);
+}
+
+:root .panel .icon-btn:active:not(:disabled),
+:root .panel .btn:active:not(:disabled) {
+  transform: scale(0.95);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root .panel.command,
+  :root .panel.command.placed,
+  :root .panel.sheet,
+  :root .notices .toast,
+  :root .popover {
+    animation: none !important;
+  }
+
+  :root .panel.command .result,
+  :root .panel .icon-btn,
+  :root .panel .btn {
+    transition: none !important;
+  }
+}

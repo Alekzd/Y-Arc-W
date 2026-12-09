@@ -95,14 +95,14 @@ const LABELLED = new Set(['link', 'button', 'tab', 'menuitem', 'menuitemcheckbox
 const HOLDS_OPTIONS = new Set(['listbox', 'combobox', 'treeitem'])
 const STRUCTURE = new Set(['heading', 'list', 'listitem', 'table', 'row', 'cell', 'columnheader', 'rowheader', 'img', 'image', 'navigation', 'main', 'form', 'dialog', 'alert', 'banner', 'contentinfo', 'region', 'article'])
 
-export interface AxLine {
+interface AxLine {
   depth: number
   role: string
   name: string
   ref?: number
 }
 
-export function axLines(nodes: AxNode[]): AxLine[] {
+function axLines(nodes: AxNode[]): AxLine[] {
   const byId = new Map(nodes.map((node) => [node.nodeId, node]))
   const childIds = new Set(nodes.flatMap((node) => node.childIds ?? []))
   const lines: AxLine[] = []
@@ -122,9 +122,9 @@ export function axLines(nodes: AxNode[]): AxLine[] {
   return lines
 }
 
-export const formatLine = (line: AxLine): string => `${'  '.repeat(line.depth)}- ${line.role}${line.name ? ` ${JSON.stringify(line.name)}` : ''}${line.ref ? ` [ref=${line.ref}]` : ''}`
+const formatLine = (line: AxLine): string => `${'  '.repeat(line.depth)}- ${line.role}${line.name ? ` ${JSON.stringify(line.name)}` : ''}${line.ref ? ` [ref=${line.ref}]` : ''}`
 
-export function cutAt(text: string, maxChars: number): string {
+function cutAt(text: string, maxChars: number): string {
   return text.length <= maxChars ? text : `${text.slice(0, maxChars)}\n… cut at ${maxChars} characters; ask for more with max_chars.`
 }
 
@@ -161,11 +161,7 @@ export const actableItem = (state: PersistedState, id: ID): { item: TabItem; spa
 
 /** For allowing a site: the exact host. Anything shorter could give one owner's yes to another (every github.io site is someone else's). */
 export function siteOf(url: string): string {
-  try {
-    return new URL(url).hostname
-  } catch {
-    return ''
-  }
+  return URL.parse(url)?.hostname ?? ''
 }
 
 export interface AgentGrants {
@@ -184,12 +180,12 @@ export interface AgentContext {
 const SAFE_METHODS = ['GET', 'HEAD', 'OPTIONS']
 
 /** What the app would do that needs the user's yes, in words for the prompt; undefined when it may go ahead. */
-export function approvalNeeded(request: { url: string; method: string; navigation: boolean; secretField?: boolean }, context: AgentContext): string | undefined {
+export function approvalNeeded(request: { url: string; method: string; navigation: boolean; secretField?: boolean; autoRead?: boolean }, context: AgentContext): string | undefined {
   const site = siteOf(request.url)
   if (context.grants.everythingUntil > context.now || context.grants.sites.has(site)) return undefined
   if (request.secretField) return `type into a password or payment field on ${site}`
   if (!SAFE_METHODS.includes(request.method.toUpperCase())) return `send data to ${site}`
-  if (request.navigation && context.hasRead && !context.visited.has(site)) return `go to ${site}`
+  if (!request.autoRead && request.navigation && context.hasRead && !context.visited.has(site)) return `go to ${site}`
   return undefined
 }
 

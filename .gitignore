@@ -3,16 +3,23 @@ node_modules/
 
 # Build output (electron-vite) and packaged installers (electron-builder)
 out/
+dist/
 release/
 
 # What's New changelog, made by scripts/changelog.mjs in the release workflow
 build/changelog.json
 
 # Test artifacts (Playwright)
-test-results/
+test-results*/
 playwright-report/
 blob-report/
 playwright/.cache/
+
+# Local databases, runtime secrets, and temporary files
+*.sqlite*
+agent-token
+tmp/
+.tmp/
 
 # Logs
 *.log
@@ -25,5 +32,5 @@ desktop.ini
 
 # Local env files
 .env
-.env.*
+.env*
 !.env.example

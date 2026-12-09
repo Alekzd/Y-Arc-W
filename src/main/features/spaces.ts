@@ -1,7 +1,8 @@
 import type { Action } from '../../shared/actions'
+import { normalizeHexColor, validateSeaPhase, validateSpaceChromeTheme } from '../../shared/chrome-theme'
 import { cleanLiveSource, liveFolderName } from '../../shared/live-folders'
-import { findCanvas, findFolder, findInPinned, findItem, profileOfItem, spaceCanvases, spaceItems } from '../../shared/tree'
-import type { ID, LiveSource, Space } from '../../shared/types'
+import { containsNode, findCanvas, findFolder, findInPinned, findItem, profileOfItem, spaceCanvases, spaceItems } from '../../shared/tree'
+import type { ID, LiveSource, PinnedFolder, PinnedNode, Space } from '../../shared/types'
 import { nativeTheme } from 'electron'
 import type { Browser } from '../browser'
 import { newId, SPACE_COLORS } from '../core/store'
@@ -27,6 +28,18 @@ export class Spaces {
       space.activeItemId = undefined
       this.browser.relayout()
     }
+    this.browser.bends.refresh()
+  }
+
+  reorderSpace(id: ID, toIndex: number): void {
+    const spaces = this.browser.state.spaces
+    const fromIndex = spaces.findIndex((space) => space.id === id)
+    if (fromIndex < 0 || !Number.isFinite(toIndex)) return
+    const targetIndex = Math.max(0, Math.min(spaces.length - 1, Math.trunc(toIndex)))
+    if (targetIndex === fromIndex) return
+    const [space] = spaces.splice(fromIndex, 1)
+    spaces.splice(targetIndex, 0, space)
+    this.browser.changed()
   }
 
   createSpace(action: Extract<Action, { type: 'createSpace' }>): void {
@@ -43,13 +56,25 @@ export class Spaces {
       color2: action.color2 || undefined,
       appearance: action.appearance,
       background: action.background || undefined,
+      chromeTheme: action.chromeTheme ? validateSpaceChromeTheme(action.chromeTheme) : undefined,
+      seaPhase: validateSeaPhase(action.seaPhase),
       profileId,
       pinned: [],
       today: [],
       splits: []
     }
+    const prevChromeStyle = this.browser.state.settings.chromeStyle
+    if (action.chromeStyle === 'charcoal' || action.chromeStyle === 'space') {
+      this.browser.state.settings.chromeStyle = action.chromeStyle
+    }
+    const chromeStyleChanged = this.browser.state.settings.chromeStyle !== prevChromeStyle
     this.browser.state.spaces.push(space)
     this.switchSpace(space.id)
+    if (chromeStyleChanged) this.relayoutOtherWindows()
+  }
+
+  private relayoutOtherWindows(): void {
+    for (const other of this.browser.wins) if (other !== this.browser.cur) this.browser.inWin(other, () => this.browser.layout())
   }
 
   /** Spaces sync merged edits from other computers (sync/sidebar.ts). */
@@ -74,7 +99,10 @@ export class Spaces {
     const used = new Set(state.spaces.map((space) => space.profileId))
     const deleted = deletedProfileKeys(map)
     const gone = state.profiles.filter((profile) => !used.has(profile.id) && deleted.has(profile.syncKey!))
-    for (const profile of gone) void browser.profiles.remove(profile.id)
+    for (const profile of gone) {
+      browser.work.closeProfile(profile.id)
+      void browser.profiles.remove(profile.id)
+    }
     state.profiles = state.profiles.filter((profile) => !gone.includes(profile))
     const itemsNow = this.itemIds()
     // A page keeps its profile's session: one whose space moved to another profile reopens there.
@@ -116,6 +144,10 @@ export class Spaces {
     if (this.browser.state.spaces.length <= 1) return this.browser.toast('You need at least one space')
     const space = this.browser.store.space(id)
     if (!space) return
+    this.browser.workPool.closeSpace(id)
+    const deletedIds = this.browser.work.deleteSpaceCanvases(space.profileId, id)
+    for (const deletedId of deletedIds) this.browser.workPages.clearSplit(deletedId)
+    this.browser.workPages.dropPages(deletedIds)
     for (const canvas of spaceCanvases(space)) this.browser.canvases.delete(canvas.id)
     for (const item of spaceItems(this.browser.state, space)) if (!this.browser.state.profiles.some((profile) => profile.favorites.includes(item))) this.browser.dropLive(item.id)
     this.browser.state.spaces = this.browser.state.spaces.filter((other) => other.id !== id)
@@ -124,11 +156,29 @@ export class Spaces {
       const profile = this.browser.store.profile(space.profileId)
       for (const favorite of profile?.favorites ?? []) this.browser.dropLive(favorite.id)
       this.browser.state.profiles = this.browser.state.profiles.filter((other) => other.id !== space.profileId)
+      this.browser.work.closeProfile(space.profileId)
       void this.browser.profiles.remove(space.profileId)
       this.browser.historySync?.profilesChanged()
     }
     if (this.browser.state.activeSpaceId === id) this.switchSpace(this.browser.state.spaces[0].id)
     else this.browser.changed()
+  }
+
+  createFolder(space: Space, name?: string, parentId?: ID): PinnedFolder | undefined {
+    const cleanName = (typeof name === 'string' ? name.trim() : '') || 'New Folder'
+    const parent = parentId !== undefined ? findNormalFolder(space.pinned, parentId) : undefined
+    if (parentId !== undefined && !parent) return undefined
+    const id = newId()
+    if (parent && containsNode(parent, id)) return undefined
+    const folder: PinnedFolder = { kind: 'folder', id, name: cleanName, open: true, children: [] }
+    if (parent) {
+      parent.open = true
+      parent.children.unshift(folder)
+    } else {
+      space.pinned.unshift(folder)
+    }
+    this.browser.changed()
+    return folder
   }
 
   saveLiveFolder(space: Space, id: ID | undefined, name: string, source: LiveSource): void {
@@ -166,17 +216,64 @@ export class Spaces {
     if (!space) return
     if (action.name !== undefined) space.name = action.name
     if (action.emoji !== undefined) space.emoji = action.emoji || undefined
-    if (action.color) space.color = action.color
-    if (action.color2 !== undefined) space.color2 = action.color2 || undefined
-    if (action.appearance !== undefined) space.appearance = action.appearance || undefined
-    if (action.agentAccess !== undefined) space.agentAccess = action.agentAccess === 'read' || action.agentAccess === 'act' ? action.agentAccess : undefined
-    if (action.background !== undefined) space.background = action.background || undefined
+    if (action.color !== undefined) {
+      const color = normalizeHexColor(action.color)
+      if (color) space.color = color
+    }
+    if (action.color2 !== undefined) {
+      if (action.color2 === '') space.color2 = undefined
+      else {
+        const color2 = normalizeHexColor(action.color2)
+        if (color2) space.color2 = color2
+      }
+    }
+    if (action.appearance !== undefined) {
+      if (action.appearance === 'light' || action.appearance === 'dark') space.appearance = action.appearance
+      else if (action.appearance === '') space.appearance = undefined
+    }
+    if (action.agentAccess !== undefined) {
+      space.agentAccess = action.agentAccess === 'read' || action.agentAccess === 'act' ? action.agentAccess : undefined
+      if (space.agentAccess !== 'act') this.browser.workPool.closeSpace(space.id)
+    }
+    if (action.background !== undefined) {
+      if (action.background === 'sea') space.background = 'sea'
+      else if (action.background === '') space.background = undefined
+    }
+    if (action.chromeTheme !== undefined) space.chromeTheme = action.chromeTheme === null ? undefined : validateSpaceChromeTheme(action.chromeTheme)
+    if (action.seaPhase !== undefined) space.seaPhase = action.seaPhase === '' ? undefined : validateSeaPhase(action.seaPhase)
+    const prevChromeStyle = this.browser.state.settings.chromeStyle
+    if (action.chromeStyle === 'charcoal' || action.chromeStyle === 'space') {
+      this.browser.state.settings.chromeStyle = action.chromeStyle
+    }
+    const chromeStyleChanged = this.browser.state.settings.chromeStyle !== prevChromeStyle
     if (action.profileId && action.profileId !== space.profileId && this.browser.store.profile(action.profileId)) {
+      this.browser.workPool.closeSpace(space.id)
+      this.browser.workPages.dropSpace(space.id)
+      this.browser.work.moveSpaceCanvases(space.profileId, action.profileId, space.id)
       for (const item of spaceItems(this.browser.state, space)) this.browser.dropLive(item.id)
       space.profileId = action.profileId
       space.splits = []
-      if (space.id === this.browser.space.id && space.activeItemId) return this.browser.activate(space.activeItemId)
+      if (space.id === this.browser.space.id && space.activeItemId) {
+        this.browser.activate(space.activeItemId)
+        if (chromeStyleChanged) this.relayoutOtherWindows()
+        this.browser.bends.refresh()
+        return
+      }
     }
+    if (chromeStyleChanged) this.relayoutOtherWindows()
     this.browser.relayout()
+    this.browser.bends.refresh()
   }
+}
+
+function findNormalFolder(nodes: PinnedNode[], id: ID, seen = new Set<ID>()): PinnedFolder | undefined {
+  for (const node of nodes) {
+    if (node.kind !== 'folder' || seen.has(node.id)) continue
+    seen.add(node.id)
+    if (node.live) continue
+    if (node.id === id) return node
+    const hit = findNormalFolder(node.children, id, seen)
+    if (hit) return hit
+  }
+  return undefined
 }

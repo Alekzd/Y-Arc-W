@@ -50,11 +50,6 @@
   color: --text-on(var(--hovered-fill));
 }
 
-.sheet .btn.small {
-  padding: 4px 10px;
-  font-size: var(--type-sm);
-}
-
 .sheet input[type='range'] {
   accent-color: var(--accent);
   width: 160px;

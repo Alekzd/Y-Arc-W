@@ -1,5 +1,25 @@
 import type { ReleaseNotes } from '../../shared/types'
-import { compareVersions } from '../update/release.ts'
+
+function parseVersion(text: string): { parts: number[]; preRelease: string } {
+  const v = text.trim().replace(/^v/i, '').split('+')[0]
+  const dash = v.indexOf('-')
+  const core = dash < 0 ? v : v.slice(0, dash)
+  const preRelease = dash < 0 ? '' : v.slice(dash + 1)
+  return { parts: core.split('.').map((n) => Number.parseInt(n, 10) || 0), preRelease }
+}
+
+function compareVersions(a: string, b: string): number {
+  const x = parseVersion(a)
+  const y = parseVersion(b)
+  for (let i = 0; i < Math.max(x.parts.length, y.parts.length); i++) {
+    const d = (x.parts[i] ?? 0) - (y.parts[i] ?? 0)
+    if (d !== 0) return Math.sign(d)
+  }
+  if (x.preRelease === y.preRelease) return 0
+  if (!x.preRelease) return 1
+  if (!y.preRelease) return -1
+  return Math.sign(x.preRelease.localeCompare(y.preRelease, 'en', { numeric: true }))
+}
 
 /** scripts/changelog.mjs. `changes`: version → the changes for users merged in it; a version may have none. `thanks`: version → the outside contributors whose PRs it has. */
 export interface Changelog {

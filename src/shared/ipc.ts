@@ -3,11 +3,29 @@ import type { AgentBarOp, AgentBarState, AgentPick } from './agent'
 import type { ZapPick } from './bend-views'
 import type { CanvasFindOp } from './canvas-find'
 import type { CanvasImage, CanvasLoad, CanvasScene, InboxItem, LiveCard } from './canvas'
-import type { AppState, OverlayMode, Rect, SearchResult } from './types'
-import type { HistoryDevice, HistoryRow, LittleState } from './ipc-types'
+import type { ThemePackV1 } from './chrome-theme'
+import type { CliPresetsConfig, CliRunInfo, CliRunRequest, ClusterActivitySnapshot } from './cli-presets'
+import type {
+  ApiProvidersSnapshot,
+  ApiProviderUpsertInput,
+  ApiRunRequest,
+  ProviderEnvironmentReport
+} from './api-providers'
+import type { T3Catalog, T3RunRequest, WorkCanvasT3Binding, WorkCanvasT3BindingPatch } from './t3-bridge'
+import type { AppState, ID, OverlayMode, Rect, SearchResult, ThemePackSummary } from './types'
+import type {
+  WorkCanvasMessage,
+  WorkCanvasSnapshot,
+  WorkEdge,
+  WorkEdgeCreateInput,
+  WorkNode,
+  WorkNodePosition,
+  WorkNodeUpsertInput
+} from './work'
+import type { HistoryDevice, HistoryRow, LittleState, ThemePackApplyResult, ThemePackImportResult } from './ipc-types'
 import type { PermissionPrompt, PromptOp } from './permissions'
 
-export type { HistoryDevice, HistoryRow, LittleState } from './ipc-types'
+export type { HistoryDevice, HistoryRow, LittleState, ThemePackApplyResult, ThemePackImportResult } from './ipc-types'
 
 export const TOAST_MS = 2200
 
@@ -46,13 +64,55 @@ export const IPC = {
   canvasExport: 'arc:canvas-export',
   canvasLive: 'arc:canvas-live',
   canvasShown: 'arc:canvas-shown',
+  canvasAiChat: 'arc:canvas-ai-chat',
   capturePick: 'arc:capture-pick',
   downloadDrag: 'arc:download-drag',
   swipe: 'arc:swipe',
   bendPick: 'arc:bend-pick',
   agentPick: 'arc:agent-pick',
   agentBar: 'arc:agent-bar',
-  agentBarOp: 'arc:agent-bar-op'
+  agentBarOp: 'arc:agent-bar-op',
+  workLoad: 'arc:work-load',
+  workUpdate: 'arc:work-update',
+  workUpsertNode: 'arc:work-upsert-node',
+  workMoveNode: 'arc:work-move-node',
+  workDeleteNode: 'arc:work-delete-node',
+  workDeleteNodes: 'arc:work-delete-nodes',
+  workClearCanvas: 'arc:work-clear-canvas',
+  workConnectNodes: 'arc:work-connect-nodes',
+  workUpdateEdge: 'arc:work-update-edge',
+  workDeleteEdge: 'arc:work-delete-edge',
+  workAutoLayout: 'arc:work-auto-layout',
+  workOpenUrl: 'arc:work-open-url',
+  workExport: 'arc:work-export',
+  workListPresets: 'arc:work-list-presets',
+  workSavePresets: 'arc:work-save-presets',
+  workOpenPresets: 'arc:work-open-presets',
+  workDetectProviders: 'arc:work-detect-providers',
+  workListApiProviders: 'arc:work-list-api-providers',
+  workSaveApiProvider: 'arc:work-save-api-provider',
+  workDeleteApiProvider: 'arc:work-delete-api-provider',
+  workSetDefaultApiProvider: 'arc:work-set-default-api-provider',
+  workRunApi: 'arc:work-run-api',
+  workRunCli: 'arc:work-run-cli',
+  workStopCli: 'arc:work-stop-cli',
+  workRunStatus: 'arc:work-run-status',
+  workClusterActivity: 'arc:work-cluster-activity',
+  workClusterActivityUpdate: 'arc:work-cluster-activity-update',
+  workToggleSplit: 'arc:work-toggle-split',
+  workToggleExpand: 'arc:work-toggle-expand',
+  workSyncMessages: 'arc:work-sync-messages',
+  workT3Catalog: 'arc:work-t3-catalog',
+  workT3CatalogUpdate: 'arc:work-t3-catalog-update',
+  workT3Binding: 'arc:work-t3-binding',
+  workT3SetBinding: 'arc:work-t3-set-binding',
+  workRunT3: 'arc:work-run-t3',
+  themePacksList: 'arc:theme-packs-list',
+  themePacksGet: 'arc:theme-packs-get',
+  themePacksImport: 'arc:theme-packs-import',
+  themePacksExport: 'arc:theme-packs-export',
+  themePacksDelete: 'arc:theme-packs-delete',
+  themePacksApply: 'arc:theme-packs-apply'
 } as const
 
 /** What web pages and extensions can send on (src/main/core/page-ipc.ts); Ghostery's preload fixes the names of its two. */
@@ -71,7 +131,7 @@ export const PAGE_IPC = {
 } as const
 
 export interface EditRequest {
-  kind: 'rename' | 'renameFolder' | 'renameCanvas'
+  kind: 'rename' | 'renameFolder' | 'renameCanvas' | 'renameWork'
   id: string
 }
 
@@ -127,6 +187,31 @@ export interface LittleAnchor {
   y: number
 }
 
+export type CanvasAiSource = 't3' | 'cli' | 'api'
+
+export interface CanvasAiChatRequest {
+  prompt: string
+  contextText?: string
+  mode?: CanvasAiSource
+  providerId?: string
+  presetId?: string
+  t3ProviderId?: string
+  t3Model?: string
+  t3Options?: Record<string, string>
+  t3ThreadId?: string
+  t3ProjectId?: string
+  history?: { role: 'user' | 'assistant'; text: string }[]
+}
+
+export interface CanvasAiChatResponse {
+  ok: boolean
+  reply?: string
+  error?: string
+  providerLabel?: string
+  model?: string
+  t3ThreadId?: string
+}
+
 export interface ArcApi {
   platform: NodeJS.Platform
   getState(): Promise<AppState>
@@ -172,6 +257,7 @@ export interface ArcApi {
   canvasLive(cards: LiveCard[]): void
   /** Taking the page out of the window doesn't hide its document. */
   onCanvasShown(cb: (shown: boolean) => void): () => void
+  canvasAiChat(req: CanvasAiChatRequest): Promise<CanvasAiChatResponse>
   /** In overlay page coordinates; `depth` steps out to the element's ancestors. */
   capturePick(x: number, y: number, depth: number): Promise<Rect | undefined>
   bendPick(x: number, y: number, depth: number): Promise<ZapPick | undefined>
@@ -181,4 +267,45 @@ export interface ArcApi {
   agentBar(op: AgentBarOp): Promise<void>
   /** From a row's cancelled dragstart: only main can start a drag of a file on disk. */
   dragDownload(id: string): void
+  workLoad(): Promise<WorkCanvasSnapshot | undefined>
+  onWorkUpdate(cb: (snapshot: WorkCanvasSnapshot) => void): () => void
+  workUpsertNode(input: WorkNodeUpsertInput): Promise<WorkNode>
+  workMoveNode(nodeId: ID, position: WorkNodePosition): Promise<WorkNode | undefined>
+  workDeleteNode(nodeId: ID): Promise<boolean>
+  workDeleteNodes(nodeIds: ID[]): Promise<{ deletedNodeIds: ID[]; deletedCount: number }>
+  workClearCanvas(): Promise<number>
+  workConnectNodes(input: WorkEdgeCreateInput): Promise<WorkEdge>
+  workUpdateEdge(edgeId: ID, label: string): Promise<WorkEdge | undefined>
+  workDeleteEdge(edgeId: ID): Promise<boolean>
+  workAutoLayout(): Promise<WorkCanvasSnapshot | undefined>
+  workOpenUrl(url: string, mode?: 'peek' | 'tab' | 'split'): Promise<void>
+  workExport(format: 'markdown' | 'csv', nodeId?: ID): Promise<boolean>
+  workListPresets(): Promise<CliPresetsConfig>
+  workSavePresets(config: CliPresetsConfig): Promise<CliPresetsConfig>
+  workOpenPresets(): Promise<void>
+  workDetectProviders(): Promise<ProviderEnvironmentReport>
+  workListApiProviders(): Promise<ApiProvidersSnapshot>
+  workSaveApiProvider(input: ApiProviderUpsertInput): Promise<ApiProvidersSnapshot>
+  workDeleteApiProvider(providerId: string): Promise<ApiProvidersSnapshot>
+  workSetDefaultApiProvider(providerId: string): Promise<ApiProvidersSnapshot>
+  workRunApi(req: ApiRunRequest): Promise<CliRunInfo>
+  workRunCli(req: CliRunRequest): Promise<CliRunInfo>
+  workStopCli(): Promise<boolean>
+  workRunStatus(): Promise<CliRunInfo | null>
+  workClusterActivity(): Promise<ClusterActivitySnapshot>
+  onWorkClusterActivity(cb: (snap: ClusterActivitySnapshot) => void): () => void
+  workToggleSplit(): Promise<boolean>
+  workToggleExpand(): Promise<boolean>
+  workSyncMessages(): Promise<WorkCanvasMessage[]>
+  workT3Catalog(): Promise<T3Catalog>
+  onWorkT3Catalog(cb: (catalog: T3Catalog) => void): () => void
+  workT3Binding(): Promise<WorkCanvasT3Binding | null>
+  workT3SetBinding(patch: WorkCanvasT3BindingPatch): Promise<WorkCanvasT3Binding | null>
+  workRunT3(req: T3RunRequest): Promise<CliRunInfo>
+  themePacksList(): Promise<ThemePackSummary[]>
+  themePacksGet(id: string): Promise<{ pack: ThemePackV1 } | null>
+  themePacksImport(rawJson: string): Promise<ThemePackImportResult>
+  themePacksExport(id?: string, spaceId?: ID): Promise<string | undefined>
+  themePacksDelete(id: string): Promise<boolean>
+  themePacksApply(id: string, spaceId?: ID): Promise<ThemePackApplyResult>
 }

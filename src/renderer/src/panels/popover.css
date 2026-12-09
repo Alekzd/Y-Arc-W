@@ -6,7 +6,7 @@
   border: 1px solid var(--panel-line);
   border-radius: var(--radius-xl);
   box-shadow: var(--shadow-lg);
-  animation: fade var(--duration-fade) var(--ease);
+  transform-origin: top center;
 }
 
 .popover-title {
@@ -29,10 +29,23 @@
   font: inherit;
   text-align: left;
   cursor: default;
+  transition: background var(--duration-fade) var(--ease), transform var(--duration-fade) var(--ease);
 }
 
 .popover-row:hover {
   background: var(--hover);
+}
+
+.popover-row:active {
+  transform: scale(0.985);
+}
+
+.popover-row .pin {
+  transition: opacity var(--duration-fade) var(--ease), background var(--duration-fade) var(--ease), transform var(--duration-fade) var(--ease);
+}
+
+.popover-row .pin:active {
+  transform: scale(0.95);
 }
 
 .popover-label {
@@ -79,4 +92,11 @@
   padding: 3px 8px;
   font-size: var(--type-sm);
   color: var(--text-3);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .popover-row,
+  .popover-row .pin {
+    transition: none !important;
+  }
 }

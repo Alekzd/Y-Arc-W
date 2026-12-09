@@ -2,13 +2,23 @@ YARC
 Copyright © 2026 YARC contributors. Licensed under GPL-3.0-or-later (see LICENSE).
 
 YARC is an independent, open-source project. It is not affiliated with,
-endorsed by or connected to The Browser Company. "Arc" is a trademark of
-The Browser Company and is used here only to describe compatibility, such as
-importing data from Arc.
+endorsed by or connected to The Browser Company or Zen Browser. "Arc" is a
+trademark of The Browser Company, and "Zen" / "Zen Browser" refers to the
+independent open-source browser project by its respective authors; both names
+are used here solely to describe optional data import compatibility.
 
-YARC's code and artwork are its own. It is built on Electron and Chromium,
-which have their own licenses.
+YARC's code and artwork are its own; no source code or artwork is copied from
+Arc or Zen Browser. It is built on Electron and Chromium, which have their own
+licenses.
 
 YARC bundles the Space Grotesk typeface (src/renderer/src/fonts/), Copyright
 2020 The Space Grotesk Project Authors, licensed under the SIL Open Font
 License 1.1 (src/renderer/src/fonts/OFL.txt).
+
+YARC Work (Modified Fork Notice - GPL-3.0 Section 5(a))
+YARC Work is a modified fork of YARC (https://github.com/yenebeb/yarc,
+modified 2026), licensed under GPL-3.0-or-later (see LICENSE). Notable
+modifications added on top of upstream YARC include Work Canvas, Interactive
+Canvas AI, a dedicated Canvas sidebar section, a multi-provider AI runner
+(Direct API / Local CLI / optional T3 Code), Chrome Mods, and curated theme
+presets.

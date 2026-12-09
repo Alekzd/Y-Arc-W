@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
-import { appearanceOf } from '../../shared/sea'
 import { createRoot } from 'react-dom/client'
 import { MAX_PANES, paneIds, placePane, previewRect, sideAt, type Side } from '../../shared/split'
+import { applyChromeMods } from '../../shared/ipc-types'
 import { findItem, tabTitle } from '../../shared/tree'
 import type { AppState, ID, Rect } from '../../shared/types'
-import { activeSpace, arc, cx, dispatch, displayHost, isMac, useAppState, useOverlayMode, useSpaceTheme, useToast } from './api'
+import { activeSpace, arc, cx, dispatch, displayHost, isMac, useAppState, useChromeTheme, useOverlayMode, useToast } from './api'
 import { Favicon, Icon } from './icons'
 import { AdblockPopover } from './panels/AdblockPopover'
+import { BookmarksPopover } from './panels/BookmarksPopover'
+import { CanvasCreateModal } from './panels/CanvasCreateModal'
 import { ExtensionsPopover } from './panels/ExtensionsPopover'
 import { UpdateReady, WhatsNew } from './panels/Intro'
 import { TourCard } from './panels/TourCard'
@@ -15,7 +17,10 @@ import { LiveFolderEditor } from './panels/LiveFolderEditor'
 import { Settings } from './panels/Settings'
 import { SharePicker } from './panels/SharePicker'
 import { SpaceEditor } from './panels/SpaceEditor'
+import { BookmarkBar } from './BookmarkBar'
 import { Sidebar } from './Sidebar'
+import { ThemePicker } from './panels/ThemePicker'
+import { TopToolbar } from './TopToolbar'
 import { BendEditor } from './panels/BendEditor'
 import { BendImport } from './panels/BendImport'
 import { BendReview } from './panels/BendReview'
@@ -25,129 +30,229 @@ import { Capture } from './panels/Capture'
 import { CommandBar } from './panels/CommandBar'
 import { Onboarding } from './panels/Onboarding'
 import './styles.css'
+import './top-chrome.css'
+import './overlay.css'
+import './chrome-mods.css'
 
 const close = () => dispatch({ type: 'overlay', mode: { kind: 'none' } })
 const endTour = () => dispatch({ type: 'endTour' })
 
+function chromeHostClasses(state: AppState, includeTopToolbar = false): string {
+  return cx(
+    isMac ? 'mac' : 'win',
+    state.fullscreen && 'fullscreen',
+    includeTopToolbar && !state.settings.sidebarVisible && 'sidebar-hidden',
+    state.settings.sidebarRight && 'sidebar-right',
+    includeTopToolbar && 'has-top-toolbar',
+    state.tabDrag && 'tab-dragging'
+  )
+}
+
+function FloatingBookmarkBar({ state }: { state: AppState }) {
+  if (!state.settings.bookmarkBar || !state.topToolbarRevealed) return null
+  return (
+    <div
+      style={{ position: 'fixed', inset: 0, pointerEvents: 'none', zIndex: 0 }}
+      onMouseEnter={() => dispatch({ type: 'command', id: 'topToolbarReveal', keepOverlay: true })}
+      onFocus={() => dispatch({ type: 'command', id: 'topToolbarPin', keepOverlay: true })}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+          dispatch({ type: 'command', id: 'topToolbarUnpin', keepOverlay: true })
+        }
+      }}
+    >
+      <div
+        style={{
+          position: 'absolute',
+          top: 40,
+          left: 0,
+          right: 0,
+          height: 30,
+          background: 'var(--panel)',
+          borderBottom: '1px solid var(--panel-line)',
+          boxShadow: 'var(--shadow-lg)',
+          pointerEvents: 'auto'
+        }}
+      />
+      <div style={{ pointerEvents: 'auto' }}>
+        <BookmarkBar state={state} />
+      </div>
+    </div>
+  )
+}
+
+function FloatingTopToolbarLayer({ state, inert }: { state: AppState; inert?: boolean }) {
+  if (!state.topToolbarRevealed) return null
+  return (
+    <div className={cx('top-toolbar-overlay-layer', chromeHostClasses(state, true))} inert={inert}>
+      <TopToolbar state={state} floating />
+      <FloatingBookmarkBar state={state} />
+    </div>
+  )
+}
+
+const TOOLBAR_PINNING_OVERLAYS = new Set(['command', 'extensions', 'adblock', 'bookmarks-popover', 'bookmark-editor', 'bends'])
+
 function App() {
   const state = useAppState()
   const { mode, opened } = useOverlayMode()
-  const space = state ? activeSpace(state) : undefined
-  const appearanceOfRevealedSidebarOnly = mode.kind === 'sidebar' && space ? appearanceOf(space) : undefined
-  useSpaceTheme(space, appearanceOfRevealedSidebarOnly)
+  useChromeTheme(state)
+
+  useEffect(() => {
+    applyChromeMods(state?.settings.enabledChromeMods)
+  }, [state?.settings.enabledChromeMods])
 
   if (!state || mode.kind === 'none') return null
   const freshOnEachOpen = `${mode.kind}-${opened}`
-  switch (mode.kind) {
-    case 'sidebar':
-      return (
-        <div className={cx(isMac ? 'mac' : 'win', state.fullscreen && 'fullscreen', state.settings.sidebarRight && 'sidebar-right')} style={{ height: '100%' }}>
-          {/* Zones first so the sidebar stays on top: only over the page does a drag make a split. */}
-          {state.tabDrag ? <SplitDropZones state={state} overlayInWindow={{ x: 0, y: 0 }} /> : null}
-          <Sidebar state={state} floating />
-        </div>
-      )
-    case 'find':
-      return <FindBar key={freshOnEachOpen} />
-    case 'notice':
-      return (
-        <div className="notice" role="status" onMouseDown={close}>
-          {mode.text}
-        </div>
-      )
-    case 'switcher':
-      return <Switcher state={state} order={mode.order} index={mode.index} />
-    case 'command':
-      return (
-        <>
-          <div className="scrim clear" onMouseDown={close} />
-          <CommandBar key={freshOnEachOpen} state={state} mode={mode} close={close} />
-        </>
-      )
-    case 'extensions':
-      return <ExtensionsPopover key={freshOnEachOpen} state={state} profileId={mode.profileId} anchor={mode.anchor} close={close} />
-    case 'adblock':
-      return <AdblockPopover key={freshOnEachOpen} state={state} itemId={mode.itemId} anchor={mode.anchor} close={close} />
-    case 'settings':
-      return (
-        <>
-          <div className="scrim" onMouseDown={close} />
-          <Settings key={freshOnEachOpen} state={state} section={mode.section} close={close} />
-        </>
-      )
-    case 'library':
-      return (
-        <>
-          <div className="scrim" onMouseDown={close} />
-          <Library key={`${freshOnEachOpen}-${mode.tab}`} state={state} close={close} initialTab={mode.tab} />
-        </>
-      )
-    case 'space-editor':
-      return (
-        <>
-          <div className="scrim" onMouseDown={close} />
-          <SpaceEditor key={`${freshOnEachOpen}-${mode.spaceId}`} state={state} close={close} spaceId={mode.spaceId} />
-        </>
-      )
-    case 'live-folder':
-      return (
-        <>
-          <div className="scrim" onMouseDown={close} />
-          <LiveFolderEditor key={`${freshOnEachOpen}-${mode.folderId}`} state={state} close={close} folderId={mode.folderId} />
-        </>
-      )
-    case 'share-picker':
-      return (
-        <>
-          <div className="scrim" onMouseDown={close} />
-          <SharePicker key={mode.id} mode={mode} />
-        </>
-      )
-    case 'bends':
-      return <BendsPopover key={freshOnEachOpen} state={state} anchor={mode.anchor} close={close} />
-    case 'bend-editor':
-      return <BendEditor state={state} mode={mode} close={close} />
-    case 'bend-review':
-      return (
-        <>
-          <div className="scrim" onMouseDown={() => dispatch({ type: 'bend', op: 'answerReview', id: state.bends?.review?.id ?? '', add: false, spaces: 'this' })} />
-          <BendReview key={freshOnEachOpen} state={state} />
-        </>
-      )
-    case 'bend-import':
-      return (
-        <>
-          <div className="scrim" onMouseDown={close} />
-          <BendImport key={freshOnEachOpen} state={state} close={close} />
-        </>
-      )
-    case 'peek':
-      return <PeekFrame card={mode.card} />
-    case 'split-drop':
-      return <SplitDropZones state={state} overlayInWindow={state.layout.content} />
-    case 'agent-note':
-      return <AgentNote key={freshOnEachOpen} state={state} itemId={mode.itemId} pageInOverlay={mode.page} readable={mode.readable} close={close} />
-    case 'capture':
-      return <Capture key={freshOnEachOpen} state={state} pageInOverlay={mode.page} close={close} />
-    case 'tour':
-      return <TourCard state={state} close={endTour} />
-    case 'onboarding':
-      return <Onboarding state={state} screen={mode.screen} />
-    case 'update':
-      return (
-        <>
-          <div className="scrim intro-scrim" onMouseDown={close} />
-          <UpdateReady key={freshOnEachOpen} update={state.update} close={close} />
-        </>
-      )
-    case 'whats-new':
-      return (
-        <>
-          <div className="scrim intro-scrim" onMouseDown={close} />
-          <WhatsNew key={freshOnEachOpen} releases={mode.releases} spotlights={mode.spotlights} boards={mode.boards} close={close} />
-        </>
-      )
-  }
+  const body = (() => {
+    switch (mode.kind) {
+      case 'sidebar':
+        return (
+          <div
+            className={cx(
+              chromeHostClasses(state, !!state.topToolbarRevealed),
+              state.settings.topToolbar && state.topToolbarRevealed === undefined && 'top-toolbar-docked'
+            )}
+            style={{ height: '100%' }}
+          >
+            {state.sidebarReveal && state.topToolbarRevealed && !state.tabDrag ? (
+              <div className="scrim clear" onMouseDown={() => dispatch({ type: 'command', id: 'topToolbarDismissAll', keepOverlay: true })} />
+            ) : null}
+            {/* Zones first so the sidebar stays on top: only over the page does a drag make a split. */}
+            {state.tabDrag ? <SplitDropZones state={state} overlayInWindow={{ x: 0, y: 0 }} /> : null}
+            <FloatingBookmarkBar state={state} />
+            {state.sidebarReveal || !state.topToolbarRevealed ? <Sidebar state={state} floating /> : null}
+            {state.topToolbarRevealed ? <TopToolbar state={state} floating /> : null}
+          </div>
+        )
+      case 'find':
+        return <FindBar key={freshOnEachOpen} />
+      case 'notice':
+        return (
+          <div className="notice" role="status" onMouseDown={close}>
+            {mode.text}
+          </div>
+        )
+      case 'switcher':
+        return <Switcher state={state} order={mode.order} index={mode.index} />
+      case 'command':
+        return (
+          <>
+            <div className="scrim clear" onMouseDown={close} />
+            <CommandBar key={freshOnEachOpen} state={state} mode={mode} close={close} />
+          </>
+        )
+      case 'extensions':
+        return <ExtensionsPopover key={freshOnEachOpen} state={state} profileId={mode.profileId} anchor={mode.anchor} close={close} />
+      case 'adblock':
+        return <AdblockPopover key={freshOnEachOpen} state={state} itemId={mode.itemId} anchor={mode.anchor} close={close} />
+      case 'bookmarks-popover':
+      case 'bookmark-editor':
+        return <BookmarksPopover key={freshOnEachOpen} state={state} mode={mode} close={close} />
+      case 'settings':
+        return (
+          <>
+            <div className="scrim" onMouseDown={close} />
+            <Settings key={freshOnEachOpen} state={state} section={mode.section} close={close} />
+          </>
+        )
+      case 'library':
+        return (
+          <>
+            <div className="scrim" onMouseDown={close} />
+            <Library key={`${freshOnEachOpen}-${mode.tab}`} state={state} close={close} initialTab={mode.tab} />
+          </>
+        )
+      case 'space-editor':
+        return (
+          <>
+            <div className="scrim" onMouseDown={close} />
+            <SpaceEditor key={`${freshOnEachOpen}-${mode.spaceId}`} state={state} close={close} spaceId={mode.spaceId} />
+          </>
+        )
+      case 'theme-picker':
+        return (
+          <>
+            <div className="scrim clear" onMouseDown={close} />
+            <ThemePicker key={`${freshOnEachOpen}-${mode.spaceId}`} state={state} spaceId={mode.spaceId} close={close} />
+          </>
+        )
+      case 'canvas-create':
+        return (
+          <>
+            <div className="scrim" onMouseDown={close} />
+            <CanvasCreateModal key={freshOnEachOpen} close={close} incognito={Boolean(state?.incognito)} />
+          </>
+        )
+      case 'live-folder':
+        return (
+          <>
+            <div className="scrim" onMouseDown={close} />
+            <LiveFolderEditor key={`${freshOnEachOpen}-${mode.folderId}`} state={state} close={close} folderId={mode.folderId} />
+          </>
+        )
+      case 'share-picker':
+        return (
+          <>
+            <div className="scrim" onMouseDown={close} />
+            <SharePicker key={mode.id} mode={mode} />
+          </>
+        )
+      case 'bends':
+        return <BendsPopover key={freshOnEachOpen} state={state} anchor={mode.anchor} close={close} />
+      case 'bend-editor':
+        return <BendEditor state={state} mode={mode} close={close} />
+      case 'bend-review':
+        return (
+          <>
+            <div className="scrim" onMouseDown={() => dispatch({ type: 'bend', op: 'answerReview', id: state.bends?.review?.id ?? '', add: false, spaces: 'this' })} />
+            <BendReview key={freshOnEachOpen} state={state} />
+          </>
+        )
+      case 'bend-import':
+        return (
+          <>
+            <div className="scrim" onMouseDown={close} />
+            <BendImport key={freshOnEachOpen} state={state} close={close} />
+          </>
+        )
+      case 'peek':
+        return <PeekFrame card={mode.card} peekUrl={state.peek?.url} />
+      case 'split-drop':
+        return <SplitDropZones state={state} overlayInWindow={state.layout.content} />
+      case 'agent-note':
+        return <AgentNote key={freshOnEachOpen} state={state} itemId={mode.itemId} pageInOverlay={mode.page} readable={mode.readable} close={close} />
+      case 'capture':
+        return <Capture key={freshOnEachOpen} state={state} pageInOverlay={mode.page} close={close} />
+      case 'tour':
+        return <TourCard state={state} close={endTour} />
+      case 'onboarding':
+        return <Onboarding state={state} screen={mode.screen} />
+      case 'update':
+        return (
+          <>
+            <div className="scrim intro-scrim" onMouseDown={close} />
+            <UpdateReady key={freshOnEachOpen} update={state.update} close={close} />
+          </>
+        )
+      case 'whats-new':
+        return (
+          <>
+            <div className="scrim intro-scrim" onMouseDown={close} />
+            <WhatsNew key={freshOnEachOpen} releases={mode.releases} spotlights={mode.spotlights} boards={mode.boards} close={close} />
+          </>
+        )
+    }
+  })()
+
+  return TOOLBAR_PINNING_OVERLAYS.has(mode.kind) ? (
+    <>
+      <FloatingTopToolbarLayer state={state} inert />
+      {body}
+    </>
+  ) : (
+    body
+  )
 }
 
 type Point = { x: number; y: number }
@@ -234,7 +339,7 @@ function SplitDropZones({ state, overlayInWindow }: { state: AppState; overlayIn
   )
 }
 
-function PeekFrame({ card }: { card: Rect }) {
+function PeekFrame({ card, peekUrl }: { card: Rect; peekUrl?: string }) {
   const peek = (op: 'close' | 'expand' | 'split') => () => dispatch({ type: 'peek', op })
   return (
     <>
@@ -248,6 +353,20 @@ function PeekFrame({ card }: { card: Rect }) {
         </button>
         <button title="Open in split view" onClick={peek('split')}>
           <Icon name="split" />
+        </button>
+        <button title="Copy URL" aria-label="Copy URL" onClick={() => dispatch({ type: 'copyUrl' })}>
+          <Icon name="link" />
+        </button>
+        <button
+          title="Open in Little Window"
+          aria-label="Open in Little Window"
+          disabled={!peekUrl}
+          onClick={() => {
+            if (peekUrl) dispatch({ type: 'littleArc', url: peekUrl })
+            dispatch({ type: 'peek', op: 'close' })
+          }}
+        >
+          <Icon name="external" />
         </button>
       </div>
     </>

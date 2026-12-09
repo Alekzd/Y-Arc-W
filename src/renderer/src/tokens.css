@@ -2,9 +2,102 @@
   result: oklch(from var(--fill) calc(0.22 + 0.78 * round(up, clamp(0, 0.58 - l, 1), 1)) 0 0);
 }
 
+@property --sg-angle {
+  syntax: '<angle>';
+  inherits: true;
+  initial-value: 160deg;
+}
+
+@property --sg-c0 {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #09090b;
+}
+
+@property --sg-c1 {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #09090b;
+}
+
+@property --sg-c2 {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #09090b;
+}
+
+@property --sg-p0 {
+  syntax: '<percentage>';
+  inherits: true;
+  initial-value: 0%;
+}
+
+@property --sg-p1 {
+  syntax: '<percentage>';
+  inherits: true;
+  initial-value: 50%;
+}
+
+@property --sg-p2 {
+  syntax: '<percentage>';
+  inherits: true;
+  initial-value: 100%;
+}
+
+@property --tp-angle {
+  syntax: '<angle>';
+  inherits: false;
+  initial-value: 160deg;
+}
+
+@property --tp-c0 {
+  syntax: '<color>';
+  inherits: false;
+  initial-value: #09090b;
+}
+
+@property --tp-c1 {
+  syntax: '<color>';
+  inherits: false;
+  initial-value: #09090b;
+}
+
+@property --tp-c2 {
+  syntax: '<color>';
+  inherits: false;
+  initial-value: #09090b;
+}
+
+@property --tp-p0 {
+  syntax: '<percentage>';
+  inherits: false;
+  initial-value: 0%;
+}
+
+@property --tp-p1 {
+  syntax: '<percentage>';
+  inherits: false;
+  initial-value: 50%;
+}
+
+@property --tp-p2 {
+  syntax: '<percentage>';
+  inherits: false;
+  initial-value: 100%;
+}
+
 :root {
   --space: #7c6cf2;
   --space-2: var(--space);
+  --space-gradient: linear-gradient(160deg, var(--bg) 0%, var(--bg-2) 100%);
+  --space-gradient-smooth: linear-gradient(var(--sg-angle) in oklab, var(--sg-c0) var(--sg-p0), var(--sg-c1) var(--sg-p1), var(--sg-c2) var(--sg-p2));
+  --space-gradient-radial-smooth: radial-gradient(circle at 50% 50% in oklab, var(--sg-c0) var(--sg-p0), var(--sg-c1) var(--sg-p1), var(--sg-c2) var(--sg-p2));
+  --space-grain-opacity: 0.22;
+  --space-glass-opacity: 1;
+  --space-lightness: 0;
+  --space-contrast: 1;
+  --duration-theme: 0.55s;
+  --ease-smooth: cubic-bezier(0.22, 1, 0.36, 1);
   --font: -apple-system, BlinkMacSystemFont, 'Segoe UI Variable Text', 'Segoe UI', Inter, system-ui, sans-serif;
   --font-display: 'Space Grotesk', var(--font);
   --bg: color-mix(in oklab, var(--space) 26%, #f4f2fb);
@@ -35,6 +128,7 @@
   --float-text: #f1eff6;
   --tile: rgb(255 255 255 / 0.1);
   --space-strong: oklch(from var(--space) calc(l * 0.67) c h);
+  --folder-icon: var(--text);
   --vibrant-1: color-mix(in srgb, var(--space) 74%, transparent);
   --vibrant-2: color-mix(in srgb, var(--space-2) 62%, transparent);
   --white: #fff;
@@ -61,11 +155,13 @@
   --duration-fade: 0.12s;
   --duration-pop: 0.14s;
   --duration-slide: 0.16s;
+  --duration-space: 0.18s;
   --duration-toast: 0.18s;
   --duration-sink: 0.6s;
   --duration-twinkle: 4s;
   --ease: ease-out;
-  --gold: #f5c451;
+  --ease-spring: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --gold: #855700;
   --sea-star: #f4f3f8;
   --sea-ink: #36315f;
   --sea-ink-strong: #1b1840;
@@ -97,24 +193,163 @@
 }
 
 :root[data-appearance='dark'] {
-  --bg: color-mix(in oklab, var(--space) 22%, #1b1a20);
-  --bg-2: color-mix(in oklab, var(--space-2) 34%, #16151a);
+  --bg: color-mix(in oklab, var(--space) 14%, #0d0d10);
+  --bg-2: color-mix(in oklab, var(--space-2) 20%, #070709);
   --text: #f1eff6;
   --text-2: rgb(241 239 246 / 0.62);
-  --text-3: rgb(241 239 246 / 0.4);
+  --text-3: rgb(241 239 246 / 0.56);
   --hover: rgb(255 255 255 / 0.07);
-  --active: rgb(255 255 255 / 0.15);
-  --active-shadow: 0 1px 2px rgb(0 0 0 / 0.25);
-  --line: rgb(255 255 255 / 0.1);
+  --active: rgb(255 255 255 / 0.14);
+  --active-shadow: 0 1px 2px rgb(0 0 0 / 0.32);
+  --line: rgb(255 255 255 / 0.09);
   --favicon-edge: none;
-  --panel: #26242c;
+  --panel: #151519;
   --panel-line: rgb(255 255 255 / 0.09);
-  --field: rgb(255 255 255 / 0.07);
+  --field: rgb(255 255 255 / 0.06);
   --accent: color-mix(in oklab, var(--space) 70%, #fff);
-  --shadow-lg: 0 24px 64px rgb(0 0 0 / 0.55), 0 2px 8px rgb(0 0 0 / 0.3);
-  --urlfield: rgb(0 0 0 / 0.18);
-  --scrim: rgb(0 0 0 / 0.35);
-  --tile: rgb(255 255 255 / 0.07);
-  --vibrant-1: color-mix(in srgb, color-mix(in oklab, var(--space) 32%, #17161b) 84%, transparent);
-  --vibrant-2: color-mix(in srgb, color-mix(in oklab, var(--space-2) 24%, #131217) 88%, transparent);
+  --shadow-lg: 0 24px 64px rgb(0 0 0 / 0.62), 0 2px 8px rgb(0 0 0 / 0.36);
+  --urlfield: rgb(0 0 0 / 0.28);
+  --scrim: rgb(0 0 0 / 0.42);
+  --tile: rgb(255 255 255 / 0.06);
+  --vibrant-1: color-mix(in srgb, color-mix(in oklab, var(--space) 20%, #0c0c0f) 88%, transparent);
+  --vibrant-2: color-mix(in srgb, color-mix(in oklab, var(--space-2) 14%, #070709) 92%, transparent);
+  --gold: #f5c451;
+}
+
+:root[data-chrome='charcoal'][data-appearance='dark'] {
+  --bg: #09090b;
+  --bg-2: #09090b;
+  --text: #eceef4;
+  --text-2: #9ca0ab;
+  --text-3: rgb(156 160 171 / 0.65);
+  --hover: rgb(255 255 255 / 0.07);
+  --active: rgb(255 255 255 / 0.13);
+  --active-shadow: 0 1px 2px rgb(0 0 0 / 0.36);
+  --line: rgb(255 255 255 / 0.08);
+  --favicon-edge: none;
+  --panel: #121216;
+  --panel-line: rgb(255 255 255 / 0.09);
+  --field: rgb(255 255 255 / 0.06);
+  --urlfield: #141418;
+  --tile: #18181d;
+  --vibrant-1: rgb(9 9 11 / 0.94);
+  --vibrant-2: rgb(9 9 11 / 0.96);
+}
+
+:root[data-chrome='charcoal'][data-appearance='light'] {
+  --bg: #ebecf0;
+  --bg-2: #ebecf0;
+  --text: #1c1d21;
+  --text-2: #5c606b;
+  --text-3: rgb(92 96 107 / 0.72);
+  --hover: rgb(0 0 0 / 0.06);
+  --active: rgb(255 255 255 / 0.92);
+  --active-shadow: 0 1px 2px rgb(0 0 0 / 0.08), 0 0 0 0.5px rgb(0 0 0 / 0.06);
+  --line: rgb(0 0 0 / 0.08);
+  --favicon-edge: drop-shadow(0 0 0.5px rgb(0 0 0 / 0.45)) drop-shadow(0 0 0.5px rgb(0 0 0 / 0.25));
+  --panel: #f7f8fa;
+  --panel-line: rgb(0 0 0 / 0.08);
+  --field: rgb(0 0 0 / 0.05);
+  --urlfield: #dfe1e7;
+  --tile: rgb(0 0 0 / 0.06);
+  --vibrant-1: rgb(235 236 240 / 0.9);
+  --vibrant-2: rgb(235 236 240 / 0.94);
+}
+
+:root {
+  --work-canvas-bg: #16171b;
+  --work-surface: #22242a;
+  --work-header: #2c2f37;
+  --work-card-bg: var(--work-surface);
+  --work-surface-2: var(--work-header);
+  --work-border: rgb(255 255 255 / 0.1);
+  --work-border-strong: rgb(255 255 255 / 0.22);
+  --work-text: #eceef4;
+  --work-text-2: #9ca0ab;
+  --work-dot: rgb(255 255 255 / 0.12);
+  --work-hover: rgb(255 255 255 / 0.08);
+  --work-accent: #7c6cf2;
+  --work-kind-objective: var(--work-accent);
+  --work-kind-checklist: #34d399;
+  --work-kind-table: #38bdf8;
+  --work-kind-card: #818cf8;
+  --work-kind-draft: #fbbf24;
+  --work-kind-live-page: #22d3ee;
+  --work-shadow: 0 10px 28px rgb(0 0 0 / 0.42), 0 1px 4px rgb(0 0 0 / 0.28);
+  --work-chrome-shadow: 0 8px 24px rgb(0 0 0 / 0.3), 0 1px 3px rgb(0 0 0 / 0.22);
+  --work-agent-chip-shadow: 0 2px 8px rgb(0 0 0 / 0.28);
+  --work-agent-popover-shadow: 0 12px 32px rgb(0 0 0 / 0.42);
+  --work-agent-ring-shadow: rgb(0 0 0 / 0.35);
+  --work-minimap-node: #3b3f4c;
+  --work-minimap-mask: rgb(14 15 18 / 0.72);
+  --work-item-bg: rgb(255 255 255 / 0.03);
+  --work-edge-label-bg: #22242a;
+  --work-edge-stroke: rgb(156 160 171 / 0.55);
+  --work-status-idle: #b6bac5;
+  --work-status-running: #7cb3ff;
+  --work-status-paused: #fbbf24;
+  --work-status-stopped: #9ca0ab;
+  --work-status-done: #5cd094;
+  --work-status-error: #f87171;
+  --work-link: #8b7eff;
+  --work-link-hover: #a99fff;
+  --work-priority-border: #f59e0b;
+  --work-priority-text: #fbbf24;
+  --work-agy-working: #7cb3ff;
+  --work-agy-review: #fbbf24;
+  --work-agy-done: #5cd094;
+  --work-agy-idle: #9ca0ab;
+  --work-agy-blocked: #f87171;
+  --work-composer-bg: rgb(34 36 42 / 0.94);
+  --work-composer-border: rgb(255 255 255 / 0.14);
+}
+
+:root[data-appearance='light'] {
+  --gold: #855700;
+  --work-canvas-bg: #f1f2f5;
+  --work-surface: #ffffff;
+  --work-header: #f5f6f8;
+  --work-border: rgb(0 0 0 / 0.1);
+  --work-border-strong: rgb(0 0 0 / 0.24);
+  --work-text: #1c1d21;
+  --work-text-2: #5c606b;
+  --work-dot: rgb(0 0 0 / 0.16);
+  --work-hover: rgb(0 0 0 / 0.06);
+  --work-accent: #5b46e5;
+  --work-kind-checklist: #059669;
+  --work-kind-table: #0284c7;
+  --work-kind-card: #4f46e5;
+  --work-kind-draft: #b45309;
+  --work-kind-live-page: #0e7490;
+  --work-shadow: 0 8px 24px rgb(0 0 0 / 0.08), 0 1px 3px rgb(0 0 0 / 0.06);
+  --work-chrome-shadow: 0 6px 20px rgb(0 0 0 / 0.08), 0 1px 3px rgb(0 0 0 / 0.07);
+  --work-agent-chip-shadow: 0 2px 8px rgb(0 0 0 / 0.12);
+  --work-agent-popover-shadow: 0 12px 32px rgb(0 0 0 / 0.16);
+  --work-agent-ring-shadow: rgb(0 0 0 / 0.08);
+  --work-minimap-node: #9ca0ab;
+  --work-minimap-mask: rgb(235 236 240 / 0.72);
+  --work-item-bg: rgb(0 0 0 / 0.035);
+  --work-edge-label-bg: #ffffff;
+  --work-edge-stroke: rgb(92 96 107 / 0.55);
+  --work-status-idle: #525763;
+  --work-status-running: #1d4ed8;
+  --work-status-paused: #b45309;
+  --work-status-stopped: #5c606b;
+  --work-status-done: #15803d;
+  --work-status-error: #b91c1c;
+  --work-link: #5b46e5;
+  --work-link-hover: #4338ca;
+  --work-priority-border: #d97706;
+  --work-priority-text: #b45309;
+  --work-agy-working: #1d4ed8;
+  --work-agy-review: #b45309;
+  --work-agy-done: #15803d;
+  --work-agy-idle: #5c606b;
+  --work-agy-blocked: #b91c1c;
+  --work-composer-bg: rgb(255 255 255 / 0.94);
+  --work-composer-border: rgb(0 0 0 / 0.12);
+}
+
+:root[data-chrome='space'] {
+  --work-accent: var(--accent);
 }

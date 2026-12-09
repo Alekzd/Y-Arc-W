@@ -13,7 +13,7 @@ type Part = 'styles' | 'script'
 const RUNS: Record<RunAt, string> = { start: 'Before the page’s own scripts', ready: 'When the page is ready', idle: 'When the page has finished loading' }
 const HERE = isMac ? 'this Mac' : 'this computer'
 
-export function CodeField({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) {
+function CodeField({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) {
   const gutter = useRef<HTMLDivElement>(null)
   const lines = Math.max(lineCount(value), value.split('\n').length, 8)
   return (

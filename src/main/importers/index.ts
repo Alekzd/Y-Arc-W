@@ -1,4 +1,4 @@
-import { dialog, type BrowserWindow, type MessageBoxOptions, type OpenDialogOptions } from 'electron'
+import { dialog, type BrowserWindow, type CookiesSetDetails, type MessageBoxOptions, type OpenDialogOptions, type Session } from 'electron'
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
@@ -6,15 +6,32 @@ import { basename, dirname, join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import type { Browser } from '../browser'
 import { MAX_ARCHIVE, newId, SPACE_COLORS } from '../core/store'
+import { cloneBookmarkNodes, countBookmarkLinks, mergeBookmarkNodes, type BookmarkNode } from '../../shared/bookmarks'
 import { FIRST_SPACE } from '../../shared/colors'
 import { FAVICON_MAX } from '../core/tab'
-import { SIDEBAR_WIDTH, type ArchivedTab, type ImportChoice, type PersistedState, type PinnedNode, type Profile, type Space, type TabItem } from '../../shared/types'
+import { SIDEBAR_WIDTH, type ArchivedTab, type ImportChoice, type PersistedState, type PinnedNode, type Profile, type Space, type Split, type TabItem } from '../../shared/types'
+import { MAX_PANES } from '../../shared/split'
 import { readArcBoosts } from './arc-boosts'
 import { parseArcSidebar, readArcJson } from './arc-sidebar'
 import { boostParts } from './boost-to-bend'
-import { countTabs, findArcRoot, findChromiumBrowsers, listProfiles, readBookmarks, readHistory, readProfileNames } from './chromium'
-import { findZenProfiles, findZenRoots, readZenContainers, readZenHistory, readZenPrefs, readZenSession, resolveZenProfile, type ZenProfile } from './zen'
-import { parseZenSession } from './zen-session'
+import { countTabs, findArcRoot, findChromiumBrowsers, listProfiles, readBookmarks, readHistory, readProfileBookmarks, readProfileNames, type ImportedProfileBookmarks } from './chromium'
+import {
+  applyZenCustomKeys,
+  findZenProfiles,
+  findZenRoots,
+  readZenBookmarks,
+  readZenContainers,
+  readZenCookies,
+  readZenCustomKeys,
+  readZenExtensions,
+  readZenHistory,
+  readZenPrefs,
+  readZenSafePrefs,
+  readZenSession,
+  resolveZenProfile,
+  type ZenProfile
+} from './zen'
+import { parseZenSession, type ParsedZenSplit } from './zen-session'
 import { parseBookmarksHtml } from './bookmarks-file'
 import { mergePinned, sameName, savedUrl, walkPinned } from '../../shared/tree'
 
@@ -68,7 +85,7 @@ export class ImportScan {
 
 export async function findImportChoices(): Promise<FoundChoice[]> {
   const zen = findZenProfiles()
-  const zenChoices = zen.map((p): FoundChoice => ({ id: `zen:${p.path}`, browser: 'Zen', name: zen.length > 1 ? p.name : '', detail: 'Spaces, pinned tabs and history', ticked: true, source: 'zen', path: p.path, profile: p.name }))
+  const zenChoices = zen.map((p): FoundChoice => ({ id: `zen:${p.path}`, browser: 'Zen', name: zen.length > 1 ? p.name : '', detail: 'Spaces, pinned tabs, bookmarks, cookies and history', ticked: true, source: 'zen', path: p.path, profile: p.name }))
   const chromiumChoices = findChromiumBrowsers().flatMap((b) => {
     const profiles = listProfiles(b.userDataDir)
     return profiles.map((p): FoundChoice => ({ id: `chromium:${p.path}`, browser: b.name, name: profiles.length > 1 ? p.name : '', detail: 'Bookmarks and history', ticked: false, source: 'chromium', path: p.path, profile: p.name }))
@@ -94,7 +111,7 @@ async function findArcChoices(): Promise<FoundChoice[]> {
       id: `arc:${key}`,
       browser: 'Arc',
       name: spaces.size > 1 ? names.get(key) || key : '',
-      detail: `${plural(n, 'space')}, pinned tabs and history`,
+      detail: `${plural(n, 'space')}, pinned tabs, bookmarks and history`,
       ticked: true,
       source: 'arc',
       path: root,
@@ -250,6 +267,8 @@ interface SourceProfile {
   key: string
   name: string
   favorites: TabItem[]
+  bookmarks?: BookmarkNode[]
+  otherBookmarks?: BookmarkNode[]
 }
 
 interface SourceSpace {
@@ -262,6 +281,7 @@ interface SourceSpace {
   profileKey: string
   pinned: PinnedNode[]
   today: TabItem[]
+  splits?: Split[]
 }
 
 interface AddedSpaces {
@@ -275,7 +295,7 @@ interface AddedSpaces {
 }
 
 /** Not saved yet. */
-function addSpaces(browser: Browser, from: string, profiles: SourceProfile[], spaces: SourceSpace[]): AddedSpaces {
+function addSpaces(browser: Browser, profiles: SourceProfile[], spaces: SourceSpace[]): AddedSpaces {
   const state = browser.state
   const replace = isUntouchedDefault(state)
   const replacedActive = replace && state.spaces.some((s) => s.id === state.activeSpaceId)
@@ -290,9 +310,19 @@ function addSpaces(browser: Browser, from: string, profiles: SourceProfile[], sp
   const taken = new Set(state.profiles.map((p) => p.name))
   for (const p of profiles) {
     let name = p.name
-    if (taken.has(name)) name = `${name} (${from})`
+    if (taken.has(name)) {
+      let suffix = 2
+      while (taken.has(`${p.name} ${suffix}`)) suffix++
+      name = `${p.name} ${suffix}`
+    }
     taken.add(name)
-    const profile: Profile = { id: newId(), name, favorites: p.favorites }
+    const profile: Profile = {
+      id: newId(),
+      name,
+      favorites: p.favorites,
+      ...(p.bookmarks?.length ? { bookmarks: p.bookmarks } : {}),
+      ...(p.otherBookmarks?.length ? { otherBookmarks: p.otherBookmarks } : {})
+    }
     state.profiles.push(profile)
     profileIds.set(p.key, profile.id)
   }
@@ -309,7 +339,7 @@ function addSpaces(browser: Browser, from: string, profiles: SourceProfile[], sp
       profileId: profileIds.get(s.profileKey)!,
       pinned: s.pinned,
       today: s.today,
-      splits: []
+      splits: s.splits ?? []
     }
     spaceIds.set(s.key, space.id)
     return space
@@ -323,6 +353,26 @@ function settle(browser: Browser, added: AddedSpaces, active?: string): void {
   browser.store.save()
   browser.emit()
   if (added.replacedActive) browser.spaces.switchSpace(browser.state.activeSpaceId)
+}
+
+async function applySessionCookies(ses: Session, cookies: CookiesSetDetails[]): Promise<number> {
+  let applied = 0
+  const batchSize = 64
+  for (let i = 0; i < cookies.length; i += batchSize) {
+    const chunk = cookies.slice(i, i + batchSize)
+    await Promise.all(
+      chunk.map(async (details) => {
+        try {
+          await ses.cookies.set(details)
+          applied++
+        } catch {
+          // Skip cookies rejected by Chromium's strict domain/prefix checks without aborting the batch.
+        }
+      })
+    )
+  }
+  if (applied > 0) await ses.cookies.flushStore().catch(() => {})
+  return applied
 }
 
 /** `profiles`: only the spaces of these Arc profile folders. */
@@ -349,10 +399,33 @@ async function importArc(browser: Browser, path?: string, profiles?: Set<string>
   const state = browser.state
   const names = src.userData ? readProfileNames(src.userData) : new Map<string, string>()
   const used = new Set(spaces.map((s) => s.profileKey))
+  let importedBookmarks = 0
+  const sourceProfiles: SourceProfile[] = parsed.profiles
+    .filter((p) => used.has(p.key))
+    .map((p) => {
+      let bookmarks: BookmarkNode[] = []
+      let otherBookmarks: BookmarkNode[] = []
+      if (src.userData) {
+        try {
+          const read = readProfileBookmarks(join(src.userData, p.key))
+          bookmarks = read.bar
+          otherBookmarks = read.other
+          importedBookmarks += countBookmarkLinks(bookmarks) + countBookmarkLinks(otherBookmarks)
+        } catch (err) {
+          console.warn(`[import] Arc bookmarks for ${p.key}`, err)
+        }
+      }
+      return {
+        key: p.key,
+        name: names.get(p.key) || p.key,
+        favorites: p.favorites,
+        bookmarks,
+        otherBookmarks
+      }
+    })
   const added = addSpaces(
     browser,
-    'Arc',
-    parsed.profiles.filter((p) => used.has(p.key)).map((p) => ({ key: p.key, name: names.get(p.key) || p.key, favorites: p.favorites })),
+    sourceProfiles,
     spaces.map((s) => ({ ...s, key: s.arcId }))
   )
   const { profileIds, spaceIds } = added
@@ -395,9 +468,13 @@ async function importArc(browser: Browser, path?: string, profiles?: Set<string>
 
   const pinned = added.spaces.reduce((n, s) => n + countTabs(s.pinned), 0)
   const favorites = parsed.profiles.filter((p) => used.has(p.key)).reduce((n, p) => n + p.favorites.length, 0)
-  const parts = [plural(added.spaces.length, 'space'), plural(pinned, 'pinned tab'), plural(favorites, 'favorite')]
-  if (src.userData) parts.push(plural(visits, 'history entry', 'history entries'))
-  let summary = `Imported ${list(parts)} from Arc`
+  let summary = importSummary([
+    plural(added.spaces.length, 'space'),
+    pinned > 0 && plural(pinned, 'pinned tab'),
+    favorites > 0 && plural(favorites, 'favorite'),
+    importedBookmarks > 0 && plural(importedBookmarks, 'bookmark'),
+    visits > 0 && plural(visits, 'history entry', 'history entries')
+  ])
   if (!profiles) void browser.bends.boosts.offer(browser)
   if (failed.length) summary += ` (couldn't read history of ${list(failed)}; quit Arc and import again)`
   return summary
@@ -424,6 +501,27 @@ async function chooseZenProfile(browser: Browser, path?: string): Promise<ZenPro
   return picked ? resolveZenProfile(picked) : undefined
 }
 
+function toYarcSplits(parsedSplits: ParsedZenSplit[] | undefined): Split[] {
+  if (!parsedSplits?.length) return []
+  const out: Split[] = []
+  for (const sp of parsedSplits) {
+    const ids = sp.itemIds.slice(0, MAX_PANES)
+    if (ids.length < 2) continue
+    const rawSizes = sp.sizes && sp.sizes.length === ids.length ? sp.sizes : ids.map(() => 1)
+    const sum = rawSizes.reduce((a, b) => a + b, 0)
+    const sizes = sum > 0 ? rawSizes.map((s) => s / sum) : ids.map(() => 1 / ids.length)
+    out.push({
+      id: newId(),
+      root: {
+        dir: sp.dir,
+        children: ids.map((itemId) => ({ itemId })),
+        sizes
+      }
+    })
+  }
+  return out
+}
+
 async function importZen(browser: Browser, path?: string): Promise<string | undefined> {
   const profile = await chooseZenProfile(browser, path)
   if (!profile) return undefined
@@ -437,13 +535,36 @@ async function importZen(browser: Browser, path?: string): Promise<string | unde
     activeSpace: typeof active === 'string' ? active : undefined
   })
   if (!parsed.spaces.length) throw new Error(`No Zen spaces found in ${profile.path}`)
+  if (parsed.stats.skipped > 0) {
+    console.info(`[import] Zen: imported ${parsed.stats.imported} tabs, skipped ${parsed.stats.skipped} (${parsed.stats.emptyPlaceholders} empty placeholders)`)
+  }
+
+  let zenBookmarks: ImportedProfileBookmarks = { bar: [], other: [] }
+  try {
+    zenBookmarks = await readZenBookmarks(profile.path)
+  } catch (err) {
+    console.warn('[import] Zen bookmarks', err)
+  }
+  const bookmarkCount = countBookmarkLinks(zenBookmarks.bar) + countBookmarkLinks(zenBookmarks.other)
+
+  const customKeys = readZenCustomKeys(profile.path)
+  const extensions = readZenExtensions(profile.path)
+  const safePrefs = readZenSafePrefs(profile.path, prefs)
 
   const added = addSpaces(
     browser,
-    'Zen',
-    parsed.profiles,
-    parsed.spaces.map((s) => ({ ...s, key: s.zenId }))
+    parsed.profiles.map((p) => ({
+      ...p,
+      bookmarks: cloneBookmarkNodes(zenBookmarks.bar, newId),
+      otherBookmarks: cloneBookmarkNodes(zenBookmarks.other, newId)
+    })),
+    parsed.spaces.map((s) => ({ ...s, key: s.zenId, splits: toYarcSplits(s.splits) }))
   )
+
+  const keybindResult = applyZenCustomKeys(browser.state.settings.shortcuts, customKeys.keys, process.platform === 'darwin')
+  if (keybindResult.applied > 0) browser.state.settings.shortcuts = keybindResult.shortcuts
+  if (added.replace && safePrefs.searchEngine) browser.state.settings.searchEngine = safePrefs.searchEngine
+
   settle(browser, added, parsed.activeSpaceId && added.spaceIds.get(parsed.activeSpaceId))
 
   // Zen keeps one history for all its spaces.
@@ -457,11 +578,35 @@ async function importZen(browser: Browser, path?: string): Promise<string | unde
     historyFailed = true
   }
 
+  // Zen keeps cookies in one cookies.sqlite separated by container userContextId.
+  let cookiesImported = 0
+  let cookiesFailed = false
+  try {
+    const cookiesByContainer = await readZenCookies(profile.path)
+    for (const [profileKey, yarcProfileId] of added.profileIds) {
+      const containerId = Number(profileKey)
+      const list = cookiesByContainer.get(containerId)
+      if (!list?.length) continue
+      cookiesImported += await applySessionCookies(browser.profiles.get(yarcProfileId).session, list)
+    }
+  } catch (err) {
+    console.warn('[import] Zen cookies', err)
+    cookiesFailed = true
+  }
+
   const pinned = added.spaces.reduce((n, s) => n + countTabs(s.pinned), 0)
-  const parts = [plural(added.spaces.length, 'space'), plural(pinned, 'pinned tab'), plural(parsed.essentials, 'favorite')]
-  if (!historyFailed) parts.push(plural(visits, 'history entry', 'history entries'))
-  let summary = `Imported ${list(parts)} from Zen`
-  if (historyFailed) summary += " (couldn't read its history; quit Zen and import again)"
+  let summary = importSummary([
+    plural(added.spaces.length, 'space'),
+    pinned > 0 && plural(pinned, 'pinned tab'),
+    parsed.essentials > 0 && plural(parsed.essentials, 'favorite'),
+    bookmarkCount > 0 && plural(bookmarkCount, 'bookmark'),
+    cookiesImported > 0 && plural(cookiesImported, 'cookie'),
+    keybindResult.applied > 0 && plural(keybindResult.applied, 'shortcut'),
+    extensions.extensions.length > 0 && plural(extensions.extensions.length, 'extension migration hint'),
+    visits > 0 && plural(visits, 'history entry', 'history entries')
+  ])
+  const unreadable = [...(historyFailed ? ['history'] : []), ...(cookiesFailed ? ['cookies'] : [])]
+  if (unreadable.length) summary += ` (couldn't read its ${list(unreadable)}; quit Zen and import again)`
   return summary
 }
 
@@ -501,9 +646,20 @@ async function importChromium(browser: Browser, path?: string): Promise<string |
 
   const space = browser.store.activeSpace
   const bookmarks = readBookmarks(chosen.dir)
+  const profileBookmarks = readProfileBookmarks(chosen.dir)
   const bookmarkCount = countTabs(bookmarks)
-  if (bookmarks.length) {
-    space.pinned.push({ kind: 'folder', id: newId(), name: `Bookmarks from ${chosen.browserName}`, open: false, children: bookmarks })
+  const activeProfile = browser.store.profile(space.profileId)
+  let barAdded = 0
+  if (activeProfile && (profileBookmarks.bar.length || profileBookmarks.other.length)) {
+    activeProfile.bookmarks ??= []
+    activeProfile.otherBookmarks ??= []
+    barAdded += mergeBookmarkNodes(activeProfile.bookmarks, profileBookmarks.bar)
+    barAdded += mergeBookmarkNodes(activeProfile.otherBookmarks, profileBookmarks.other)
+  }
+  if (bookmarks.length || barAdded > 0) {
+    if (bookmarks.length) {
+      space.pinned.push({ kind: 'folder', id: newId(), name: 'Bookmarks', open: false, children: bookmarks })
+    }
     browser.store.save()
     browser.emit()
   }
@@ -514,20 +670,27 @@ async function importChromium(browser: Browser, path?: string): Promise<string |
   } catch (err) {
     if (!bookmarkCount) throw err
     console.warn('[import] history', err)
-    return `Imported ${plural(bookmarkCount, 'bookmark')} from ${chosen.browserName}; couldn't read its history (quit ${chosen.browserName} and import again)`
+    return `Imported ${plural(bookmarkCount, 'bookmark')}; couldn't read history (quit ${chosen.browserName} and import again)`
   }
-  if (!visits && !bookmarkCount) return `Nothing to import from ${chosen.browserName} — ${chosen.profileName}`
-  return `Imported ${list([plural(visits, 'history entry', 'history entries'), plural(bookmarkCount, 'bookmark')])} from ${chosen.browserName}`
+  const summary = importSummary([
+    visits > 0 && plural(visits, 'history entry', 'history entries'),
+    bookmarkCount > 0 && plural(bookmarkCount, 'bookmark')
+  ])
+  return summary || `Nothing to import from ${chosen.browserName} — ${chosen.profileName}`
 }
 
 async function importChromiumSpace(browser: Browser, c: FoundChoice): Promise<string> {
   const name = c.name || c.browser
-  const label = c.name ? `${c.browser} · ${c.name}` : c.browser
   const bookmarks = readBookmarks(c.path)
+  const profileBookmarks = readProfileBookmarks(c.path)
   const bookmarkCount = countTabs(bookmarks)
   const pinned: PinnedNode[] = bookmarks.length ? [{ kind: 'folder', id: newId(), name: 'Bookmarks', open: false, children: bookmarks }] : []
   const color = SPACE_COLORS[browser.state.spaces.length % SPACE_COLORS.length]
-  const added = addSpaces(browser, c.browser, [{ key: c.profile, name, favorites: [] }], [{ key: c.path, name, color, profileKey: c.profile, pinned, today: [] }])
+  const added = addSpaces(
+    browser,
+    [{ key: c.profile, name, favorites: [], bookmarks: profileBookmarks.bar, otherBookmarks: profileBookmarks.other }],
+    [{ key: c.path, name, color, profileKey: c.profile, pinned, today: [] }]
+  )
   settle(browser, added)
 
   let visits = 0
@@ -535,9 +698,14 @@ async function importChromiumSpace(browser: Browser, c: FoundChoice): Promise<st
     visits = browser.profiles.get(added.spaces[0].profileId).history.import(await readHistory(c.path))
   } catch (err) {
     console.warn(`[import] ${c.browser} history`, err)
-    return `Imported ${plural(bookmarkCount, 'bookmark')} from ${label}; couldn't read its history (quit ${c.browser} and import again)`
+    return `Imported ${plural(bookmarkCount, 'bookmark')}; couldn't read history (quit ${c.browser} and import again)`
   }
-  return `Imported ${list([plural(visits, 'history entry', 'history entries'), plural(bookmarkCount, 'bookmark')])} from ${label}`
+  return (
+    importSummary([
+      visits > 0 && plural(visits, 'history entry', 'history entries'),
+      bookmarkCount > 0 && plural(bookmarkCount, 'bookmark')
+    ]) || `Imported ${name}`
+  )
 }
 
 /** YARC's own export comes back as its spaces; a file from another browser as one folder in the current space. */
@@ -595,6 +763,11 @@ async function importBookmarksFile(browser: Browser, path?: string): Promise<str
 
 function isFirstSpaceAsInstalled(space: Space): boolean {
   return space.name === FIRST_SPACE.name && space.emoji === FIRST_SPACE.emoji && space.color === FIRST_SPACE.color && !space.color2
+}
+
+function importSummary(parts: (string | false | undefined)[]): string {
+  const nonEmpty = parts.filter((part): part is string => Boolean(part))
+  return nonEmpty.length ? `Imported ${nonEmpty.join(', ')}` : ''
 }
 
 function plural(n: number, one: string, many = `${one}s`): string {

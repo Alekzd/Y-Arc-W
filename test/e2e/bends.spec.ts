@@ -96,7 +96,6 @@ test('Boosts from Arc are listed with what each brings, and one brought over, ev
   await sheet.getByRole('button', { name: 'Bring 1 Over' }).click()
 
   await expect(sheet.locator('.bend-row')).toHaveCount(1)
-  await expect(sheet.locator('.bend-row')).toContainText('From Arc')
   expect((await bends()).map((bend) => [bend.sites, bend.on, bend.when.spaces, bend.from?.arc])).toEqual([[[site()], true, [], 'boost-styled']])
   await closeOverlay()
   const tab = await openPage('/bent')

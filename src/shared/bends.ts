@@ -290,7 +290,7 @@ export function lookCss(look: BendLook, space?: SpaceColors): string {
   return rules.join('\n')
 }
 
-export function arcPaletteCss(space: SpaceColors): string {
+function arcPaletteCss(space: SpaceColors): string {
   const base = space.dark ? '#1b1a20' : '#f4f2fb'
   const ink = space.dark ? '#f1eff6' : '#1d1b22'
   const tint = (share: number) => `color-mix(in oklab, ${space.color} ${share}%, ${base})`
@@ -313,14 +313,56 @@ export function arcPaletteCss(space: SpaceColors): string {
   return `:root { ${Object.entries(palette).map(([name, value]) => `${name}: ${value};`).join(' ')} }`
 }
 
-export function ownCss(bend: Pick<Bend, 'css' | 'network'>): string {
+function ownCss(bend: Pick<Bend, 'css' | 'network'>): string {
   return bend.network.includes(ANY_HOST) ? bend.css : withoutNetwork(bend.css, bend.network).css
 }
 
-export function pageCss(bends: readonly Bend[], space?: SpaceColors): string {
+const AMBIENT_SITE_RE = /^(\*\.)?[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/
+
+export function cleanAmbientSite(input: string): string {
+  const trimmed = input.trim().toLowerCase()
+  if (!trimmed) return ''
+  const withoutScheme = trimmed.replace(/^https?:\/\//, '').split(/[/?#]/)[0].replace(/:\d+$/, '')
+  return AMBIENT_SITE_RE.test(withoutScheme) ? withoutScheme : ''
+}
+
+export function matchesAmbientSite(sites: readonly string[] | undefined, url: string): boolean {
+  if (!Array.isArray(sites) || !sites.length) return false
+  const parsed = URL.parse(url)
+  if (!parsed || (parsed.protocol !== 'https:' && parsed.protocol !== 'http:')) return false
+  const host = parsed.hostname.toLowerCase()
+  const bareHost = host.replace(/^www\./, '')
+  for (const raw of sites) {
+    if (typeof raw !== 'string') continue
+    const pattern = cleanAmbientSite(raw)
+    if (!pattern) continue
+    if (pattern.startsWith('*.')) {
+      const domain = pattern.slice(2)
+      if (host === domain || host.endsWith(`.${domain}`)) return true
+    } else if (host === pattern || bareHost === pattern) {
+      return true
+    }
+  }
+  return false
+}
+
+export function ambientPackCss(colors: SpaceColors, dark: boolean): string {
+  if (!HEX.test(colors.color)) return ''
+  const primary = colors.color.toLowerCase()
+  const secondary = colors.color2 && HEX.test(colors.color2) ? colors.color2.toLowerCase() : primary
+  const base = dark ? '#1b1a20' : '#f4f2fb'
+  const tintPct = dark ? 14 : 10
+  return [
+    `:root { --yarc-ambient-accent: ${primary}; --yarc-ambient-accent-2: ${secondary}; --yarc-ambient-surface: color-mix(in oklab, ${primary} ${tintPct}%, ${base}); --yarc-ambient-selection: color-mix(in oklab, ${primary} 28%, transparent); accent-color: ${primary}; }`,
+    `::selection { background-color: color-mix(in oklab, ${primary} 28%, transparent); }`,
+    `html { scrollbar-color: color-mix(in oklab, ${primary} 45%, ${base}) transparent; }`
+  ].join('\n')
+}
+
+export function pageCss(bends: readonly Bend[], space?: SpaceColors, ambientCss?: string): string {
   const styles = bends.map(ownCss).filter((css) => css.trim())
   const palette = space && styles.some((css) => css.includes('--arc-')) ? [arcPaletteCss(space)] : []
-  return [zapCss(bends.flatMap((bend) => bend.zaps)), lookCss(mergedLook(bends), space), ...palette, ...styles].filter(Boolean).join('\n')
+  return [ambientCss?.trim(), zapCss(bends.flatMap((bend) => bend.zaps)), lookCss(mergedLook(bends), space), ...palette, ...styles].filter(Boolean).join('\n')
 }
 
 export const NOTHING_YET = 'nothing yet'

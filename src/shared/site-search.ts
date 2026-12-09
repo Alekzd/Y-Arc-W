@@ -1,3 +1,5 @@
+import type { CustomSiteSearch } from './types'
+
 export interface SiteSearch {
   name: string
   keyword: string
@@ -5,6 +7,10 @@ export interface SiteSearch {
   url: string
   favicon: string
 }
+
+export const MAX_CUSTOM_SITE_SEARCHES = 100
+// eslint-disable-next-line no-control-regex
+const CONTROL_CHARS = /[\u0000-\u001f\u007f]/
 
 /** Prefix matches go to the first one. */
 export const SITE_SEARCHES: SiteSearch[] = [
@@ -57,8 +63,100 @@ export const SITE_SEARCHES: SiteSearch[] = [
   { name: 'YouTube', keyword: 'youtube.com', url: 'https://www.youtube.com/results?search_query=%s', favicon: 'https://www.youtube.com/favicon.ico' }
 ]
 
+export function cleanSiteKeyword(keyword: string): string {
+  return keyword.trim().toLowerCase()
+}
+
+export function validateCustomSiteSearch(
+  entry: unknown,
+  existingKeywords?: ReadonlySet<string>
+): { ok: true; value: CustomSiteSearch } | { ok: false; error: string } {
+  if (!entry || typeof entry !== 'object') return { ok: false, error: 'Invalid entry' }
+  const raw = entry as Record<string, unknown>
+  if (typeof raw.keyword !== 'string' || typeof raw.name !== 'string' || typeof raw.urlTemplate !== 'string') {
+    return { ok: false, error: 'Keyword, name, and URL template are required' }
+  }
+  if (CONTROL_CHARS.test(raw.keyword) || CONTROL_CHARS.test(raw.name) || CONTROL_CHARS.test(raw.urlTemplate)) {
+    return { ok: false, error: 'Control characters are not allowed' }
+  }
+  const keyword = cleanSiteKeyword(raw.keyword)
+  if (!keyword || keyword.length > 64 || /\s/.test(keyword)) {
+    return { ok: false, error: 'Keyword must be 1–64 non-whitespace characters' }
+  }
+  if (existingKeywords?.has(keyword)) {
+    return { ok: false, error: `Duplicate keyword "${keyword}"` }
+  }
+  const name = raw.name.trim()
+  if (!name || name.length > 80) {
+    return { ok: false, error: 'Name is required (max 80 characters)' }
+  }
+  const urlTemplate = raw.urlTemplate.trim()
+  if (!urlTemplate || /\s/.test(urlTemplate)) {
+    return { ok: false, error: 'URL template cannot be empty or contain spaces' }
+  }
+  if (!urlTemplate.includes('%s')) {
+    return { ok: false, error: 'URL template must contain %s' }
+  }
+  if (!/^https?:\/\//i.test(urlTemplate)) {
+    return { ok: false, error: 'URL template must start with http:// or https://' }
+  }
+  const parsedA = URL.parse(urlTemplate.replaceAll('%s', 'alpha'))
+  const parsedB = URL.parse(urlTemplate.replaceAll('%s', 'beta'))
+  if (
+    !parsedA ||
+    !parsedB ||
+    (parsedA.protocol !== 'http:' && parsedA.protocol !== 'https:') ||
+    !parsedA.hostname ||
+    parsedA.username ||
+    parsedA.password ||
+    parsedA.origin !== parsedB.origin
+  ) {
+    return { ok: false, error: 'URL template must be a valid http(s) URL with %s outside the origin and no credentials' }
+  }
+  return { ok: true, value: { keyword, name, urlTemplate } }
+}
+
+export function validCustomSiteSearches(value: unknown): CustomSiteSearch[] | undefined {
+  if (!Array.isArray(value) || value.length > MAX_CUSTOM_SITE_SEARCHES) return undefined
+  const seen = new Set<string>()
+  const clean: CustomSiteSearch[] = []
+  for (const item of value) {
+    const result = validateCustomSiteSearch(item, seen)
+    if (!result.ok) return undefined
+    seen.add(result.value.keyword)
+    clean.push(result.value)
+  }
+  return clean
+}
+
+export function siteSearchOrigin(site: Pick<SiteSearch, 'keyword' | 'url'>): string {
+  return URL.parse(site.url.replaceAll('%s', 'query'))?.origin ?? `https://${site.keyword}`
+}
+
+function toSiteSearch(entry: CustomSiteSearch): SiteSearch {
+  return {
+    name: entry.name,
+    keyword: entry.keyword,
+    url: entry.urlTemplate,
+    favicon: `${siteSearchOrigin({ keyword: entry.keyword, url: entry.urlTemplate })}/favicon.ico`
+  }
+}
+
+export function allSiteSearches(custom: readonly CustomSiteSearch[] = []): SiteSearch[] {
+  if (!custom.length) return SITE_SEARCHES
+  const seen = new Set<string>()
+  const customSites: SiteSearch[] = []
+  for (const entry of custom) {
+    const res = validateCustomSiteSearch(entry, seen)
+    if (!res.ok) continue
+    seen.add(res.value.keyword)
+    customSites.push(toSiteSearch(res.value))
+  }
+  return [...customSites, ...SITE_SEARCHES.filter((s) => !seen.has(s.keyword))]
+}
+
 /** A keyword it starts ("you" → youtube.com), else a name it starts; one letter only matches a whole name ("x"). */
-export function matchSiteSearch(input: string): SiteSearch | undefined {
+export function matchSiteSearch(input: string, custom?: readonly CustomSiteSearch[]): SiteSearch | undefined {
   const text = input
     .trim()
     .toLowerCase()
@@ -66,11 +164,30 @@ export function matchSiteSearch(input: string): SiteSearch | undefined {
     .replace(/^www\./, '')
     .replace(/\/$/, '')
   if (!text) return undefined
-  const exact = SITE_SEARCHES.find((s) => s.keyword === text || s.name.toLowerCase() === text)
+  const sites = custom?.length ? allSiteSearches(custom) : SITE_SEARCHES
+  const exact = sites.find((s) => s.keyword === text || s.name.toLowerCase() === text)
   if (exact || text.length < 2) return exact
-  return SITE_SEARCHES.find((s) => s.keyword.startsWith(text)) ?? SITE_SEARCHES.find((s) => s.name.toLowerCase().startsWith(text))
+  return sites.find((s) => s.keyword.startsWith(text)) ?? sites.find((s) => s.name.toLowerCase().startsWith(text))
+}
+
+/** Matches `<custom-keyword> <query>` directly when typed in the Command Bar. */
+export function matchCustomSiteQuery(
+  input: string,
+  custom: readonly CustomSiteSearch[] = []
+): { site: SiteSearch; query: string; url: string } | undefined {
+  if (!custom.length) return undefined
+  const match = /^(\S+)\s+([\s\S]+)$/.exec(input.trim())
+  if (!match) return undefined
+  const key = cleanSiteKeyword(match[1])
+  const terms = match[2].trim()
+  if (!key || !terms) return undefined
+  const entry = custom.find((c) => cleanSiteKeyword(c.keyword) === key)
+  const res = entry ? validateCustomSiteSearch(entry) : undefined
+  if (!res?.ok) return undefined
+  const site = toSiteSearch(res.value)
+  return { site, query: terms, url: siteSearchUrl(site, terms) }
 }
 
 export function siteSearchUrl(site: SiteSearch, query: string): string {
-  return site.url.replace('%s', encodeURIComponent(query.trim()))
+  return site.url.replaceAll('%s', encodeURIComponent(query.trim()))
 }

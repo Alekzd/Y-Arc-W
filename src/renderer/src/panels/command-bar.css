@@ -10,19 +10,11 @@
   flex-direction: column;
   max-height: calc(100vh - var(--bar-top) - 16px);
   transform: none;
-  animation-name: pop-in-place;
 }
 
 .panel.command.placed .results {
   min-height: 0;
   overflow-y: auto;
-}
-
-@keyframes pop-in-place {
-  from {
-    transform: scale(0.97);
-    opacity: 0;
-  }
 }
 
 .results {
@@ -108,6 +100,7 @@
 
 .command .field input {
   flex: 1;
+  min-width: 0;
   border: 0;
   outline: 0;
   background: none;
@@ -141,8 +134,9 @@
 }
 
 .command .result.sel {
+  --sel-fg: --text-on(var(--space-strong));
   background: var(--space-strong);
-  color: var(--white);
+  color: var(--sel-fg);
 }
 
 .command .result.sel .ico {
@@ -152,7 +146,7 @@
 
 .command .result.sel .s,
 .command .result.sel .hint {
-  color: rgb(255 255 255 / 0.85);
+  color: color-mix(in oklab, var(--sel-fg) 82%, transparent);
 }
 
 .command .result .hint {
@@ -172,10 +166,12 @@
 
 .command .result.sel .go {
   background: var(--white);
-  color: var(--space-strong);
+  color: oklch(from var(--space-strong) min(0.42, l) c h);
 }
 
 .command .field .target {
+  flex: none;
+  white-space: nowrap;
   font-size: var(--type-xs);
   color: var(--text-3);
   padding: 2px 8px;
@@ -192,7 +188,7 @@
   padding: 0 10px 0 6px;
   border-radius: var(--radius-sm);
   background: var(--space-strong);
-  color: var(--white);
+  color: --text-on(var(--space-strong));
   font-size: var(--type-xl);
   font-weight: 500;
 }
@@ -210,6 +206,7 @@
   align-items: center;
   gap: 8px;
   flex: none;
+  white-space: nowrap;
   font-size: var(--type-md);
   color: var(--text-3);
 }

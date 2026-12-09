@@ -379,15 +379,16 @@ test('a step held by Pause never runs once AI apps were turned off, even after t
   expect(hits).not.toContain('/agent-stale')
 })
 
-test('AI apps are off again after a restart, and spaces keep what they let AI apps do', async () => {
+test('AI apps stay enabled after a restart, and spaces keep what they let AI apps do', async () => {
   const agent = await connectApp()
   await shareSpace('act')
 
   await restart()
 
-  expect((await state()).settings.agentControl).toBe(false)
+  expect((await state()).settings.agentControl).toBe(true)
   expect((await space()).agentAccess).toBe('act')
-  expect(await agent.status({})).toBe(0)
+  const reconnected = await connectTo(agent.port)
+  expect(await reconnected.text('list_spaces')).toContain('act')
 })
 
 test('Stop while an AI app waits for a sleeping tab to load leaves the tab alone', async () => {

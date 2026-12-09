@@ -152,6 +152,7 @@ export interface CanvasLoad {
   scene: CanvasScene | undefined
   files: Record<string, CanvasImage>
   captureKey: string
+  initialPrompt?: string
 }
 
 /** The image's SHA-256: never a path. */

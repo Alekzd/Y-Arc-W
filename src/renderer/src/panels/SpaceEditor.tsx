@@ -1,9 +1,10 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useState, type CSSProperties, type FormEvent, type ReactNode } from 'react'
 import { AGENT_LEVELS } from '../../../shared/agent'
-import type { AgentAccess, AppState, Space } from '../../../shared/types'
+import type { Action } from '../../../shared/actions'
+import { normalizeHexColor } from '../../../shared/chrome-theme'
+import type { AgentAccess, AppState } from '../../../shared/types'
 import { cx, dispatch, isMac } from '../api'
 import { Icon } from '../icons'
-import { CustomColor } from './ColorPicker'
 import { firstGrapheme, SPACE_COLORS } from './util'
 import './panels.css'
 import './editors.css'
@@ -15,23 +16,6 @@ const EMOJI = [
   '💰', '🛒', '📈', '🎓', '🧠', '⚽', '🏔️', '🎧', '🧩', '🔒'
 ]
 
-const HEX = /^#[0-9a-f]{6}$/i
-
-type Appearance = NonNullable<Space['appearance']> | ''
-
-type Background = NonNullable<Space['background']> | ''
-
-const BACKGROUNDS: { value: Background; label: string }[] = [
-  { value: '', label: 'Colour' },
-  { value: 'sea', label: 'Sea' }
-]
-
-const APPEARANCES: { value: Appearance; label: string }[] = [
-  { value: '', label: 'Automatic' },
-  { value: 'light', label: 'Light' },
-  { value: 'dark', label: 'Dark' }
-]
-
 export function SpaceEditor({ state, close, spaceId }: { state: AppState; close: () => void; spaceId?: string }) {
   const space = spaceId ? state.spaces.find((s) => s.id === spaceId) : undefined
   const isNew = !space
@@ -41,17 +25,10 @@ export function SpaceEditor({ state, close, spaceId }: { state: AppState; close:
   const [emoji, setEmoji] = useState(space?.emoji ?? '')
   const [custom, setCustom] = useState(space?.emoji && !EMOJI.includes(space.emoji) ? space.emoji : '')
   const [color, setColor] = useState(space?.color ?? SPACE_COLORS.find((c) => !used.has(c)) ?? SPACE_COLORS[0])
-  const [color2, setColor2] = useState(space?.color2 ?? '')
-  const [appearance, setAppearance] = useState<Appearance>(space?.appearance ?? '')
-  const [background, setBackground] = useState<Background>(space?.background ?? '')
   const [profileId, setProfileId] = useState<string>(space?.profileId ?? 'new')
   const [profileName, setProfileName] = useState('')
   const [agentAccess, setAgentAccess] = useState<AgentAccess | '' | undefined>()
   const shownAgentAccess = agentAccess ?? space?.agentAccess ?? ''
-
-  useEffect(() => {
-    if (HEX.test(color)) dispatch({ type: 'previewSpaceColors', spaceId: space?.id, color, color2: HEX.test(color2) ? color2 : undefined })
-  }, [color, color2])
 
   const fallbackName = `Space ${state.spaces.length + 1}`
   const usersOf = (id: string) => state.spaces.filter((s) => s.id !== space?.id && s.profileId === id)
@@ -67,22 +44,25 @@ export function SpaceEditor({ state, close, spaceId }: { state: AppState; close:
   const submit = (e?: FormEvent) => {
     e?.preventDefault()
     const n = name.trim() || space?.name || fallbackName
-    const c = HEX.test(color) ? color : (space?.color ?? SPACE_COLORS[0])
-    const c2 = HEX.test(color2) ? color2 : ''
+    const c = normalizeHexColor(color) ?? space?.color ?? SPACE_COLORS[0]
     if (space) {
-      dispatch({ type: 'updateSpace', id: space.id, name: n, emoji, color: c, color2: c2, appearance, background, profileId: profileChanged ? profileId : undefined, agentAccess })
+      dispatch({
+        type: 'updateSpace',
+        id: space.id,
+        name: n,
+        emoji,
+        profileId: profileChanged ? profileId : undefined,
+        agentAccess
+      } as unknown as Action)
     } else {
       dispatch({
         type: 'createSpace',
         name: n,
         emoji: emoji || undefined,
         color: c,
-        color2: c2 || undefined,
-        appearance: appearance || undefined,
-        background: background || undefined,
         profileId: profileId === 'new' ? 'new' : profileId,
         profileName: profileId === 'new' ? profileName.trim() || n : undefined
-      })
+      } as unknown as Action)
     }
     close()
   }
@@ -92,10 +72,10 @@ export function SpaceEditor({ state, close, spaceId }: { state: AppState; close:
     const others = usersOf(space.profileId)
     const profile = state.profiles.find((p) => p.id === space.profileId)
     const msg =
-      `Delete the space “${space.name}”? Its pinned and open tabs will be removed.` +
+      `Delete the space "${space.name}"? Its pinned and open tabs will be removed.` +
       (others.length === 0
-        ? `\n\nNo other space uses the profile “${profile?.name ?? 'this profile'}”, so its logins, cookies, history, favorites and extensions will be deleted too.`
-        : `\n\nThe profile “${profile?.name ?? ''}” is kept because ${others.map((s) => s.name).join(', ')} still use${others.length === 1 ? 's' : ''} it.`)
+        ? `\n\nNo other space uses the profile "${profile?.name ?? 'this profile'}", so its logins, cookies, history, favorites and extensions will be deleted too.`
+        : `\n\nThe profile "${profile?.name ?? ''}" is kept because ${others.map((s) => s.name).join(', ')} still use${others.length === 1 ? 's' : ''} it.`)
     if (!window.confirm(msg)) return
     dispatch({ type: 'deleteSpace', id: space.id })
     close()
@@ -110,7 +90,9 @@ export function SpaceEditor({ state, close, spaceId }: { state: AppState; close:
     <div className="panel sheet space-editor">
       <form className="contents" onSubmit={submit}>
         <header>
-          <span className="preview-chip">{emoji ? <span>{emoji}</span> : <span className="dot" />}</span>
+          <span className="preview-chip" style={isNew ? ({ '--space': color } as CSSProperties) : undefined}>
+            {emoji ? <span>{emoji}</span> : <span className="dot" />}
+          </span>
           <span>{isNew ? 'New Space' : 'Edit Space'}</span>
           <span className="spacer" />
           <button type="button" className="icon-btn" title="Cancel" onClick={close}>
@@ -148,7 +130,7 @@ export function SpaceEditor({ state, close, spaceId }: { state: AppState; close:
                 className="text-input"
                 aria-label="Custom emoji"
                 value={custom}
-                placeholder="🙂"
+                placeholder="+"
                 onChange={(e) => {
                   const g = firstGrapheme(e.target.value)
                   setCustom(g)
@@ -159,85 +141,28 @@ export function SpaceEditor({ state, close, spaceId }: { state: AppState; close:
             </div>
           </div>
 
-          <div className="field">
-            <span>Background</span>
-            <div className="segmented compact" role="radiogroup" aria-label="Background">
-              {BACKGROUNDS.map(({ value, label }) => (
-                <button type="button" role="radio" aria-checked={background === value} key={label} className={cx(background === value && 'on')} onClick={() => setBackground(value)}>
-                  {label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {background === 'sea' ? (
-            <>
-              <div className="field">
-                <span>Sea</span>
-                <ColorRow label="Sea" value={color} onChange={setColor} />
-              </div>
-              <div className="field">
-                <span>Sky</span>
-                {color2 ? (
-                  <>
-                    <ColorRow label="Sky" value={color2} onChange={setColor2} />
-                    <button type="button" className="btn small add-color" onClick={() => setColor2('')}>
-                      Sunrise sky
-                    </button>
-                  </>
-                ) : (
-                  <button type="button" className="btn small add-color" onClick={() => setColor2(color)}>
-                    <Icon name="plus" size={13} /> Sky color
-                  </button>
-                )}
-              </div>
-            </>
-          ) : (
+          {!space ? (
             <div className="field">
               <span>Color</span>
-              <ColorRow label="Color" value={color} onChange={setColor} />
-              {color2 ? (
-                <>
-                  <div className="second-color">
-                    <span>Second color</span>
-                    <button type="button" className="btn small" onClick={() => setColor2('')}>
-                      Remove
-                    </button>
-                  </div>
-                  <ColorRow label="Second color" value={color2} onChange={setColor2} />
-                </>
-              ) : (
-                <button type="button" className="btn small add-color" onClick={() => setColor2(SPACE_COLORS.find((c) => c !== color.toLowerCase())!)}>
-                  <Icon name="plus" size={13} /> Second color
-                </button>
-              )}
-            </div>
-          )}
-
-          {background !== 'sea' && (
-            <div className="field">
-              <span>Appearance</span>
-              <div className="segmented compact" role="radiogroup" aria-label="Appearance">
-                {APPEARANCES.map(({ value, label }) => (
-                  <button type="button" role="radio" aria-checked={appearance === value} key={label} className={cx(appearance === value && 'on')} onClick={() => setAppearance(value)}>
-                    {label}
-                  </button>
+              <div className="color-row" role="group" aria-label="Color">
+                {SPACE_COLORS.map((c) => (
+                  <button
+                    type="button"
+                    key={c}
+                    className={cx('sw', color.toLowerCase() === c && 'on')}
+                    style={{ background: c }}
+                    title={c}
+                    aria-label={`Color ${c}`}
+                    aria-pressed={color.toLowerCase() === c}
+                    onClick={() => setColor(c)}
+                  />
                 ))}
               </div>
             </div>
-          )}
+          ) : null}
 
           {space && state.settings.agentControl && (
-            <div className="field">
-              <span>AI apps</span>
-              <div className="segmented compact" role="radiogroup" aria-label="AI apps">
-                {AGENT_LEVELS.map(({ value, label }) => (
-                  <button type="button" role="radio" aria-checked={shownAgentAccess === value} key={label} className={cx(shownAgentAccess === value && 'on')} onClick={() => setAgentAccess(value)}>
-                    {label}
-                  </button>
-                ))}
-              </div>
-            </div>
+            <SegmentedField label="AI apps" options={AGENT_LEVELS} value={shownAgentAccess} onChange={setAgentAccess} />
           )}
 
           <div className="field">
@@ -267,43 +192,73 @@ export function SpaceEditor({ state, close, spaceId }: { state: AppState; close:
               Open tabs in this space will reload with the other profile's logins and cookies, and the favorites row will change.
             </p>
           )}
-
-          <div className="actions">
-            {space && (
-              <button type="button" className="btn danger" onClick={remove} disabled={state.spaces.length <= 1} title={state.spaces.length <= 1 ? 'You need at least one space' : undefined}>
-                Delete space…
-              </button>
-            )}
-            <span className="spacer" />
-            <button type="button" className="btn" onClick={close}>
-              Cancel
+        </div>
+        <div className="actions">
+          {space && (
+            <button type="button" className="btn danger" onClick={remove} disabled={state.spaces.length <= 1} title={state.spaces.length <= 1 ? 'You need at least one space' : undefined}>
+              Delete space…
             </button>
-            <button type="submit" className="btn primary">
-              {isNew ? 'Create space' : 'Save'}
-            </button>
-          </div>
+          )}
+          <span className="spacer" />
+          <button type="button" className="btn" onClick={close}>
+            Cancel
+          </button>
+          <button type="submit" className="btn primary">
+            {isNew ? 'Create space' : 'Save'}
+          </button>
         </div>
       </form>
     </div>
   )
 }
 
-function ColorRow({ label, value, onChange }: { label: string; value: string; onChange: (hex: string) => void }) {
+function SegmentedGroup<T extends string>({
+  label,
+  options,
+  value,
+  onChange
+}: {
+  label: string
+  options: readonly { value: T; label: string }[]
+  value: T | undefined
+  onChange: (value: T) => void
+}) {
   return (
-    <div className="color-row" role="group" aria-label={label}>
-      {SPACE_COLORS.map((c) => (
+    <div className="segmented compact" role="radiogroup" aria-label={label}>
+      {options.map((opt) => (
         <button
           type="button"
-          key={c}
-          className={cx('sw', value.toLowerCase() === c && 'on')}
-          style={{ background: c }}
-          title={c}
-          aria-label={`${label} ${c}`}
-          onClick={() => onChange(c)}
-        />
+          role="radio"
+          aria-checked={value === opt.value}
+          key={opt.value || opt.label}
+          className={cx(value === opt.value && 'on')}
+          onClick={() => onChange(opt.value)}
+        >
+          {opt.label}
+        </button>
       ))}
-      <CustomColor color={value} onChange={onChange} />
-      <span className="hex">{value}</span>
+    </div>
+  )
+}
+
+function SegmentedField<T extends string>({
+  label,
+  options,
+  value,
+  onChange,
+  children
+}: {
+  label: string
+  options: readonly { value: T; label: string }[]
+  value: T | undefined
+  onChange: (value: T) => void
+  children?: ReactNode
+}) {
+  return (
+    <div className="field">
+      <span>{label}</span>
+      <SegmentedGroup label={label} options={options} value={value} onChange={onChange} />
+      {children}
     </div>
   )
 }

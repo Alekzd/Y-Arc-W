@@ -1,19 +1,24 @@
 import type { AgentNote } from './agent'
 import type { BendOp } from './bend-views'
-import type { Side } from './split'
+import type { Side, SplitPreset } from './split'
 import type { CloudDrive } from './sync'
 import type { TourStep } from './tour'
+import type { BookmarkSection, ChromeStyle } from './bookmarks'
+import type { SeaPhase, SpaceChromeTheme } from './chrome-theme'
+import type { WindowDragPhase } from './sidebar-geometry'
 import type { ID, LiveSource, OverlayMode, Rect, Settings, Space, SplitAt } from './types'
 
 /** `index` is within the target list. */
 export type DropTarget =
   | { section: 'favorites'; index: number }
   | { section: 'pinned'; folderId?: ID; index: number }
+  | { section: 'canvas'; index: number }
   | { section: 'today'; index: number }
 
 export type Action =
   | { type: 'activate'; id: ID }
   | { type: 'close'; id: ID }
+  | { type: 'removePinned'; id: ID }
   | { type: 'open'; url: string; where?: 'tab' | 'current' | 'split' | 'background' | 'little'; splitAt?: SplitAt }
   | { type: 'reopenClosed' }
   | { type: 'togglePin'; id: ID }
@@ -24,6 +29,8 @@ export type Action =
   | { type: 'move'; id: ID; to: DropTarget }
   | { type: 'moveToSpace'; id: ID; spaceId: ID }
   | { type: 'clearToday' }
+  | { type: 'tidyToday' }
+  | { type: 'undoTidyToday' }
   | { type: 'showStart' }
   | { type: 'unload'; id: ID }
   | { type: 'mute'; id: ID }
@@ -37,7 +44,7 @@ export type Action =
   | { type: 'zoom'; delta: 1 | -1 | 0 }
   | { type: 'devtools'; id?: ID }
   | { type: 'devtoolsPopOut'; id?: ID }
-  | { type: 'newFolder'; name?: string }
+  | { type: 'newFolder'; name?: string; parentId?: ID }
   | { type: 'toggleFolder'; id: ID }
   | { type: 'renameFolder'; id: ID; name: string }
   /** A live folder goes with its tabs; any other folder leaves them in its place. */
@@ -47,15 +54,18 @@ export type Action =
   | { type: 'refreshLiveFolder'; id: ID }
   | { type: 'switchSpace'; id: ID }
   | { type: 'switchSpaceRelative'; delta: 1 | -1 }
-  | { type: 'createSpace'; name: string; emoji?: string; color: string; color2?: string; appearance?: Space['appearance']; background?: Space['background']; profileId?: ID | 'new'; profileName?: string }
-  /** `color2: ''` goes back to one color, `appearance: ''` to following YARC's own. */
-  | { type: 'updateSpace'; id: ID; name?: string; emoji?: string; color?: string; color2?: string; appearance?: Space['appearance'] | ''; background?: Space['background'] | ''; profileId?: ID; agentAccess?: Space['agentAccess'] | '' }
+  | { type: 'createSpace'; name: string; emoji?: string; color: string; color2?: string; appearance?: Space['appearance']; background?: Space['background']; chromeTheme?: SpaceChromeTheme; seaPhase?: SeaPhase; chromeStyle?: ChromeStyle; profileId?: ID | 'new'; profileName?: string }
+  /** `color2: ''` goes back to one color, `appearance: ''` to following YARC's own, `chromeTheme: null` resets custom theme, `seaPhase: ''` resets Sea phase. */
+  | { type: 'updateSpace'; id: ID; name?: string; emoji?: string; color?: string; color2?: string; appearance?: Space['appearance'] | ''; background?: Space['background'] | ''; chromeTheme?: SpaceChromeTheme | null; seaPhase?: SeaPhase | ''; chromeStyle?: ChromeStyle; profileId?: ID; agentAccess?: Space['agentAccess'] | '' }
   /** Shown until the space editor closes; saved only by `updateSpace`/`createSpace`. No `spaceId` = the space being created. */
-  | { type: 'previewSpaceColors'; spaceId?: ID; color: string; color2?: string }
+  | { type: 'previewSpaceColors'; spaceId?: ID; color: string; color2?: string; chromeTheme?: SpaceChromeTheme | null; seaPhase?: SeaPhase | ''; background?: Space['background'] | ''; appearance?: Space['appearance'] | ''; chromeStyle?: ChromeStyle }
   | { type: 'deleteSpace'; id: ID }
+  | { type: 'reorderSpace'; id: ID; toIndex: number }
   | { type: 'renameProfile'; id: ID; name: string }
+  | { type: 'setProfileArchive'; id: ID; hours?: number | null }
   /** `at`: next to a given pane instead of at the right of the split. */
   | { type: 'splitWith'; id: ID; at?: SplitAt }
+  | { type: 'applySplitPreset'; itemIds: ID[]; preset: SplitPreset }
   | { type: 'unsplit'; id?: ID }
   /** `path`: child indexes from the split's root to the group. */
   | { type: 'resizeSplit'; splitId: ID; path: number[]; sizes: number[] }
@@ -71,7 +81,7 @@ export type Action =
   | { type: 'tabDrag'; id?: ID }
   | { type: 'toggleSidebar' }
   | { type: 'sidebarReveal'; show: boolean }
-  | { type: 'overlay'; mode: OverlayMode }
+  | { type: 'overlay'; mode: OverlayMode; refocus?: boolean }
   /** After the welcome's waves sank. `tour`: Show Me Around. */
   | { type: 'finishOnboarding'; tour: boolean }
   | { type: 'endTour' }
@@ -122,6 +132,7 @@ export type Action =
   | { type: 'folderMenu'; id: ID }
   | { type: 'spaceMenu'; id: ID }
   | { type: 'sidebarMenu' }
+  | { type: 'topToolbarMenu' }
   /** In window coordinates. */
   | { type: 'appMenu'; x: number; y: number }
   | { type: 'extensionsStore' }
@@ -137,7 +148,9 @@ export type Action =
   | { type: 'extensionPin'; profileId: ID; extensionId: string; pinned: boolean }
   /** `anchor`: the puzzle button, in the coordinates of the view that sent it. */
   | { type: 'extensionsPopover'; profileId: ID; anchor: Rect }
+  | { type: 'createCanvas'; name?: string; initialPrompt?: string }
   | { type: 'renameCanvas'; id: ID; name: string }
+  | { type: 'deleteCanvas'; id: ID }
   | { type: 'canvasMenu'; id: ID }
   | { type: 'hideWhatsNew' }
   | { type: 'agentNewToken' }
@@ -148,5 +161,26 @@ export type Action =
   /** `rect` is in overlay page coordinates. */
   | { type: 'capture'; rect: Rect; to: CaptureTo; whole?: boolean }
   | ({ type: 'bend' } & BendOp)
+  | { type: 'bookmarkAdd'; profileId: ID; title: string; url: string; favicon?: string; section?: BookmarkSection; folderId?: ID }
+  | { type: 'bookmarkAddFolder'; profileId: ID; title: string; section?: BookmarkSection; folderId?: ID }
+  | { type: 'bookmarkUpdate'; profileId: ID; id: ID; title?: string; url?: string }
+  | { type: 'bookmarkDelete'; profileId: ID; id: ID }
+  | { type: 'bookmarkMove'; profileId: ID; id: ID; toIndex: number; section?: BookmarkSection }
+  | { type: 'bookmarkToggleCurrent' }
+  | { type: 'bookmarkMenu'; profileId: ID; id: ID; section: BookmarkSection }
+  | { type: 'bookmarkBarMenu'; profileId: ID }
+  | { type: 'bookmarkRefreshFavicons'; profileId: ID }
+  | { type: 'bookmarksPopover'; profileId: ID; section: BookmarkSection | 'overflow'; folderId?: ID; overflowFrom?: number; anchor: Rect }
+  | { type: 'workCreate'; title?: string; spaceId?: ID; initialPrompt?: string }
+  | { type: 'workOpen'; id: ID }
+  | { type: 'workRename'; id: ID; title: string }
+  | { type: 'workDuplicate'; id: ID }
+  | { type: 'workMoveToSpace'; id: ID; spaceId: ID }
+  | { type: 'workDelete'; id: ID }
+  | { type: 'workDeleteMany'; ids: ID[] }
+  | { type: 'workMenu'; id: ID }
+  | { type: 'workToggleSplit'; canvasId?: ID }
+  | { type: 'workResizeSplit'; canvasId: ID; ratio: number }
+  | { type: 'windowDrag'; phase: WindowDragPhase; clientX?: number; clientY?: number; right?: boolean }
 
 export type CaptureTo = ID | 'new' | 'copy' | 'save'

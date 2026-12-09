@@ -34,6 +34,9 @@
 .settings .set-nav {
   flex: none;
   width: 212px;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -123,7 +126,8 @@
   min-height: 0;
   overflow-y: auto;
   scrollbar-gutter: stable;
-  padding: 6px 18px 28px 28px;
+  scroll-padding-bottom: 36px;
+  padding: 6px 18px 36px 28px;
 }
 
 /* Thin, arrowless scrollbar (Windows draws the classic one otherwise). */
@@ -132,13 +136,13 @@
 }
 
 .settings .set-body::-webkit-scrollbar-thumb {
-  border: 3px solid transparent;
-  border-radius: 5px;
-  background: color-mix(in oklab, var(--text) 20%, transparent) content-box;
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--text) 34%, transparent) content-box;
 }
 
 .settings .set-body::-webkit-scrollbar-thumb:hover {
-  background-color: color-mix(in oklab, var(--text) 32%, transparent);
+  background-color: color-mix(in oklab, var(--text) 52%, transparent);
 }
 
 .settings .set-group + .set-group,
@@ -159,6 +163,7 @@
   border: 1px solid var(--panel-line);
   border-radius: var(--radius-xl);
   box-shadow: var(--set-card-shadow);
+  overflow: hidden;
 }
 
 .settings .set-note {
@@ -233,11 +238,84 @@
   color: var(--text-3);
 }
 
+:root[data-appearance='dark'] .settings .set-row-text small {
+  color: rgb(241 239 246 / 0.58);
+}
+
 .settings .set-control {
   flex: none;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 10px;
+}
+
+.settings .set-theme-swatch {
+  width: 22px;
+  height: 22px;
+  border-radius: 7px;
+  border: 1px solid var(--panel-line);
+}
+
+.settings .set-wrap-row {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.settings .set-new-rule {
+  flex-wrap: wrap;
+}
+
+.settings .set-new-rule .set-input {
+  min-width: 160px;
+}
+
+.settings .set-new-rule .set-control {
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+
+.settings .set-chip-list {
+  flex-basis: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.settings .set-chip-btn {
+  cursor: pointer;
+  color: var(--text);
+}
+
+.settings .set-chip-btn:hover:not(:disabled) {
+  background: color-mix(in oklab, var(--text) 9%, transparent);
+}
+
+.settings .set-pack-textarea {
+  flex-basis: 100%;
+  font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  font-size: var(--type-xs);
+  resize: vertical;
+}
+
+.settings .set-pack-actions {
+  flex-basis: 100%;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.settings .set-row-sub {
+  flex-basis: 100%;
+  font-size: var(--type-sm);
+  color: var(--text-2);
+}
+
+.settings .set-row-error {
+  flex-basis: 100%;
+  font-size: var(--type-sm);
+  color: var(--danger);
 }
 
 .settings .btn {
@@ -436,6 +514,24 @@
 
 .settings .set-profile {
   gap: 12px;
+  flex-wrap: wrap;
+}
+
+.settings .set-profile-archive {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.settings .set-profile-archive-label {
+  font-size: var(--type-sm);
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.settings .set-profile-archive .set-select select {
+  min-width: 145px;
 }
 
 .settings .set-avatar {
@@ -454,8 +550,8 @@
 }
 
 .settings .set-name {
-  flex: none;
-  width: 200px;
+  flex: 1 1 160px;
+  min-width: 0;
   padding: 5px 8px;
   margin-left: -4px;
   font: inherit;
@@ -566,6 +662,10 @@
   color: var(--text-3);
 }
 
+.settings .set-shortcut.fixed .set-row-title {
+  color: var(--text-2);
+}
+
 .settings .set-shortcut-keys {
   min-width: 90px;
   min-height: 28px;
@@ -604,8 +704,40 @@
   margin-left: auto;
 }
 
+.settings .set-shortcut-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.settings .set-shortcut-search {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+}
+
+.settings .set-shortcut-search > .icon {
+  position: absolute;
+  left: 10px;
+  color: var(--text-3);
+  pointer-events: none;
+}
+
+.settings .set-shortcut-search .set-input {
+  padding-left: 30px;
+  padding-right: 30px;
+}
+
+.settings .set-shortcut-search-clear {
+  position: absolute;
+  right: 4px;
+}
+
 .settings .set-shortcut-reset-all {
-  margin-left: 10px;
+  flex: none;
 }
 
 .settings .set-keys {
@@ -674,7 +806,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  direction: rtl;
   text-align: left;
   font-size: var(--type-sm);
 }
@@ -974,7 +1105,7 @@
 
 .settings .set-link-head {
   display: grid;
-  grid-template-columns: 1fr 15px 1fr;
+  grid-template-columns: minmax(0, 1fr) 15px minmax(0, 1fr);
   gap: 12px;
   margin: 0 16px 6px;
   font-size: var(--type-xs);
@@ -990,7 +1121,7 @@
 
 .settings .set-link-row {
   display: grid;
-  grid-template-columns: 1fr 15px 1fr;
+  grid-template-columns: minmax(0, 1fr) 15px minmax(0, 1fr);
   gap: 12px;
   color: var(--text-3);
 }
@@ -1000,7 +1131,14 @@
   background: color-mix(in oklab, var(--space) 7%, transparent);
 }
 
+.settings .set-link-row .set-select {
+  min-width: 0;
+  width: 100%;
+}
+
 .settings .set-link-row .set-select select {
+  min-width: 0;
+  max-width: none;
   width: 100%;
 }
 
@@ -1078,4 +1216,428 @@
 
 .settings .set-risks li + li {
   margin-top: 4px;
+}
+
+/* Embedded Work Canvas AI Provider Setup */
+.settings .set-provider-setup {
+  padding: 14px 16px 16px;
+}
+
+.settings .provider-setup {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  color: var(--text);
+  font-size: var(--type-md);
+}
+
+.settings .provider-tabs {
+  display: flex;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 9px;
+  background: var(--set-input);
+  border: 1px solid var(--set-input-line);
+}
+
+.settings .provider-tab {
+  flex: 1;
+  min-height: 28px;
+  padding: 5px 12px;
+  border-radius: var(--radius-sm);
+  color: var(--text-2);
+  font: inherit;
+  font-size: var(--type-sm);
+  font-weight: 500;
+  cursor: pointer;
+  transition: background var(--duration-fade), color var(--duration-fade);
+}
+
+.settings .provider-tab:hover:not(.is-active) {
+  color: var(--text);
+}
+
+.settings .provider-tab.is-active {
+  background: var(--set-seg-on);
+  color: var(--text);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.12), 0 0 0 0.5px rgb(0 0 0 / 0.06);
+}
+
+.settings .provider-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: var(--radius-md);
+  font-size: var(--type-sm);
+  border: 1px solid var(--panel-line);
+}
+
+.settings .provider-banner.is-error {
+  background: color-mix(in oklab, var(--danger) 12%, transparent);
+  border-color: color-mix(in oklab, var(--danger) 42%, transparent);
+  color: var(--danger);
+}
+
+.settings .provider-banner.is-ok {
+  background: color-mix(in oklab, var(--success) 12%, transparent);
+  border-color: color-mix(in oklab, var(--success) 42%, transparent);
+  color: color-mix(in oklab, var(--success) 75%, var(--text));
+}
+
+.settings .provider-banner-text {
+  flex: 1;
+  min-width: 0;
+  line-height: 1.35;
+}
+
+.settings .provider-icon-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--radius-xs);
+  color: inherit;
+  cursor: pointer;
+  flex: none;
+}
+
+.settings .provider-icon-btn:hover {
+  background: color-mix(in oklab, var(--text) 8%, transparent);
+}
+
+.settings .provider-tab-panel,
+.settings .provider-subsection {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.settings .provider-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.settings .provider-section-title {
+  margin: 0;
+  font-size: var(--type-xs);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-3);
+}
+
+.settings .provider-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.settings .provider-security-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--type-sm);
+  color: var(--text-2);
+}
+
+.settings .provider-list,
+.settings .provider-detect-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.settings .provider-card,
+.settings .provider-detect-row {
+  border: 1px solid var(--panel-line);
+  border-radius: var(--radius-md);
+  background: var(--set-bg);
+}
+
+.settings .provider-card.is-enabled {
+  border-color: color-mix(in oklab, var(--accent) 42%, var(--panel-line));
+}
+
+.settings .provider-card-row,
+.settings .provider-detect-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+}
+
+.settings .provider-toggle-wrap {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  cursor: pointer;
+}
+
+.settings .provider-toggle-wrap input[type='checkbox'] {
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.settings .provider-card-info,
+.settings .provider-detect-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.settings .provider-card-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.settings .provider-card-title {
+  font-weight: 600;
+  font-size: var(--type-md);
+  color: var(--text);
+}
+
+.settings .provider-card-sub {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: var(--type-xs);
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+.settings .provider-sep {
+  opacity: 0.45;
+}
+
+.settings .provider-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: var(--type-xs);
+}
+
+.settings .provider-cmd-pill {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--set-input);
+  border: 1px solid var(--set-input-line);
+  color: var(--text-2);
+}
+
+.settings .provider-badge {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--set-input);
+  border: 1px solid var(--set-input-line);
+  color: var(--text-2);
+  flex: none;
+}
+
+.settings .provider-badge.is-ok {
+  background: color-mix(in oklab, var(--success) 16%, transparent);
+  border-color: color-mix(in oklab, var(--success) 42%, transparent);
+  color: color-mix(in oklab, var(--success) 75%, var(--text));
+}
+
+.settings .provider-badge.is-accent {
+  background: color-mix(in oklab, var(--accent) 16%, transparent);
+  border-color: color-mix(in oklab, var(--accent) 42%, transparent);
+  color: var(--accent);
+}
+
+.settings .provider-badge.is-muted {
+  color: var(--text-3);
+}
+
+.settings .provider-card-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.settings .provider-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--set-input-line);
+  background: var(--set-input);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--type-sm);
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.settings .provider-btn:hover:not(:disabled) {
+  background: color-mix(in oklab, var(--text) 9%, transparent);
+}
+
+.settings .provider-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.settings .provider-btn-primary {
+  background: var(--set-fill);
+  border-color: transparent;
+  color: var(--on-set-fill);
+}
+
+.settings .provider-btn-primary:hover:not(:disabled) {
+  --hovered-fill: color-mix(in oklab, var(--set-fill) 88%, var(--black));
+  background: var(--hovered-fill);
+  color: --text-on(var(--hovered-fill));
+}
+
+.settings .provider-btn-subtle {
+  background: transparent;
+  color: var(--text-2);
+}
+
+.settings .provider-btn-subtle:hover:not(:disabled) {
+  color: var(--text);
+}
+
+.settings .provider-btn-danger {
+  color: var(--danger);
+  border-color: color-mix(in oklab, var(--danger) 42%, transparent);
+}
+
+.settings .provider-btn-danger:hover:not(:disabled) {
+  background: color-mix(in oklab, var(--danger) 12%, transparent);
+}
+
+.settings .provider-form {
+  padding: 12px;
+  border-top: 1px solid var(--panel-line);
+  background: var(--set-card);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.settings .provider-tab-panel > .provider-form {
+  border: 1px solid color-mix(in oklab, var(--accent) 40%, var(--panel-line));
+  border-radius: var(--radius-md);
+}
+
+.settings .provider-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.settings .provider-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.settings .provider-field > span {
+  font-size: var(--type-xs);
+  font-weight: 500;
+  color: var(--text-2);
+}
+
+.settings .provider-field-wide {
+  grid-column: 1 / -1;
+}
+
+.settings .provider-input,
+.settings .provider-select,
+.settings .provider-textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 6px 9px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--set-input-line);
+  background: var(--set-input);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--type-sm);
+  outline: none;
+}
+
+.settings .provider-input.is-mono,
+.settings .provider-textarea.is-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: var(--type-xs);
+}
+
+.settings .provider-input:focus,
+.settings .provider-select:focus,
+.settings .provider-textarea:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--accent) 22%, transparent);
+}
+
+.settings .provider-textarea {
+  resize: vertical;
+  line-height: 1.45;
+}
+
+.settings .provider-key-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.settings .provider-key-row .provider-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.settings .provider-form-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.settings .provider-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--type-sm);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.settings .provider-check input[type='checkbox'] {
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.settings .provider-form-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.settings .provider-empty {
+  padding: 14px;
+  text-align: center;
+  color: var(--text-3);
+  font-size: var(--type-sm);
 }

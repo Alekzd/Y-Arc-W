@@ -3,11 +3,12 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { join } from 'node:path'
 import { FILE_ID, IMAGE_TYPES, isBoardAppearance, isBoardBackground, MAX_QUOTE_LENGTH, type CanvasImage, type CanvasLoad, type CanvasScene, type CaptureGeometry, type CaptureSource, type LiveCard, type QueuedInboxItem } from '../../shared/canvas'
 import { IPC } from '../../shared/ipc'
+import type { T3Catalog } from '../../shared/t3-bridge'
 import { bindingLabel, commandForInput, type CommandId } from '../../shared/keymap'
 import { findCanvas, spaceCanvases } from '../../shared/tree'
 import { spotlight, SPOTLIGHTS } from '../../shared/spotlights'
 import type { CaptureTo } from '../../shared/actions'
-import type { ID, PinnedCanvas, Rect, Space } from '../../shared/types'
+import type { AppState, ID, PinnedCanvas, Rect, Space } from '../../shared/types'
 import type { Browser } from '../browser'
 import { CanvasFiles, emptyOldTrash } from './canvas-store'
 import { LiveCapture } from './capture-live'
@@ -73,6 +74,7 @@ export class CanvasPage {
 
 export class Canvases {
   private pages = new Map<ID, CanvasPage>()
+  private readonly initialPrompts = new Map<ID, string>()
 
   constructor(private readonly browser: Browser) {}
 
@@ -102,8 +104,22 @@ export class Canvases {
     wc.send(IPC.canvasFind, op)
   }
 
+  broadcastT3Catalog(catalog: T3Catalog): void {
+    for (const page of this.pages.values()) {
+      if (!page.wc.isDestroyed()) page.wc.send(IPC.workT3CatalogUpdate, catalog)
+    }
+  }
+
   showing(isShown: (view: View) => boolean): void {
     for (const page of this.pages.values()) page.setShown(isShown(page.stage))
+  }
+
+  broadcastStateForWindow(isShown: (view: View) => boolean, state: AppState): void {
+    for (const page of this.pages.values()) {
+      if (!page.wc.isDestroyed() && isShown(page.stage)) {
+        page.wc.send(IPC.state, state)
+      }
+    }
   }
 
   pageOf(wc: WebContents): CanvasPage | undefined {
@@ -120,9 +136,20 @@ export class Canvases {
     page.destroy()
   }
 
-  create(space: Space, name = 'New Canvas'): PinnedCanvas {
-    const canvas: PinnedCanvas = { kind: 'canvas', id: newId(), name, lastActive: Date.now() }
+  create(name?: string, initialPrompt?: string): PinnedCanvas
+  create(space: Space, name?: string, initialPrompt?: string): PinnedCanvas
+  create(spaceOrName?: Space | string, nameOrPrompt?: string, maybePrompt?: string): PinnedCanvas {
+    const hasSpace = typeof spaceOrName === 'object' && spaceOrName !== null
+    const space = hasSpace ? spaceOrName : this.browser.space
+    const rawName = hasSpace ? nameOrPrompt : spaceOrName
+    const rawPrompt = hasSpace ? maybePrompt : nameOrPrompt
+    const cleanName = typeof rawName === 'string' && rawName.trim() ? rawName.trim().slice(0, 120) : 'New Canvas'
+    const canvas: PinnedCanvas = { kind: 'canvas', id: newId(), name: cleanName, lastActive: Date.now() }
     space.pinned.push(canvas)
+    const prompt = typeof rawPrompt === 'string' ? rawPrompt.trim().slice(0, MAX_QUOTE_LENGTH) : ''
+    if (prompt) {
+      this.initialPrompts.set(canvas.id, prompt)
+    }
     return canvas
   }
 
@@ -145,6 +172,7 @@ export class Canvases {
   discard(id: ID): void {
     const hit = findCanvas(this.browser.state, id)
     if (!hit) return
+    this.initialPrompts.delete(id)
     this.dropPage(id)
     try {
       new CanvasFiles(this.root(hit.space.profileId), id).remove()
@@ -171,6 +199,7 @@ export class Canvases {
   delete(id: ID): void {
     const hit = findCanvas(this.browser.state, id)
     if (!hit) return
+    this.initialPrompts.delete(id)
     this.dropPage(id)
     try {
       new CanvasFiles(this.root(hit.space.profileId), id).trash()
@@ -315,7 +344,16 @@ export class Canvases {
     const files = this.files(id)
     if (!hit || !files) throw new Error('no such canvas')
     const captureKey = bindingLabel('capture', process.platform === 'darwin', this.browser.state.settings.shortcuts)
-    return { id, name: hit.canvas.name, scene: files.readScene(), files: files.readImages(), captureKey }
+    const initialPrompt = this.initialPrompts.get(id)
+    if (initialPrompt !== undefined) this.initialPrompts.delete(id)
+    return {
+      id,
+      name: hit.canvas.name,
+      scene: files.readScene(),
+      files: files.readImages(),
+      captureKey,
+      ...(initialPrompt ? { initialPrompt } : {})
+    } as CanvasLoad
   }
 
   save(id: ID, scene: CanvasScene, newFiles: Record<string, CanvasImage>): void {

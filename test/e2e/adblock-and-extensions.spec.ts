@@ -73,7 +73,7 @@ test('the shield’s popover lists what was blocked and turns blocking off every
 
   await expect.poll(async () => (await state()).settings.adblock).toBe(false)
   expect(await overlayKind()).toBe('none')
-  await expect((await sidebar()).locator('.urlbar .shield')).toHaveCount(0)
+  await expect((await sidebar()).locator('.top-url-pill .shield, .urlbar .shield')).toHaveCount(0)
   await dispatch({ type: 'settings', patch: { adblock: true } })
 })
 
@@ -313,7 +313,7 @@ test('an incognito window has no puzzle button', async () => {
   const sidebars = () => app.windows().filter((page) => page.url().endsWith('index.html'))
   await expect.poll(() => sidebars().length).toBe(2)
   const incognito = sidebars().find((page) => page !== main)!
-  await expect(incognito.locator('.urlbar')).toBeVisible()
+  await expect(incognito.locator('.top-url-pill')).toBeVisible()
   await expect(puzzleButton(incognito)).toHaveCount(0)
 })
 
@@ -358,9 +358,11 @@ async function revealHiddenSidebar(side: 'left' | 'right'): Promise<Page> {
 }
 
 test('an extension opened from the puzzle button’s list opens inside the window, with the sidebar on the left, on the right, and hidden on the right', async () => {
+  await dispatch({ type: 'settings', patch: { topToolbar: false } })
   const id = await installExtension(popupExtension('popover open'))
   await openTab('/popover-open')
   const ui = await sidebar()
+  await expect(ui.locator('.urlbar')).toBeVisible()
   const width = await ui.evaluate(() => window.innerWidth)
   const openFromList = async (list: Page) => {
     await keepNextPopup()
@@ -377,6 +379,12 @@ test('an extension opened from the puzzle button’s list opens inside the windo
     await expect.poll(overlayKind, 'the list closed').toBe('none')
   }
 
+  await app.evaluate(() => {
+    const globals = globalThis as any
+    globals.popup?.destroy()
+    globals.popup = undefined
+    globals.arcBrowser.window.win.focus()
+  })
   const revealed = await revealHiddenSidebar('right')
   await puzzleButton(revealed).click()
   await expect.poll(overlayKind).toBe('extensions')
@@ -432,6 +440,8 @@ async function pinnedButtonIn(extensionId: string, side: 'left' | 'right', shown
 }
 
 test('an extension’s right-click menu and popup open under its button, from the sidebar shown or hidden on either side', async () => {
+  await dispatch({ type: 'settings', patch: { topToolbar: false } })
+  await expect((await sidebar()).locator('.urlbar')).toBeVisible()
   await openTab('/popup-anchor')
   const id = await installExtension(popupExtension('placed'))
   await pin(id)
@@ -462,6 +472,12 @@ test('an extension’s right-click menu and popup open under its button, from th
     expect(placed.popup.x, `popup, sidebar ${shown ? 'shown' : 'hidden'} on the ${side}`).toBeLessThanOrEqual(buttonCenter)
     expect(placed.popup.x + placed.popup.width).toBeGreaterThanOrEqual(buttonCenter)
     expect(Math.abs(placed.popup.y - (placed.button.y + placed.button.height))).toBeLessThan(40)
+    await app.evaluate(() => {
+      const g = globalThis as any
+      g.popup?.destroy()
+      g.popup = undefined
+      g.arcBrowser.window.win.focus()
+    })
   }
 })
 

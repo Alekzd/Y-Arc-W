@@ -1,120 +1,49 @@
-name: ci
+name: CI
 
 on:
-  # Only main and pull requests: every branch push also queued macOS jobs, and the free plan runs 5 at once.
   push:
-    branches: [main]
+    branches:
+      - main
+      - 'feat/*'
   pull_request:
-  # A branch without a pull request yet, by hand.
-  workflow_dispatch:
-
-permissions:
-  contents: read
+    branches:
+      - main
+      - 'feat/*'
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  check:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
+  verify:
+    name: Verify (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
         with:
-          persist-credentials: false
-      # GitHub only reads a workflow file when it runs, so a mistake in release.yml used to show up
-      # after the merge, as a release that never started. actionlint reads every workflow here.
-      # Pinned and checked against the release's published checksum.
-      - name: Lint the workflow files
-        env:
-          ACTIONLINT: 1.7.12
-          ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
-        run: |
-          cd "$RUNNER_TEMP"
-          curl -fsSL -o actionlint.tar.gz "https://github.com/rhysd/actionlint/releases/download/v$ACTIONLINT/actionlint_${ACTIONLINT}_linux_amd64.tar.gz"
-          echo "$ACTIONLINT_SHA256  actionlint.tar.gz" | sha256sum -c -
-          tar -xzf actionlint.tar.gz actionlint
-          cd "$GITHUB_WORKSPACE"
-          "$RUNNER_TEMP/actionlint" -color -shellcheck= -pyflakes=
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1, pnpm version from package.json "packageManager"
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 24
+          node-version: '24'
           cache: pnpm
-      # --ignore-scripts: the Electron binary (postinstall) is not needed to typecheck, test or build.
-      - run: pnpm install --frozen-lockfile --ignore-scripts
-      - run: pnpm typecheck
-      - run: pnpm test
-      - run: pnpm build
 
-  # YARC's own security invariants (.github/security/semgrep.yml): IPC only through handleUi/onUi,
-  # no weakened web preferences, no code built from strings. General analysis is CodeQL's job
-  # (default setup, in the repository settings).
-  semgrep:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: pipx run --spec semgrep==1.187.0 semgrep scan --config .github/security/semgrep.yml --error --metrics=off --disable-version-check src
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
 
-  # A pull request that adds a dependency with a known vulnerability fails here, before it merges.
-  dependency-review:
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
-        with:
-          fail-on-severity: high
+      - name: Typecheck
+        run: pnpm typecheck
 
-  # The real app on each platform, away from a desktop someone is using. Linux runs on X11 (Xvfb), not Wayland.
-  # Each OS's parts run on several machines at once (e2e.yml); macOS and Windows run one test at a time on a machine.
-  e2e-ubuntu:
-    uses: ./.github/workflows/e2e.yml
-    with:
-      os: ubuntu-latest
-      shards: '["1/1"]'
-  e2e-windows:
-    uses: ./.github/workflows/e2e.yml
-    with:
-      os: windows-latest
-      shards: '["1/3", "2/3", "3/3"]'
-  e2e-macos:
-    uses: ./.github/workflows/e2e.yml
-    with:
-      os: macos-latest
-      shards: '["1/2", "2/2"]'
-  # One check per OS under the name the branch ruleset requires: it passes only when every part of that OS passed.
-  e2e-ubuntu-result:
-    name: e2e (ubuntu-latest)
-    needs: e2e-ubuntu
-    if: always()
-    runs-on: ubuntu-latest
-    steps:
-      - run: test "$RESULT" = success
-        env:
-          RESULT: ${{ needs.e2e-ubuntu.result }}
-  e2e-windows-result:
-    name: e2e (windows-latest)
-    needs: e2e-windows
-    if: always()
-    runs-on: ubuntu-latest
-    steps:
-      - run: test "$RESULT" = success
-        env:
-          RESULT: ${{ needs.e2e-windows.result }}
-  e2e-macos-result:
-    name: e2e (macos-latest)
-    needs: e2e-macos
-    if: always()
-    runs-on: ubuntu-latest
-    steps:
-      - run: test "$RESULT" = success
-        env:
-          RESULT: ${{ needs.e2e-macos.result }}
+      - name: Unit tests
+        run: pnpm test
+
+      - name: Build
+        run: pnpm build

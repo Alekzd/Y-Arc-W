@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
-import { AGENT_DEFAULT_PORT } from '../../shared/agent'
-import { FIRST_SPACE, SPACE_COLORS } from '../../shared/colors'
-import { writeFileAtomic } from './atomic-file'
-import { upgradeSplit } from '../../shared/split'
-import type { PersistedState, Profile, Settings, Space } from '../../shared/types'
+import { AGENT_DEFAULT_PORT } from '../../shared/agent.ts'
+import { normalizeBookmarkUrl, type BookmarkNode } from '../../shared/bookmarks.ts'
+import { FIRST_SPACE, SPACE_COLORS } from '../../shared/colors.ts'
+import { writeFileAtomic } from './atomic-file.ts'
+import { upgradeSplit } from '../../shared/split.ts'
+import type { PersistedState, Profile, Settings, Space } from '../../shared/types.ts'
 
 export const newId = (): string => randomUUID()
 export const MAX_ARCHIVE = 1000
@@ -26,16 +27,19 @@ export const DEFAULT_SETTINGS: Settings = {
   peekPinnedLinks: true,
   adblock: true,
   adblockAllowlist: [],
-  autoUpdate: true,
+  autoUpdate: false,
   floatVideos: true,
   shortcuts: {},
-  theme: 'system',
+  theme: 'dark',
   syncHistory: false,
   syncSpaces: true,
   syncReminderHidden: false,
   agentControl: false,
   agentPort: AGENT_DEFAULT_PORT,
-  startSurfaceHidden: false
+  startSurfaceHidden: false,
+  topToolbar: true,
+  bookmarkBar: true,
+  chromeStyle: 'charcoal'
 }
 
 export function defaultState(): PersistedState {
@@ -72,7 +76,7 @@ export function normalize(raw: Partial<PersistedState>): PersistedState {
   }))
   return {
     version: 1,
-    profiles: profiles.map((p) => ({ ...p, favorites: p.favorites ?? [] })),
+    profiles: profiles.map(normalizeProfile),
     spaces,
     activeSpaceId: spaces.some((s) => s.id === raw.activeSpaceId) ? raw.activeSpaceId! : spaces[0].id,
     settings: { ...DEFAULT_SETTINGS, ...raw.settings },
@@ -95,17 +99,23 @@ export function incognitoState(settings: Settings): PersistedState {
   return state
 }
 
+const SAVE_COALESCE_MS = 150
+
 export class Store {
   state: PersistedState
   readonly firstRun: boolean
+  private file: string | undefined
   private timer: NodeJS.Timeout | undefined
+  private lastSavedJson: string | undefined
+  private dirEnsured = false
   beforeWrite: (() => void) | undefined
 
   /** Without a file (incognito), it lives in memory only. */
   constructor(
-    private file: string | undefined,
+    file: string | undefined,
     initial?: PersistedState
   ) {
+    this.file = file
     this.firstRun = !!file && !existsSync(file)
     this.state = initial ?? this.load()
   }
@@ -113,7 +123,12 @@ export class Store {
   private load(): PersistedState {
     if (!this.file) return defaultState()
     try {
-      if (existsSync(this.file)) return normalize(JSON.parse(readFileSync(this.file, 'utf8')))
+      if (existsSync(this.file)) {
+        const rawText = readFileSync(this.file, 'utf8')
+        const normalized = normalize(JSON.parse(rawText))
+        if (JSON.stringify(normalized) === rawText) this.lastSavedJson = rawText
+        return normalized
+      }
     } catch (err) {
       console.error('[store] could not read state, keeping a backup and starting fresh', err)
       try {
@@ -125,7 +140,13 @@ export class Store {
   }
 
   save(): void {
-    this.timer ??= setTimeout(() => this.flush(), 2000)
+    this.saveSoon()
+  }
+
+  saveSoon(delayMs = SAVE_COALESCE_MS): void {
+    if (!this.file || this.timer) return
+    this.timer = setTimeout(() => this.flush(), delayMs)
+    this.timer.unref?.()
   }
 
   flush(): void {
@@ -133,8 +154,14 @@ export class Store {
     this.timer = undefined
     if (!this.file) return
     this.beforeWrite?.()
-    mkdirSync(dirname(this.file), { recursive: true })
-    writeFileAtomic(this.file, JSON.stringify(this.state))
+    const json = JSON.stringify(this.state)
+    if (json === this.lastSavedJson) return
+    if (!this.dirEnsured) {
+      mkdirSync(dirname(this.file), { recursive: true })
+      this.dirEnsured = true
+    }
+    writeFileAtomic(this.file, json)
+    this.lastSavedJson = json
   }
 
   replace(next: PersistedState): void {
@@ -163,4 +190,32 @@ function pruneBackups(file: string): void {
     .filter((name) => name.startsWith(prefix))
     .sort((a, b) => Number(b.slice(prefix.length)) - Number(a.slice(prefix.length)))
   for (const old of backups.slice(3)) rmSync(join(dir, old), { force: true })
+}
+
+function normalizeBookmarks(nodes: unknown): BookmarkNode[] {
+  if (!Array.isArray(nodes)) return []
+  const out: BookmarkNode[] = []
+  for (const raw of nodes) {
+    if (!raw || typeof raw !== 'object') continue
+    const item = raw as Record<string, unknown>
+    const id = typeof item.id === 'string' && item.id ? item.id : newId()
+    if (item.kind === 'folder') {
+      const title = typeof item.title === 'string' && item.title.trim() ? item.title.trim() : 'Folder'
+      out.push({ kind: 'folder', id, title, children: normalizeBookmarks(item.children) })
+    } else if (item.kind === 'link' && typeof item.url === 'string') {
+      const url = normalizeBookmarkUrl(item.url)
+      if (!url) continue
+      const title = typeof item.title === 'string' && item.title.trim() ? item.title.trim() : url
+      const favicon = typeof item.favicon === 'string' && item.favicon ? item.favicon : undefined
+      out.push(favicon ? { kind: 'link', id, title, url, favicon } : { kind: 'link', id, title, url })
+    }
+  }
+  return out
+}
+
+function normalizeProfile(profile: Profile): Profile {
+  const next: Profile = { ...profile, favorites: profile.favorites ?? [] }
+  if (profile.bookmarks !== undefined) next.bookmarks = normalizeBookmarks(profile.bookmarks)
+  if (profile.otherBookmarks !== undefined) next.otherBookmarks = normalizeBookmarks(profile.otherBookmarks)
+  return next
 }

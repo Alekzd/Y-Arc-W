@@ -1,303 +1,84 @@
-<p align="center"><a href="https://yenebeb.nl/yarc"><img src="docs/screenshots/banner.svg" width="100%" alt="The open-source Arc alternative. Your browser, your data, free to change ships: a fleet of browser boats where the Arc boat sinks and YARC's pirate boat sails in"></a></p>
+# YARC Work
 
-<h1 align="center">YARC: an open-source Arc browser alternative</h1>
+YARC Work is an independent, open-source desktop web browser built on Electron 45, Chromium 156, React 19, and TypeScript 7, forked from [yenebeb/yarc](https://github.com/yenebeb/yarc) under **GPL-3.0-or-later**. It is not affiliated with, endorsed by, or derived from The Browser Company (Arc) or Zen Browser; references to Arc and Zen describe optional local data import compatibility only. It combines a vertical-sidebar browsing environment with a freeform **Pure Canvas** for web captures and a persistent **Work Canvas** powered by multi-provider AI (Direct HTTP APIs, Local CLI tools, and optional T3 Code integration).
 
-<p align="center"><b>A free, open-source, Chromium-based browser for people who loved Arc.</b><br>
-Arc shuts down on 22 December 2026. YARC keeps its vertical-tab sidebar, Spaces, the command bar and split view,
-runs your Chrome extensions, and brings your Arc tabs along in one step.</p>
+## Core Features
 
-<p align="center">
-<a href="https://github.com/yenebeb/yarc/releases/latest"><b>Download for macOS, Windows or Linux</b></a><br>
-<a href="https://yenebeb.nl/yarc">Website</a> · <a href="#moving-from-arc">Moving from Arc</a> · <a href="#features">Features</a> · <a href="#how-yarc-is-built">How it's built</a> · <a href="#contributing">Contributing</a>
-</p>
+- **Spaces and Isolated Profiles**: Separate Spaces mapped to isolated Electron session partitions (`persist:profile-<id>`), each with its own cookies, extensions, ad blocker, browsing history (`history.sqlite`), Canvases, and Work Canvases. Supports Dark Charcoal and Space Color chrome themes, plus ephemeral Incognito windows.
+- **Vertical Sidebar with Collapsible Sections**: Organized into Favorites, **Pinned**, **CANVAS**, **WORK**, and **Today** sections with drag-and-drop reordering, folders, Live Folders, domain-based **Tidy Today** grouping, and configurable auto-archive.
+- **Split View and Little Window**: Multi-pane Split View within a space, Peek overlay for external/pinned links, floating Little Window for quick links, and floating picture-in-picture video player cards.
+- **TopToolbar and BookmarkBar**: Compact top toolbar with navigation controls, active URL/Canvas indicator, pinned extension actions, live Work agent presence chips, and an optional horizontal BookmarkBar with folder popovers and Arc/Zen/Chrome bookmark and session importers.
+- **Command Bar**: Keyboard-driven omnibox (`Ctrl/Cmd+L` or `Ctrl/Cmd+T`) for URL navigation, tab/space switching, search engine queries, custom site searches, and command execution.
+- **Pure Canvas (`Canvas`)**: Local freeform visual board for region and element captures (`Ctrl/Cmd+Shift+2`), interactive live capture views, text notes, shapes, arrows, freehand drawings, image embeds, and PNG export.
+- **Work Canvas (`Work`)**: Node-based research and synthesis workspace (`@xyflow/react`) backed by `node:sqlite` (`work.sqlite`) per profile, featuring 6 typed nodes (`objective`, `card`, `table`, `checklist`, `draft`, `live_page`), directed edges, deterministic auto-layout, CSV/Markdown export, a bounded background browser worker pool (up to 3 concurrent `WebContentsView` workers), and an integrated `WorkComposer` with real-time execution logs.
+- **Send to Canvas or Work Canvas**: Context-menu actions to send web content directly from any page: `Add Image to Canvas`, `Add Selection to Canvas`, `Send Page to Work Canvas`, `Send Link to Work Canvas`, and `Send Selection to Work Canvas`.
+- **Chrome Web Store Extensions and Adblock Shield**: Extension installation and management (`electron-chrome-extensions`, `electron-chrome-web-store`) with toolbar pinning, paired with a built-in Ghostery adblocker using uBlock Origin filter lists and a per-site Adblock Shield popover.
+- **Bends**: Per-site customization (visual look, element zapper, custom CSS, and isolated-world user scripts) with `.bend` file sharing and Arc Boost import.
 
-![YARC's start page on the Sea: slow waves behind the sidebar with favorites, a pinned tab, a canvas and Today tabs](docs/screenshots/start-page.webp)
+## AI Provider Support
 
-<table>
-<tr>
-<td width="33%" align="center"><b>Nothing collected</b><br>No telemetry, no account, no YARC servers. Nothing is counted or reported, not even crashes.</td>
-<td width="33%" align="center"><b>Sync on your terms</b><br>End-to-end encrypted, through Google Drive, OneDrive, Dropbox, iCloud Drive, your own server or your own network.</td>
-<td width="33%" align="center"><b>Free to go</b><br>Open source under GPL-3.0. <i>Export Everything</i> hands it all back in one folder.</td>
-</tr>
-</table>
+**T3 Code is completely optional.** YARC Work runs AI workflows out of the box on fresh machines without requiring T3 Code or any external orchestrator:
 
-<p align="center"><sub>YARC only goes online by itself to check for updates and to refresh its ad-blocking lists.<br>
-An independent project, not affiliated with The Browser Company.</sub></p>
+1. **Direct HTTP API (Zero CLI setup)**: Connect directly to **OpenAI / OpenAI-compatible** endpoints, **Anthropic Claude**, **Google Gemini**, or local **Ollama** (`http://127.0.0.1:11434/v1`). API keys are encrypted at rest using OS keychain storage (`safeStorage`) and never leave the main process.
+2. **Local CLI Tools (Auto-detected on PATH)**: Automatically detects installed CLI agents (`claude`, `codex`, `opencode`, `gemini`, `ollama`) and supports custom CLI presets (`cli-presets.json`) with bidirectional Streamable HTTP MCP integration (`127.0.0.1:47821/mcp`), per-space `Nothing` / `Read` / `Act` access controls, and Guard-Write user approvals.
+3. **T3 Code Bridge (Optional)**: When T3 Code is installed locally, YARC Work discovers its provider catalog and supports per-canvas thread binding without extra setup.
 
-## Features
+See [docs/providers.md](docs/providers.md) for full provider configuration, CLI templates, MCP details, and the security model.
 
-<table>
-<tr>
-<td width="50%" valign="top">
-<img src="docs/screenshots/spaces.gif" alt="Switching from the Personal space to the Work space">
-<h3>Spaces</h3>
-Each space has its own color, and its own profile with separate logins, history and extensions. Swipe on the sidebar, or press <code>Ctrl+1–9</code> (<code>Alt+1–9</code> on Windows), to switch.
-</td>
-<td width="50%" valign="top">
-<a href="docs/screenshots/split-view.gif"><img src="docs/screenshots/split-view.png" alt="Two tabs side by side in split view"></a>
-<h3>Split view</h3>
-Drag a tab onto the page. Up to four tabs, side by side or stacked. <a href="docs/screenshots/split-view.gif">Watch it ▸</a>
-</td>
-</tr>
-<tr>
-<td width="50%" valign="top">
-<a href="docs/screenshots/peek.gif"><img src="docs/screenshots/peek.png" alt="A link from a favorite open in Peek, a card over the page"></a>
-<h3>Peek</h3>
-Links from pinned tabs and favorites to other sites open in a card over the page. Shift-click any link to peek it too. <code>Esc</code> closes it, <code>⌘O</code> keeps it as a tab. <a href="docs/screenshots/peek.gif">Watch it ▸</a>
-</td>
-<td width="50%" valign="top">
-<img src="docs/screenshots/command-bar.gif" alt="Typing in the command bar to switch to an open tab">
-<h3>Command bar</h3>
-<code>⌘T</code> opens a tab, searches, switches to an open tab or runs a command.
-</td>
-</tr>
-<tr>
-<td width="50%" valign="top">
-<img src="docs/screenshots/canvases.gif" alt="Capturing part of a page to a canvas, then pressing play to see it live">
-<h3>Canvases</h3>
-<code>⌘⇧2</code> captures part of a page onto a board in your sidebar; ▶ shows a capture live. An alternative to Arc's Easels that works on Windows and Linux too.
-</td>
-<td width="50%" valign="top">
-<img src="docs/screenshots/floating-player.png" alt="A video floating over the page after leaving its tab">
-<h3>Floating player</h3>
-Leave a tab while its video plays and it keeps going in a small player in front of all your apps.
-</td>
-</tr>
-</table>
+## Installation
 
-### And
+### Universal Installers
 
-- **Little Window:** links from other apps open in a small window. Close it, or keep the page with **Open in** *your space*.
-- **Pinned tabs** remember their page; `⌘W` only unloads them.
-- **Live folders** fill themselves with your GitHub pull requests or any RSS feed, fetched with your own login.
-- **Today tabs** archive themselves after 12 hours (or 24 hours, 7 days, 30 days, never).
-- **Ads and trackers** are blocked out of the box.
-- **Chrome extensions** from the Chrome Web Store, per profile, Manifest V3 ad blockers included.
-- **Tested extensions:** uBlock Origin Lite and Dark Reader work. 1Password fills logins: on macOS unlocked by its desktop app, on Windows signed in to the extension itself (its desktop app doesn't accept YARC yet). Bitwarden installs and opens; filling a login hasn't been checked yet.
-- **Bends** change a site for good: zap parts of it, restyle it, or give it a small script. Arc's Boosts import as Bends.
-- **Several windows**, all with the same sidebar.
-- **Sync** of your spaces, pinned tabs, favorites, settings and history between your computers, end-to-end encrypted, through Google Drive, OneDrive, Dropbox, iCloud Drive, a folder you already sync, your own server, or directly between computers on the same network. No YARC account and no YARC server. [How it works](docs/history-sync.md).
-- **AI apps** like Claude Code, Cursor and Codex can read and use the tabs of the spaces you choose, and your Bends, over MCP, on your computer only. They ask before going to new sites after reading, typing passwords, or sending most forms, and a bar at the top of the window shows when they're at work, with Pause and Stop. Off until you turn it on in **Settings → AI Apps**. [How it works](docs/agents.md).
-- **Import** from Arc, Zen, Chrome, Edge and Brave, or a bookmarks file from any browser. *Export Everything* takes it all with you if you leave.
-- Find in page, a `Ctrl+Tab` switcher, the Library, light and dark themes, and *Open in Chrome* for the odd site that needs it.
+Prebuilt installers are produced per platform:
 
-## Install
+- **Windows**: Universal NSIS installer (`YARC-Work-Setup-<version>.exe`, `x64` + `arm64`) and Portable executable (`YARC-Work-Portable-<version>-x64.exe`)
+- **macOS**: Universal DMG (`YARC-Work-<version>-universal.dmg`)
+- **Linux**: AppImage and `.deb` (`YARC-Work-<version>-<arch>.AppImage`, `YARC-Work-<version>-<arch>.deb`, `x64` + `arm64`)
 
-Download from the **[Releases page](https://github.com/yenebeb/yarc/releases/latest)**:
+### Building from Source
 
-| Platform | File |
-| --- | --- |
-| macOS 13+, Apple silicon | `YARC-<version>-arm64.dmg` |
-| macOS 13+, Intel | `YARC-<version>-x64.dmg` |
-| Windows 10 / 11 | `YARC-Setup-<version>-x64.exe` (`-arm64.exe` on ARM) |
-| Linux (experimental) | `YARC-<version>-x86_64.AppImage` |
-
-YARC isn't signed by Apple or Microsoft yet, so the first launch needs one extra click:
-
-- **macOS:** drag YARC to Applications and open it once. Then go to **System Settings → Privacy & Security** and click **Open Anyway**.
-- **Windows:** when SmartScreen says *"Windows protected your PC"*, click **More info → Run anyway**. No admin rights needed.
-- **Linux:** `chmod +x` the AppImage and run it. On Ubuntu 24.04+ you may need to allow unprivileged user namespaces for Chromium's sandbox.
-
-To make YARC your default browser, run *Make YARC the Default Browser* from the command bar.
-
-<details>
-<summary><b>Updates</b></summary>
-
-YARC checks for a new version at startup and every hour (turn it off in **Settings → General**).
-
-- **macOS and Windows** download updates in the background and install them when you quit. A *Restart to Update* pill in the sidebar installs one now. Updates are signed and checked before they install.
-- **macOS** may ask again for camera, microphone or screen recording after an update, because the builds have no Apple Developer ID. If YARC can't write to its own folder, it downloads the new `.dmg` instead.
-- **Linux** shows an *Update Available* pill; download the new AppImage yourself.
-
-Coming from **Arc Shell**? It's the same app under a new name, and it updates like any other version.
-
-</details>
-
-## Moving from Arc
-
-Import your Arc spaces, tabs and history into YARC in one step.
-
-> **Do this before 22 December 2026.** After that Arc won't open, though its files stay on disk.
-
-1. Install YARC.
-2. Press `⌘T` and run **Import from Arc**.
-
-Your spaces, profiles, favorites, pinned tabs, folders, Today tabs, archive and history appear in the sidebar. On the Mac Arc was signed in on, your Boosts come over too, as **Bends**: YARC's per-site changes to how a page looks and behaves (their zaps, styles, font, text size and colours; colours come close, not identical). YARC offers them after the import, and they are always under **Settings › Import & Export › Bring Boosts from Arc…**. Moving to another computer? Copy `~/Library/Application Support/Arc` over, then pick **Use a Different Copy…** in the import. That folder doesn't hold your Boosts: bring those over on the Mac Arc ran on (below), then move the Bends with sync or as exported files.
-
-Not imported:
-
-- **Passwords and logins:** export your passwords from Arc (`arc://settings/passwords` → ⋮ → Export) into a password manager first.
-- **Easels:** they live on Arc's servers. Export them from Arc's Library before it shuts down.
-- **Notes:** YARC doesn't have these yet.
-- **Boosts made before 2023** (the ones with their own folder of files): paste their styles and script into a new Bend.
-- **Extensions:** reinstall them from the Chrome Web Store.
-
-Arc's Little Arc is called **Little Window** in YARC.
-
-## Leaving YARC
-
-Leaving should be as easy as joining. Press `⌘T` and run **Export Everything** (also in **Settings › Import & Export**). It writes one folder:
-
-- **Bookmarks.html**: every space's pinned tabs, folders and open tabs, and your favorites. Every browser imports it as a bookmarks HTML file.
-- **History.csv**: every visit. Browsers don't import history from a file, so it is yours to keep or open in a spreadsheet.
-- **Extensions.html**: a Chrome Web Store link for each extension, to install them again.
-- **Bends**: as user styles (Stylus) and userscripts (Tampermonkey, Violentmonkey).
-
-YARC keeps no passwords, so there are none to export; sign in again on your sites. Then pick your new default browser in your system's settings and delete YARC like any other app.
-
-## Keyboard shortcuts
-
-Arc's shortcuts work. **Mod** is `⌘` on macOS and `Ctrl` on Windows. The full list is also in **Settings → Keyboard Shortcuts**, where you can change them: click one and press the new keys.
-
-<details>
-<summary><b>All shortcuts</b></summary>
-
-| Action | macOS | Windows |
-| --- | --- | --- |
-| New tab (command bar) | `⌘T` | `Ctrl+T` |
-| Edit URL | `⌘L` | `Ctrl+L` / `Alt+D` |
-| Toggle sidebar | `⌘S` | `Ctrl+S` |
-| Copy URL | `⌘⇧C` | `Ctrl+Shift+C` |
-| Copy URL as Markdown | `⌘⇧⌥C` | `Ctrl+Shift+Alt+C` |
-| New window | `⌘N` | `Ctrl+N` |
-| New Little Window | `⌘⌥N` | `Ctrl+Alt+N` |
-| Close tab (unload if pinned) | `⌘W` | `Ctrl+W` / `Ctrl+F4` |
-| Reopen closed tab | `⌘⇧T` | `Ctrl+Shift+T` |
-| Pin / unpin tab | `⌘D` | `Ctrl+D` |
-| Clear unpinned (Today) tabs | `⌘⇧K` | `Ctrl+Shift+K` |
-| Next / previous tab | `⌘⌥↓` / `⌘⌥↑` | `Ctrl+Alt+↓` / `Ctrl+Alt+↑` |
-| Recent-tab switcher | `⌃Tab` / `⌃⇧Tab` | `Ctrl+Tab` / `Ctrl+Shift+Tab` |
-| Next / previous space | `⌘⌥→` / `⌘⌥←` | `Ctrl+Alt+→` / `Ctrl+Alt+←` |
-| Switch to space 1–9 | `⌃1–9` | `Alt+1–9` |
-| Go to sidebar item 1–8 (9 = last) | `⌘1–9` | `Ctrl+1–9` |
-| Add split view | `⌃⇧=` | `Ctrl+Shift+=` |
-| Close split view | `⌃⇧-` | `Ctrl+Shift+-` |
-| Find in page / next / previous | `⌘F` / `⌘G` / `⌘⇧G` | `Ctrl+F` / `F3` / `Shift+F3` |
-| History | `⌘Y` | `Ctrl+Y` |
-| Downloads | `⌘⌥L` | `Ctrl+J` |
-| Library | `⌘⇧L` | `Ctrl+Shift+L` |
-| Developer tools | `⌘⌥I` / `F12` | `Ctrl+Shift+I` / `F12` |
-| Reload / hard reload | `⌘R` / `⌘⇧R` | `Ctrl+R` or `F5` / `Ctrl+Shift+R` or `Ctrl+F5` |
-| Zoom in / out / reset | `⌘=` / `⌘-` / `⌘0` | `Ctrl+=` / `Ctrl+-` / `Ctrl+0` |
-| Back / forward | `⌘[` / `⌘]` | `Alt+←` / `Alt+→` |
-| Settings | `⌘,` | `Ctrl+,` |
-| New folder | `⌘⌥⇧N` | `Ctrl+Alt+Shift+N` |
-| Duplicate tab | `⌘⇧D` | `Ctrl+Shift+D` |
-| Capture part of the page to a canvas | `⌘⇧2` | `Ctrl+Shift+2` |
-| Open in Chrome | `⌘⌥O` | `Ctrl+Alt+O` |
-
-In a Little Window: `Mod+O` moves the page into the main window, `Mod+Shift+O` picks the space, `Mod+W` closes it. In Peek: `Esc` or `Mod+W` closes it, `Mod+O` opens the page as a tab.
-
-</details>
-
-## How YARC is built
-
-### Why Electron
-
-YARC is [Electron](https://www.electronjs.org/): Chromium with an app around it. For a browser made by one person, that buys the things that matter most:
-
-- **Security updates out of the box.** Almost every browser zero-day is in Chromium or V8. Electron ships those fixes as patch releases, usually within a day or two of Chrome, and YARC merges and releases them automatically. A Chromium fork would mean rebasing on every Chrome release, with builds that take hours.
-- **Real Chromium.** Sites behave as in Chrome, Google sign-in and company SSO work, and extensions come from the Chrome Web Store.
-- **One codebase** for macOS, Windows and Linux.
-
-It costs less than its reputation says. With the same 8 pages open, Chrome used 746 MB and YARC 844 MB; the difference is YARC's sidebar, panels and ad blocker. What it does cost: no Netflix, Disney+ or Spotify web (no Widevine), and new Chromium features arrive a few weeks later.
-
-[Why Electron, what it costs, and how we measured](docs/why-electron.md)
-
-### AI writes code here. People decide what ships.
-
-Much of YARC is written with an AI coding assistant, and the commits made that way say so in a `Co-Authored-By` line.
-
-**Why.** We think this is how software will be built, and it is fast: Arc's shutdown date doesn't move, and one person in their spare time would not have had a browser ready for it otherwise.
-
-**How.** Fast only helps if what comes out is good, so AI-written code gets no shortcut:
-
-- **Every change is a pull request**, read by a maintainer before it merges. `main` accepts nothing else, from anyone.
-- **The tests have to pass:** type checks, unit tests, and end-to-end tests that drive the real app on Windows and Linux.
-- **A contributor's change needs a maintainer's sign-off** for that exact commit. A new commit removes it.
-- **A release waits for a maintainer's approval** before it is signed and published. An automated review can add a report to that decision; it can never make it.
-- **The AI's instructions are public:** [CLAUDE.md](CLAUDE.md) holds the code rules and the decisions it must not undo.
-
-The whole pipeline is in [docs/security-review.md](docs/security-review.md).
-
-Contributing with an AI assistant is welcome on the same terms. You answer for what you submit: understand it, run it, and expect it to be reviewed like any other code.
-
-## Contributing
-
-YARC is one person's spare-time project, so help counts. Ways to help, smallest first:
-
-- **Report a bug:** [open a bug report](https://github.com/yenebeb/yarc/issues/new?template=bug.yml).
-- **Ask for something:** missing a thing from Arc, or have an idea? [Request a feature](https://github.com/yenebeb/yarc/issues/new?template=feature.yml).
-- **Correct the notes:** [docs/arc-reference.md](docs/arc-reference.md) collects what we know about how Arc behaves. If it's wrong, say so.
-- **Send a pull request.** For anything bigger than a fix, open an issue first so the work isn't wasted.
-
-Found a vulnerability? Report it privately, as [SECURITY.md](SECURITY.md) says.
-
-### Your first pull request
+Prerequisites: **Node.js >= 22.12.0** (Node 24 recommended), **pnpm 12** (`corepack enable`), and **Git**.
 
 ```bash
 pnpm install
 pnpm dev
 ```
 
-1. Make the change on a branch, with signed commits (`main` only takes verified signatures).
-2. Run `pnpm typecheck && pnpm test && pnpm test:e2e`.
-3. Open the pull request. Its description needs a `## What's New` section: one line, in a user's words, about what they can now do. Write `none` if they won't notice.
-4. CI runs and the security gate classifies the change. A maintainer reviews it and signs off on the commit.
-5. It is squash-merged, and ships in the next daily release.
+Common build and packaging commands:
 
-Where things are: building, releasing and how the code fits together in [docs/development.md](docs/development.md), the look in [docs/design.md](docs/design.md).
+```bash
+pnpm dev                # Start in development mode (isolated dev profile)
+pnpm build              # Build main, preload, and renderer bundles into out/
+pnpm dist:win           # Package Windows Universal NSIS installer (x64+arm64) + Portable (x64) into release/
+pnpm dist:win:universal # Package Windows Universal NSIS installer only into release/
+pnpm dist:win:portable  # Package Windows Portable x64 executable only into release/
+pnpm dist:mac           # Package macOS Universal DMG and ZIP into release/ (macOS host)
+pnpm dist:linux         # Package Linux AppImage and .deb into release/ (Linux host)
+```
 
-**Planned, and open for help:** Notes, and code signing to remove the install warnings.
+## Keyboard Shortcuts
 
-## FAQ
+| Action | Windows / Linux | macOS |
+|---|---|---|
+| New Tab / Command Bar | `Ctrl+T` | `Cmd+T` |
+| Edit URL | `Ctrl+L` / `Alt+D` | `Cmd+L` |
+| Toggle Sidebar | `Ctrl+S` | `Cmd+S` |
+| New Canvas | `Ctrl+Alt+Shift+C` | `Cmd+Alt+Shift+C` |
+| New Work Canvas | `Ctrl+Alt+Shift+W` | `Cmd+Alt+Shift+W` |
+| Capture to Canvas | `Ctrl+Shift+2` | `Cmd+Shift+2` |
+| Close Tab | `Ctrl+W` / `Ctrl+F4` | `Cmd+W` |
+| Reopen Closed Tab | `Ctrl+Shift+T` | `Cmd+Shift+T` |
+| Pin / Unpin Tab | `Ctrl+D` | `Cmd+D` |
+| Add Split View | `Ctrl+Shift+=` | `Ctrl+Shift+=` |
+| Close Split View | `Ctrl+Shift+-` | `Ctrl+Shift+-` |
+| Toggle Bookmark Bar | `Ctrl+Shift+B` | `Cmd+Shift+B` |
+| New Window | `Ctrl+N` | `Cmd+N` |
+| New Incognito Window | `Ctrl+Shift+N` | `Cmd+Shift+N` |
+| New Little Window | `Ctrl+Alt+N` | `Cmd+Alt+N` |
+| Settings | `Ctrl+,` | `Cmd+,` |
 
-**What happens when Arc shuts down?**
-On 22 December 2026 Arc stops opening; its files stay on disk. Import into YARC before then ([Moving from Arc](#moving-from-arc)), and export your passwords and Easels from Arc first, because YARC can't bring those along.
+All remappable shortcuts can be customized in **Settings -> Keyboard Shortcuts**.
 
-**Is there an Arc browser for Windows and Linux?**
-YARC runs on macOS, Windows and Linux (experimental), with Arc's sidebar, Spaces and shortcuts on all three.
+## Attribution and License
 
-**How do I export my Arc tabs and spaces?**
-You don't need to: YARC reads them straight from Arc's own files. Install YARC, press `⌘T` (`Ctrl+T` on Windows) and run **Import from Arc**.
-
-**Is YARC private?**
-It collects nothing: no telemetry, no account, no servers. It only goes online on its own to check for updates and to refresh its ad-blocking lists.
-
-**Can I sign in to Google?**
-Yes, including company SSO. Only sites that demand *managed* Google Chrome won't work; use *Open in Chrome* for those.
-
-**Does it sync with my Google account, or between my computers?**
-Google only lets Chrome use Chrome Sync, so use *Import from Chrome* once instead. Your spaces, pinned tabs, favorites, settings and history can sync between your own computers, encrypted, through Google Drive, OneDrive, Dropbox, iCloud Drive, a folder you already sync or your own server: **Settings → Sync**. Today tabs and canvases stay on each computer.
-
-**Why Electron? Is it written by AI?**
-Both are answered in [How YARC is built](#how-yarc-is-built).
-
-**Do I need an ad-blocker extension?**
-No, blocking is built in. If you'd rather use your own, Manifest V3 blockers like uBlock Origin Lite block too.
-
-**Who makes YARC?**
-One person, in their spare time. YARC is independent and not affiliated with The Browser Company; "Arc" is their trademark.
-
-<details>
-<summary><b>Where does YARC keep my data?</b></summary>
-
-| | Windows | macOS |
-| --- | --- | --- |
-| App data | `%APPDATA%\YARC` | `~/Library/Application Support/YARC` |
-| Sidebar, spaces, settings | `state.json` | `state.json` |
-| History, per profile | `Profiles/<id>/history.sqlite` | same |
-| Extensions, per profile | `Profiles/<id>/Extensions` | same |
-| Extensions' blocking rules, per profile | `Profiles/<id>/Extension Rules` | same |
-| Canvases (deleted ones stay in `.trash` for 30 days) | `Profiles/<id>/Canvases` | same |
-| Sync: this computer's random ID, the key derived from your sync password, and the sign-in for your cloud drive or server | `Sync/device.json`, `Sync/key.json` (DPAPI-protected) | same (not encrypted, like the cookies and history) |
-| Sync: the spaces and settings last merged from your other computers | `Sync/sidebar.json` | same |
-| Cookies, site storage, cache | `Partitions/profile-<id>` | same |
-| The token AI apps connect with | `agent-token` | same |
-| Error log | `logs\main.log` | `~/Library/Logs/YARC/main.log` |
-
-</details>
-
-## License
-
-[GPL-3.0-or-later](LICENSE). See [NOTICE](NOTICE) for the Arc trademark.
+YARC Work is licensed under **GPL-3.0-or-later** and is a modified fork of [yenebeb/yarc](https://github.com/yenebeb/yarc) (Copyright © 2026 YARC contributors). Not affiliated with The Browser Company or Zen Browser. See [LICENSE](LICENSE) and [NOTICE](NOTICE) for full license terms, trademark disclaimers, and third-party notices.

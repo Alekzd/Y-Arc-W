@@ -50,6 +50,7 @@ body.page-little::before {
 }
 
 .little-profile {
+  flex: none;
   position: relative;
   z-index: 1;
   height: 23px;
@@ -77,10 +78,9 @@ body.page-little::before {
 }
 
 .little-host {
-  position: absolute;
-  inset: 0 110px;
-  display: grid;
-  place-items: center;
+  flex: 1;
+  min-width: 0;
+  text-align: center;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -90,8 +90,8 @@ body.page-little::before {
 }
 
 .little-url .icon-btn {
+  flex: none;
   position: relative;
-  margin-left: auto;
   width: 26px;
   height: 26px;
   color: rgb(255 255 255 / 0.42);

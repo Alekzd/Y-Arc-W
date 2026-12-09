@@ -6,7 +6,7 @@ import { Icon } from '../icons'
 import { Empty, ListHead, Pane, Rows, SearchField } from './library-controls'
 import './bends.css'
 
-type Filter = 'all' | 'space' | 'code' | 'arc' | 'attention'
+type Filter = 'all' | 'space' | 'code' | 'attention'
 
 export const needsAttention = (row: BendRow): boolean => row.lostZaps > 0 || row.script === 'paused'
 
@@ -14,19 +14,18 @@ const FILTERS: { id: Filter; label: string; keeps: (row: BendRow) => boolean }[]
   { id: 'all', label: 'All', keeps: () => true },
   { id: 'space', label: 'This Space', keeps: (row) => row.inThisSpace },
   { id: 'code', label: 'Runs code', keeps: (row) => row.script !== 'none' },
-  { id: 'arc', label: 'From Arc', keeps: (row) => row.fromArc },
   { id: 'attention', label: 'Needs attention', keeps: needsAttention }
 ]
 
 const SCRIPT_CHIP: Partial<Record<BendRow['script'], string>> = { on: 'Runs code', off: 'Script off', paused: 'Script paused' }
 
-export const bendSubtitle = (row: BendRow): string => [row.sites, row.spaces.join(', '), row.parts, row.by && `by ${row.by}`].filter(Boolean).join(' · ')
+const bendSubtitle = (row: BendRow): string => [row.sites, row.spaces.join(', '), row.parts, row.by && `by ${row.by}`].filter(Boolean).join(' · ')
 
-export function BendTile({ row }: { row: Pick<BendRow, 'everySite' | 'sites'> }) {
+function BendTile({ row }: { row: Pick<BendRow, 'everySite' | 'sites'> }) {
   return <span className="lib-tile bend-tile">{row.everySite ? <Icon name="globe" size={15} stroke={2} /> : (row.sites.replace(/^[^a-z0-9]+/i, '')[0] ?? '•').toUpperCase()}</span>
 }
 
-export function BendSwitch({ row, disabled }: { row: Pick<BendRow, 'id' | 'name' | 'on'>; disabled?: boolean }) {
+function BendSwitch({ row, disabled }: { row: Pick<BendRow, 'id' | 'name' | 'on'>; disabled?: boolean }) {
   return (
     <input
       type="checkbox"
@@ -113,7 +112,6 @@ export function Bends({ state, close }: { state: AppState; close: () => void }) 
                   <span>{row.lostZaps === 1 ? '1 zap lost' : `${row.lostZaps} zaps lost`}</span>
                 </span>
               )}
-              {row.fromArc && <span className="lib-chip">From Arc</span>}
               {SCRIPT_CHIP[row.script] && <span className="lib-chip">{SCRIPT_CHIP[row.script]}</span>}
               <BendSwitch row={row} disabled={state.incognito} />
             </div>

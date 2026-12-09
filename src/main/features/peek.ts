@@ -39,7 +39,8 @@ export class Peek implements TabHost {
   onTabInput(_tab: LiveTab, e: Event, input: Input): void {
     if (input.type === 'keyDown' && matches(input, process.platform === 'darwin' ? 'Cmd+O' : 'Ctrl+O')) {
       e.preventDefault()
-      return this.browser.expandPeek()
+      this.browser.expandPeek()
+      return
     }
     this.browser.handleInput(e, input)
   }
@@ -49,11 +50,11 @@ export class Peek implements TabHost {
     if (pageClosedItself) this.browser.closePeek()
   }
 
-  onTabFullscreen(tab: LiveTab, on: boolean): void {
+  onTabFullscreen(_tab: LiveTab, on: boolean): void {
     // A real tab owns the full-screen layout.
     if (!on) return
-    this.browser.expandPeek()
-    this.browser.onTabFullscreen(tab, on)
+    const expanded = this.browser.expandPeek()
+    if (expanded && !expanded.destroyed) this.browser.onTabFullscreen(expanded, on)
   }
 
   showContextMenu(tab: LiveTab, params: ContextMenuParams): void {

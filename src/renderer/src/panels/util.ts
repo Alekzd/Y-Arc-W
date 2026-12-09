@@ -8,7 +8,7 @@ const startOfDay = (t: number) => {
   return d.getTime()
 }
 
-export function dayLabel(t: number): string {
+function dayLabel(t: number): string {
   const today = startOfDay(Date.now())
   const day = startOfDay(t)
   if (day === today) return 'Today'

@@ -1,431 +1,196 @@
-name: release
+name: Release
 
-# main is released once a day (04:17 UTC, off the hour: GitHub starts scheduled runs at :00 hours late) when something merged since the last release changes the
-# app, so users get at most one update a day. Released at once instead: a merge whose PR has the
-# label `release:now` (urgent fixes), Electron bumps (dependabot-automerge.yml starts this workflow),
-# and a manual run from the Actions tab.
-# The version comes from git tags, not package.json: the biggest bump the unreleased PRs ask for,
-# the next patch (v0.1.2 -> v0.1.3) by default, with PR labels `release:minor` / `release:major`.
-# A PR doesn't count towards a release with the label `release:skip`, "[skip release]" in its commit
-# message, or when it only changes what isn't in the app (workflows, docs, tests, Markdown at the
-# top level); it ships with the next release.
-# The tag is created on main's newest commit, the three platforms build into a draft release,
-# and the release is published once all of them succeed. A failed build leaves the draft.
-# Merging is not publishing (docs/security-review.md): while the platforms build, the security jobs
-# check that every commit since the last published release passed the security gate, and one AI
-# review reads all of those changes together. Then the sign job waits for a maintainer to approve
-# the release-signing environment, with that report on the run's summary page. Nothing is signed,
-# uploaded or published without both; rejecting leaves a tag and a draft that the next release covers.
-# Pull requests run it too, as a dry run: the same three builds, tests and packaging, without a
-# tag, a draft, signing secrets or an upload, so a change that would break the release fails on
-# the PR instead of after the merge.
-#
-# The jobs that run dependency code (install, test, build, package) get a read-only token and never
-# the Ed25519 update key: a later step of the same job could be handed code by an earlier one
-# ($GITHUB_ENV, BASH_ENV, rewritten scripts). The key is used in its own job (sign) that installs
-# nothing, and only the upload job can write to the release.
 on:
   push:
-    branches: [main]
-  schedule:
-    - cron: '17 4 * * *'
-  pull_request:
+    tags:
+      - 'v*.*.*'
   workflow_dispatch:
     inputs:
-      bump:
-        description: Version bump (auto = what the unreleased PRs ask for, nothing if none count)
-        type: choice
-        options: [auto, patch, minor, major]
-        default: auto
-      security_exception:
-        description: Only to release although a security check can't pass - the reason, kept in the ledger
+      tag:
+        description: 'Release tag (defaults to v<package.json version>)'
+        required: false
         type: string
-        default: ''
-
-permissions:
-  contents: read
-
-# One release at a time, in merge order: each run reads the tag the previous one created.
-# A pull request's dry run only replaces its own previous run.
-concurrency:
-  group: ${{ github.event_name == 'pull_request' && format('release-pr-{0}', github.event.number) || 'release' }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  version:
+  verify:
+    name: Verify (Typecheck & Unit Tests)
     runs-on: ubuntu-latest
-    permissions:
-      contents: write # the tag and the draft release
-      pull-requests: read # labels of the merged PRs
-    outputs:
-      version: ${{ steps.next.outputs.version }}
-      sha: ${{ steps.next.outputs.sha }}
-      changelog: ${{ steps.changelog.outputs.changelog }}
     steps:
-      # Keeps its credentials to push the tag; this job runs no dependency code.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
         with:
-          fetch-depth: 0 # all tags
-      - id: next
-        name: Pick the next version, tag and create the draft
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          EVENT: ${{ github.event_name }}
-          INPUT_BUMP: ${{ inputs.bump }}
-        run: |
-          if [ "$EVENT" = "pull_request" ]; then
-            echo "Dry run for a pull request: no tag, no draft."
-            echo "version=0.0.0" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
-            echo "::error::Releases are made from main only."
-            exit 1
-          fi
-          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-          tagged=$(git tag --points-at HEAD | grep '^v' | head -n1 || true)
-          if [ -n "$tagged" ]; then
-            # A candidate that was built but never published (a check failed, nobody approved) can be tried again by hand.
-            if [ "$EVENT" = "workflow_dispatch" ] && [ "$(gh release view "$tagged" --json isDraft --jq .isDraft)" = "true" ]; then
-              echo "Trying the unpublished $tagged again."
-              echo "version=${tagged#v}" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-            echo "This commit is already released ($tagged)."
-            exit 0
-          fi
-
-          latest=$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -n1)
-          rank=0
-          now=false
-          for sha in $(git rev-list "${latest:+$latest..}HEAD"); do
-            labels=$(gh api "repos/$GITHUB_REPOSITORY/commits/$sha/pulls" --jq '[.[0].labels[]?.name] | join(",")' || true)
-            case ",$labels," in *,release:skip,*) continue ;; *,release:now,*) now=true ;; esac
-            case "$(git log -1 --format=%B "$sha")" in *"[skip release]"*) continue ;; esac
-            # A squashed merge has one parent. Every changed path outside the app: nothing to release.
-            git diff --name-only "$sha^" "$sha" | grep -qvE '^(\.github/|\.claude/|docs/|test/|[^/]+\.md$)' || continue
-            case ",$labels," in
-              *,release:major,*) r=3 ;;
-              *,release:minor,*) r=2 ;;
-              *) r=1 ;;
-            esac
-            echo "$(git log -1 --format=%s "$sha") -> rank $r"
-            if [ "$r" -gt "$rank" ]; then rank=$r; fi
-          done
-          bump=$(echo "skip patch minor major" | cut -d' ' -f$((rank + 1)))
-          # Any unreleased release:now PR, not just this one: a newer run replaces a pending one.
-          if [ "$EVENT" = "push" ] && [ "$now" = false ]; then
-            echo "Ships with the next daily release; label a PR release:now to release it at once."
-            exit 0
-          fi
-          if [ "$EVENT" = "workflow_dispatch" ] && [ "$INPUT_BUMP" != auto ]; then bump="$INPUT_BUMP"; fi
-          if [ "$bump" = "skip" ]; then
-            echo "Nothing since ${latest:-the start} changes the app: no release."
-            exit 0
-          fi
-
-          IFS=. read -r major minor patch <<< "${latest:-v0.0.0}"
-          major=${major#v}
-          case "$bump" in
-            major) major=$((major + 1)); minor=0; patch=0 ;;
-            minor) minor=$((minor + 1)); patch=0 ;;
-            *) patch=$((patch + 1)) ;;
-          esac
-          version="$major.$minor.$patch"
-          echo "${latest:-none} -> v$version ($bump)"
-
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git tag -a "v$version" -m "YARC v$version"
-          git push origin "v$version"
-          gh release create "v$version" --draft --verify-tag --title "YARC v$version" --generate-notes \
-            --notes "Downloads: Windows \`YARC-Setup-*-x64.exe\` (or \`-arm64.exe\`), macOS \`YARC-*-arm64.dmg\` (Apple silicon) or \`-x64.dmg\` (Intel), Linux \`.AppImage\`. Not code-signed: on Windows click More info > Run anyway; on macOS open it once, then System Settings > Privacy & Security > Open Anyway."
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-      # What's New in the app: each PR's "What's New" lines (or its title, for older PRs) per release
-      # tag, including the one just made, so an update that skips versions still lists them all. One
-      # JSON line, written into each build below and uploaded with the release for the update card.
-      # The draft also thanks the version's outside contributors, when it has any.
-      - id: changelog
-        name: Build the What's New changelog
-        if: steps.next.outputs.version != ''
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          EVENT: ${{ github.event_name }}
-          VERSION: ${{ steps.next.outputs.version }}
-        run: |
-          node scripts/changelog.mjs build/changelog.json
-          thanks=$(node -e 'const t = JSON.parse(require("fs").readFileSync("build/changelog.json", "utf8")).thanks[process.env.VERSION] ?? []; process.stdout.write(new Intl.ListFormat("en").format(t.map((l) => "@" + l)))')
-          if [ -n "$thanks" ] && [ "$EVENT" != "pull_request" ]; then
-            gh release view "v$VERSION" --json body --jq .body > "$RUNNER_TEMP/notes.md"
-            printf '\n## Thanks\n\nThanks to %s for contributing to this release.\n' "$thanks" >> "$RUNNER_TEMP/notes.md"
-            gh release edit "v$VERSION" --notes-file "$RUNNER_TEMP/notes.md"
-          fi
-          {
-            echo "changelog<<CHANGELOG_EOF"
-            node -e 'process.stdout.write(JSON.stringify(JSON.parse(require("fs").readFileSync("build/changelog.json", "utf8"))))'
-            echo
-            echo "CHANGELOG_EOF"
-          } >> "$GITHUB_OUTPUT"
-
-  build:
-    needs: version
-    if: needs.version.outputs.version != ''
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: windows-latest
-            platform: --win
-          - os: macos-latest # Apple silicon runner; builds both arm64 and x64 DMGs
-            platform: --mac
-          - os: ubuntu-latest
-            platform: --linux
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
-    permissions:
-      contents: read
-    defaults:
-      run:
-        shell: bash
-    env:
-      VERSION: ${{ needs.version.outputs.version }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          # A pull request's dry run builds the PR itself.
-          ref: ${{ github.event_name != 'pull_request' && format('v{0}', needs.version.outputs.version) || '' }}
-          persist-credentials: false
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1, pnpm version from package.json "packageManager"
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 24
+          node-version: '24'
           cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      # The app's version (About, installers, auto-update metadata) is the tag's.
-      - run: npm pkg set version="$VERSION"
-      # Baked into the app by electron.vite.config.ts (What's New).
-      - name: Write the changelog
-        env:
-          CHANGELOG: ${{ needs.version.outputs.changelog }}
-        run: if [ -n "$CHANGELOG" ]; then printf '%s' "$CHANGELOG" > build/changelog.json; fi
-      - run: pnpm typecheck
-      - run: pnpm test
-      # Baked into the app for Google Drive sync; a pull request's dry run builds without it.
-      - run: pnpm build
-        env:
-          GOOGLE_CLIENT_SECRET: ${{ github.event_name != 'pull_request' && secrets.GOOGLE_CLIENT_SECRET || '' }}
-      # One self-signed certificate for every release, so macOS keeps camera and microphone
-      # permissions across updates (scripts/mac-sign.mjs, docs/electron-notes.md section 9).
-      # Not for a pull request: its code mustn't run with the signing secrets. It signs ad-hoc.
-      - name: Import the macOS code-signing certificate
-        if: runner.os == 'macOS' && github.event_name != 'pull_request'
-        env:
-          MAC_CODESIGN_P12: ${{ secrets.MAC_CODESIGN_P12 }}
-          MAC_CODESIGN_P12_PASSWORD: ${{ secrets.MAC_CODESIGN_P12_PASSWORD }}
-        run: |
-          if [ -z "$MAC_CODESIGN_P12" ]; then
-            echo "::warning::The MAC_CODESIGN_P12 secret is missing: signing ad-hoc, so macOS asks for camera and microphone again after this update."
-            exit 0
-          fi
-          scripts/import-mac-certificate.sh
-      - name: Package
-        run: pnpm exec electron-builder ${{ matrix.platform }} --publish never
-        env:
-          # No Apple certificate: never pick one up from the keychain; electron-builder.yml
-          # sets identity "-" (ad-hoc), which is used regardless of this flag.
-          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-      # Installed copies read it to tell an update with a new Electron (Chromium security fixes,
-      # worth a sooner restart prompt) from a normal one: src/main/update/update-escalation.ts.
-      - name: Write release.json
-        if: runner.os == 'Linux'
-        # A block scalar: on one line, YAML reads the ": " inside the script as a mapping and
-        # rejects the whole workflow, so no job runs at all.
-        run: |
-          node -e 'require("fs").writeFileSync("release/release.json", JSON.stringify({ electron: require("electron/package.json").version }) + "\n")'
-      # Installed copies list what a downloaded update brings from it (src/main/features/changelog.ts).
-      - name: Add the changelog to the release
-        if: runner.os == 'Linux'
-        run: if [ -f build/changelog.json ]; then cp build/changelog.json release/changelog.json; fi
-      # What mac-update.ts checks before installing, plus: signed with the certificate if there is one.
-      # Not for a pull request: without the secrets it signs ad-hoc, which --strict rejects
-      # ("code has no resources but signature indicates they must be present").
-      - name: Check the macOS code signatures
-        if: runner.os == 'macOS' && github.event_name != 'pull_request'
-        run: |
-          shopt -s nullglob
-          apps=(release/mac*/*.app)
-          if [ ${#apps[@]} -eq 0 ]; then
-            echo "::error::No .app in release/mac*/"
-            exit 1
-          fi
-          for app in "${apps[@]}"; do
-            codesign --verify --deep --strict "$app"
-            requirement=$(codesign -d -r- "$app" 2>&1 | grep designated)
-            echo "$app: $requirement"
-            if [ -n "${MAC_CODESIGN_IDENTITY:-}" ] && [[ "$requirement" != *"certificate leaf"* ]]; then
-              echo "::error::$app isn't signed with the certificate"
-              exit 1
-            fi
-          done
-      # Handed to the sign and upload jobs; a pull request's dry run only lists them.
-      - name: Collect the release files
-        env:
-          EVENT: ${{ github.event_name }}
-        run: |
-          shopt -s nullglob
-          # Only patterns: nullglob drops one that matches nothing, but keeps a plain path even when
-          # the file isn't there (release.json and changelog.json are only written on Linux).
-          files=(release/*.exe release/*.dmg release/*.zip release/*.AppImage release/*.blockmap release/latest*.yml release/release*.json release/changelog*.json)
-          if [ ${#files[@]} -eq 0 ]; then
-            echo "::error::No installers in release/"
-            exit 1
-          fi
-          mkdir -p dist
-          cp "${files[@]}" dist/
-          if [ "$EVENT" = "pull_request" ]; then
-            printf 'Dry run, would upload:\n'
-            printf '  %s\n' "${files[@]}"
-          fi
-      - if: github.event_name != 'pull_request'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Run unit tests
+        run: pnpm test
+
+  build-windows:
+    name: Build Windows (Universal NSIS + Portable)
+    needs: verify
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
         with:
-          name: dist-${{ runner.os }}
-          path: dist/
+          node-version: '24'
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build application bundle
+        run: pnpm build
+
+      - name: Package Windows Universal NSIS installer
+        run: pnpm exec electron-builder --win nsis --x64 --arm64 --publish never
+
+      - name: Package Windows Portable executable
+        run: pnpm exec electron-builder --win portable --x64 --publish never
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-artifacts
+          path: |
+            release/*.exe
+            release/*.blockmap
           if-no-files-found: error
-          retention-days: 3
 
-  # Before anything is signed: every commit since the last published release passed the security
-  # gate (or a maintainer's recorded exception says why not). Runs only main's own code.
-  security-verify:
-    needs: version
-    if: github.event_name != 'pull_request' && needs.version.outputs.version != ''
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      contents: write # the security-ledger branch, for an exception
-      pull-requests: read
-    outputs:
-      base: ${{ steps.verify.outputs.base }}
+  build-macos:
+    name: Build macOS (Universal DMG + ZIP)
+    needs: verify
+    runs-on: macos-latest
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ needs.version.outputs.sha }}
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 24
-      - id: verify
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          HEAD_SHA: ${{ needs.version.outputs.sha }}
-          # Empty unless a maintainer started this run by hand with a reason.
-          EXCEPTION: ${{ github.event_name == 'workflow_dispatch' && inputs.security_exception || '' }}
-        run: node --experimental-strip-types .github/security/cli.ts release-verify --head "$HEAD_SHA" --exception "$EXCEPTION"
+      - name: Checkout
+        uses: actions/checkout@v4
 
-  # One review of everything in the release together: what several pull requests do in combination.
-  security-review:
-    needs: [version, security-verify]
-    permissions:
-      contents: write
-      pull-requests: write
-      statuses: write
-    uses: ./.github/workflows/security-ai-review.yml
-    with:
-      kind: release
-      head: ${{ needs.version.outputs.sha }}
-      base: ${{ needs.security-verify.outputs.base }}
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
 
-  # Signs what installed copies check before they update (src/main/update/update-signature.ts): the macOS
-  # update zips (mac-update.ts) and the Windows installers (updater.ts). No dependencies, no
-  # build: the repository's own script and Node's crypto. In the release-signing environment, so
-  # the key can live there (Settings > Environments, deployment branch main) instead of in a
-  # repository secret that every job can read. The environment's required reviewer is the release's
-  # authorization: a maintainer approves after reading the security report on this run's summary.
-  sign:
-    needs: [version, build, security-review]
-    if: github.event_name != 'pull_request'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    environment: release-signing
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
         with:
-          ref: v${{ needs.version.outputs.version }}
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 24
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: dist-*
-          path: dist
-          merge-multiple: true
-      - name: Sign the macOS update zips and the Windows installers
+          node-version: '24'
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build macOS Universal packages
+        shell: bash
         env:
-          MAC_UPDATE_SIGNING_KEY: ${{ secrets.MAC_UPDATE_SIGNING_KEY }}
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
         run: |
-          shopt -s nullglob
-          files=(dist/*-mac.zip dist/YARC-Setup-*.exe)
-          if [ ${#files[@]} -eq 0 ]; then
-            echo "::error::Nothing to sign in dist/"
-            exit 1
+          if [ -n "${CSC_LINK:-}" ]; then
+            export CSC_IDENTITY_AUTO_DISCOVERY="true"
+          else
+            unset CSC_LINK CSC_KEY_PASSWORD
           fi
-          node --experimental-strip-types scripts/sign-update.mts "${files[@]}"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+          pnpm dist:mac:universal
+
+      - name: Upload macOS artifacts
+        uses: actions/upload-artifact@v4
         with:
-          name: signatures
-          path: dist/*.sig
+          name: macos-artifacts
+          path: |
+            release/*.dmg
+            release/*.zip
+            release/*.blockmap
           if-no-files-found: error
-          retention-days: 3
 
-  # The only job that can write to the release, and it runs nothing but gh.
-  upload:
-    needs: [version, build, sign]
-    if: github.event_name != 'pull_request'
+  build-linux:
+    name: Build Linux (AppImage + deb x64/arm64)
+    needs: verify
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build Linux packages
+        run: pnpm dist:linux:all
+
+      - name: Upload Linux artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-artifacts
+          path: |
+            release/*.AppImage
+            release/*.deb
+          if-no-files-found: error
+
+  release:
+    name: Create Draft Release
+    needs: [build-windows, build-macos, build-linux]
+    runs-on: ubuntu-latest
     permissions:
       contents: write
-      id-token: write # build provenance
-      attestations: write
     steps:
-      # By name: the run also holds the security report, which is not a release file.
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Resolve release tag
+        id: meta
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "push" ]; then
+            TAG="${{ github.ref_name }}"
+          elif [ -n "${{ inputs.tag }}" ]; then
+            TAG="${{ inputs.tag }}"
+          else
+            TAG="v$(node -p "require('./package.json').version")"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
         with:
-          pattern: dist-*
-          path: dist
+          path: dist-artifacts
           merge-multiple: true
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: signatures
-          path: dist
-      - name: List the checksums
-        run: (cd dist && sha256sum -- * > "$RUNNER_TEMP/SHA256SUMS.txt" && mv "$RUNNER_TEMP/SHA256SUMS.txt" . && cat SHA256SUMS.txt)
-      # Lets anyone check a download came from this workflow run and commit: gh attestation verify <file> -R yenebeb/yarc.
-      # An extra, not a gate: installed copies trust the Ed25519 signatures.
-      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        continue-on-error: true
-        with:
-          subject-path: dist/*
-      - name: Upload to the draft release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
-          VERSION: ${{ needs.version.outputs.version }}
-        run: gh release upload "v$VERSION" dist/* --clobber
 
-  publish:
-    needs: [version, upload]
-    if: github.event_name != 'pull_request'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - name: Publish the release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
-        run: gh release edit "v${{ needs.version.outputs.version }}" --draft=false --latest
+      - name: Generate SHA256SUMS.txt
+        shell: bash
+        run: |
+          cd dist-artifacts
+          find . -type f ! -name 'SHA256SUMS.txt' -printf '%P\n' | sort | xargs -d '\n' sha256sum > SHA256SUMS.txt
+
+      - name: Publish draft GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: YARC Work ${{ steps.meta.outputs.tag }}
+          draft: true
+          generate_release_notes: true
+          files: dist-artifacts/*

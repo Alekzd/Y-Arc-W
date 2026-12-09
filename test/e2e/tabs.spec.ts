@@ -206,3 +206,69 @@ test('the menu of a page offers to print it, saves it to a file and shows its so
 
   expect((await space()).today.map((tab) => tab.url)).toContain(`view-source:${base}/page-menu`)
 })
+
+test('a pinned tab (root and inside a folder) unloads on close (-) then deletes on remove (x) and can be reopened', async () => {
+  const rootId = await openTab('/pinned-root')
+  await dispatch({ type: 'togglePin', id: rootId })
+
+  const nestedId = await openTab('/pinned-nested')
+  await dispatch({ type: 'togglePin', id: nestedId })
+
+  await dispatch({ type: 'newFolder', name: 'Pinned Folder' })
+  const folderNode = (await space()).pinned.find(
+    (node): node is PinnedFolder => node.kind === 'folder' && node.name === 'Pinned Folder'
+  )
+  expect(folderNode).toBeTruthy()
+  const folderId = folderNode!.id
+
+  await dispatch({ type: 'move', id: nestedId, to: { section: 'pinned', folderId, index: 0 } })
+
+  const ui = await sidebar()
+  const rootRow = ui.locator('.row', { hasText: 'Page pinned-root' })
+  const nestedRow = ui.locator('.row', { hasText: 'Page pinned-nested' })
+  await expect(rootRow).toBeVisible()
+  await expect(nestedRow).toBeVisible()
+
+  // Live root pinned tab shows '-' (pinned-close-btn) -> unloads & switches to '×' (pinned-remove-btn.is-delete)
+  await expect(rootRow.locator('[data-testid="pinned-close-btn"]')).toHaveCount(1)
+  await rootRow.hover()
+  await rootRow.locator('[data-testid="pinned-close-btn"]').click()
+
+  await expect.poll(async () => (await state()).live[rootId]).toBeUndefined()
+  expect((await space()).pinned.some((node) => node.id === rootId)).toBe(true)
+  await expect(rootRow.locator('[data-testid="pinned-remove-btn"].is-delete')).toHaveCount(1)
+
+  // Clicking '×' removes root pinned tab from space.pinned
+  await rootRow.hover()
+  await rootRow.locator('[data-testid="pinned-remove-btn"]').click()
+  await expect.poll(async () => (await space()).pinned.some((node) => node.id === rootId)).toBe(false)
+  await expect(rootRow).toHaveCount(0)
+
+  // Live nested folder pinned tab shows '-' -> unloads & switches to '×' -> removes from folder children
+  await expect(nestedRow.locator('[data-testid="pinned-close-btn"]')).toHaveCount(1)
+  await nestedRow.hover()
+  await nestedRow.locator('[data-testid="pinned-close-btn"]').click()
+
+  await expect.poll(async () => (await state()).live[nestedId]).toBeUndefined()
+  const folderAfterUnload = (await space()).pinned.find(
+    (node): node is PinnedFolder => node.kind === 'folder' && node.id === folderId
+  )
+  expect(folderAfterUnload?.children.some((child) => child.id === nestedId)).toBe(true)
+  await expect(nestedRow.locator('[data-testid="pinned-remove-btn"].is-delete')).toHaveCount(1)
+
+  await nestedRow.hover()
+  await nestedRow.locator('[data-testid="pinned-remove-btn"]').click()
+  await expect.poll(async () => {
+    const folderNow = (await space()).pinned.find(
+      (node): node is PinnedFolder => node.kind === 'folder' && node.id === folderId
+    )
+    return folderNow?.children.some((child) => child.id === nestedId) ?? false
+  }).toBe(false)
+  await expect(nestedRow).toHaveCount(0)
+
+  // Both removed pinned tabs are archived and restorable via reopenClosed
+  await dispatch({ type: 'reopenClosed' })
+  await expect.poll(async () => (await space()).today.map((tab) => tab.url)).toContain(`${base}/pinned-nested`)
+  await dispatch({ type: 'reopenClosed' })
+  await expect.poll(async () => (await space()).today.map((tab) => tab.url)).toContain(`${base}/pinned-root`)
+})

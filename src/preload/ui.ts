@@ -1,7 +1,10 @@
 // Never used for web pages. Runs sandboxed: everything it imports is bundled into it (electron.vite.config.ts).
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
 import { injectBrowserAction } from 'electron-chrome-extensions/browser-action'
+import type { ThemePackV1 } from '../shared/chrome-theme'
 import { IPC, type ArcApi } from '../shared/ipc'
+
+const THEME_PACKS_GET_CHANNEL = 'arc:theme-packs-get'
 
 function listen<T>(channel: string, cb: (value: T) => void): () => void {
   const handler = (_e: IpcRendererEvent, value: T) => cb(value)
@@ -9,7 +12,7 @@ function listen<T>(channel: string, cb: (value: T) => void): () => void {
   return () => ipcRenderer.off(channel, handler)
 }
 
-const api: ArcApi = {
+const api: ArcApi & { themePacksGet(id: string): Promise<{ pack: ThemePackV1 } | null> } = {
   platform: process.platform,
   getState: () => ipcRenderer.invoke(IPC.getState),
   getOverlay: () => ipcRenderer.invoke(IPC.getOverlay),
@@ -46,18 +49,60 @@ const api: ArcApi = {
   canvasExport: (png, to) => ipcRenderer.invoke(IPC.canvasExport, png, to),
   canvasLive: (cards) => ipcRenderer.send(IPC.canvasLive, cards),
   onCanvasShown: (cb) => listen(IPC.canvasShown, cb),
+  canvasAiChat: (req) => ipcRenderer.invoke(IPC.canvasAiChat, req),
   capturePick: (x, y, depth) => ipcRenderer.invoke(IPC.capturePick, x, y, depth),
   bendPick: (x, y, depth) => ipcRenderer.invoke(IPC.bendPick, x, y, depth),
   agentPick: (x, y) => ipcRenderer.invoke(IPC.agentPick, x, y),
   onAgentBar: (cb) => listen(IPC.agentBar, cb),
   agentBar: (op) => ipcRenderer.invoke(IPC.agentBarOp, op),
-  dragDownload: (id) => ipcRenderer.send(IPC.downloadDrag, id)
+  dragDownload: (id) => ipcRenderer.send(IPC.downloadDrag, id),
+  workLoad: () => ipcRenderer.invoke(IPC.workLoad),
+  onWorkUpdate: (cb) => listen(IPC.workUpdate, cb),
+  workUpsertNode: (input) => ipcRenderer.invoke(IPC.workUpsertNode, input),
+  workMoveNode: (nodeId, position) => ipcRenderer.invoke(IPC.workMoveNode, nodeId, position),
+  workDeleteNode: (nodeId) => ipcRenderer.invoke(IPC.workDeleteNode, nodeId),
+  workDeleteNodes: (nodeIds) => ipcRenderer.invoke(IPC.workDeleteNodes, nodeIds),
+  workClearCanvas: () => ipcRenderer.invoke(IPC.workClearCanvas),
+  workConnectNodes: (input) => ipcRenderer.invoke(IPC.workConnectNodes, input),
+  workUpdateEdge: (edgeId, label) => ipcRenderer.invoke(IPC.workUpdateEdge, edgeId, label),
+  workDeleteEdge: (edgeId) => ipcRenderer.invoke(IPC.workDeleteEdge, edgeId),
+  workAutoLayout: () => ipcRenderer.invoke(IPC.workAutoLayout),
+  workOpenUrl: (url, mode) => ipcRenderer.invoke(IPC.workOpenUrl, url, mode),
+  workExport: (format, nodeId) => ipcRenderer.invoke(IPC.workExport, format, nodeId),
+  workListPresets: () => ipcRenderer.invoke(IPC.workListPresets),
+  workSavePresets: (config) => ipcRenderer.invoke(IPC.workSavePresets, config),
+  workOpenPresets: () => ipcRenderer.invoke(IPC.workOpenPresets),
+  workDetectProviders: () => ipcRenderer.invoke(IPC.workDetectProviders),
+  workListApiProviders: () => ipcRenderer.invoke(IPC.workListApiProviders),
+  workSaveApiProvider: (input) => ipcRenderer.invoke(IPC.workSaveApiProvider, input),
+  workDeleteApiProvider: (providerId) => ipcRenderer.invoke(IPC.workDeleteApiProvider, providerId),
+  workSetDefaultApiProvider: (providerId) => ipcRenderer.invoke(IPC.workSetDefaultApiProvider, providerId),
+  workRunApi: (req) => ipcRenderer.invoke(IPC.workRunApi, req),
+  workRunCli: (req) => ipcRenderer.invoke(IPC.workRunCli, req),
+  workStopCli: () => ipcRenderer.invoke(IPC.workStopCli),
+  workRunStatus: () => ipcRenderer.invoke(IPC.workRunStatus),
+  workClusterActivity: () => ipcRenderer.invoke(IPC.workClusterActivity),
+  onWorkClusterActivity: (cb) => listen(IPC.workClusterActivityUpdate, cb),
+  workToggleSplit: () => ipcRenderer.invoke(IPC.workToggleSplit),
+  workToggleExpand: () => ipcRenderer.invoke(IPC.workToggleExpand),
+  workSyncMessages: () => ipcRenderer.invoke(IPC.workSyncMessages),
+  workT3Catalog: () => ipcRenderer.invoke(IPC.workT3Catalog),
+  onWorkT3Catalog: (cb) => listen(IPC.workT3CatalogUpdate, cb),
+  workT3Binding: () => ipcRenderer.invoke(IPC.workT3Binding),
+  workT3SetBinding: (patch) => ipcRenderer.invoke(IPC.workT3SetBinding, patch),
+  workRunT3: (req) => ipcRenderer.invoke(IPC.workRunT3, req),
+  themePacksList: () => ipcRenderer.invoke(IPC.themePacksList),
+  themePacksGet: (id) => ipcRenderer.invoke(THEME_PACKS_GET_CHANNEL, id),
+  themePacksImport: (rawJson) => ipcRenderer.invoke(IPC.themePacksImport, rawJson),
+  themePacksExport: (id, spaceId) => ipcRenderer.invoke(IPC.themePacksExport, id, spaceId),
+  themePacksDelete: (id) => ipcRenderer.invoke(IPC.themePacksDelete, id),
+  themePacksApply: (id, spaceId) => ipcRenderer.invoke(IPC.themePacksApply, id, spaceId)
 }
 
 // Never for a web page that ends up in a UI view somehow (main refuses its IPC too: ui-origin.ts).
 const uiOrigin = process.argv.find((a) => a.startsWith('--yarc-ui-origin='))?.slice('--yarc-ui-origin='.length)
 if (uiOrigin && location.origin === uiOrigin) {
   contextBridge.exposeInMainWorld('arc', api)
-  const showsExtensionButtons = !['little.html', 'prompt.html', 'float.html', 'canvas.html'].some((page) => location.pathname.endsWith(page))
+  const showsExtensionButtons = !['little.html', 'prompt.html', 'float.html', 'canvas.html', 'work.html'].some((page) => location.pathname.endsWith(page))
   if (showsExtensionButtons) injectBrowserAction()
 }

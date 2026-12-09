@@ -8,7 +8,7 @@ useApp()
 const cssVariable = (page: Page, name: string) => page.evaluate((variable) => getComputedStyle(document.documentElement).getPropertyValue(variable), name)
 
 /** The space as saved, without the space editor's preview. */
-const saved = (id: string): Promise<{ color: string; color2?: string }> =>
+const saved = (id: string): Promise<{ name: string; color: string; color2?: string; chromeTheme?: { gradient?: { stops?: unknown[] } } }> =>
   app.evaluate((_electron, spaceId) => (globalThis as any).arcBrowser.state.spaces.find((candidate: { id: string }) => candidate.id === spaceId), id)
 
 async function importBookmarksFile(html: string): Promise<void> {
@@ -19,11 +19,6 @@ async function importBookmarksFile(html: string): Promise<void> {
 
 const exportedSpace = (name: string, color: string, path: string) =>
   `<DT><H3 YARC_SPACE="" YARC_COLOR="${color}">${name}</H3><DL><p><DT><A HREF="${base}/${path}">${path}</A></DL><p>`
-
-async function saveSpaceEditor(editor: Page): Promise<void> {
-  await editor.getByRole('button', { name: 'Save' }).click()
-  await expect(editor.locator('.space-editor')).toBeHidden()
-}
 
 async function openSpaceEditor(): Promise<Page> {
   await dispatch({ type: 'overlay', mode: { kind: 'space-editor', spaceId: (await space()).id } })
@@ -51,61 +46,41 @@ test("a bookmarks file with only a restyled first space gives the new install's 
   await expect((await sidebar()).locator('.notices .toast'), 'the change is saved and reported, not “Nothing new”').toHaveText('Restored the look of 1 space')
 })
 
-test("the space editor saves a custom color from its own picker, and a second color that ends the sidebar's gradient until it's removed", async () => {
+test('the space editor stays focused on identity while the single sidebar Theme Colors button saves multi-stop colors', async () => {
   const { id } = await space()
   await dispatch({ type: 'updateSpace', id, background: '' })
-  let editor = await openSpaceEditor()
-  const colors = editor.getByRole('group', { name: 'Color', exact: true })
-  const picker = colors.locator('.color-picker')
-  await colors.getByRole('button', { name: 'Custom color' }).click()
-  await expect(picker).toBeVisible()
+  const editor = await openSpaceEditor()
+  await expect(editor.locator('[data-testid="space-editor-open-theme-picker"]')).toHaveCount(0)
+  await editor.locator('.actions').getByRole('button', { name: 'Cancel' }).click()
+  await expect(editor.locator('.space-editor')).toBeHidden()
 
-  await picker.getByRole('textbox', { name: 'Hex color' }).fill('#336699')
-  await expect(colors.locator('.hex')).toHaveText('#336699')
-  await picker.getByRole('slider', { name: 'Hue' }).fill('0')
-  await expect(colors.locator('.hex')).toHaveText('#993333')
-  await editor.locator('.space-editor header').click()
-  await expect(picker).toBeHidden()
-  await expect(colors.getByRole('button', { name: 'Custom color' })).toHaveClass(/\bon\b/)
-  await saveSpaceEditor(editor)
-
-  await expect.poll(async () => (await saved(id)).color).toBe('#993333')
-
-  editor = await openSpaceEditor()
-  await editor.getByRole('button', { name: 'Second color', exact: true }).click()
-  await editor.getByRole('button', { name: 'Second color #3dbb8a' }).click()
-  await saveSpaceEditor(editor)
-
-  await expect.poll(async () => (await saved(id)).color2).toBe('#3dbb8a')
   const ui = await sidebar()
-  await expect.poll(() => cssVariable(ui, '--space-2')).toBe('#3dbb8a')
+  await ui.locator('[data-testid="sidebar-theme-btn"]').click()
+  const picker = editor.locator('[data-testid="theme-picker"]')
+  await expect(picker).toBeVisible()
+  const canvas = picker.locator('[data-testid="theme-canvas"]')
+  const box = await canvas.boundingBox()
+  expect(box).not.toBeNull()
+  await canvas.click({ position: { x: Math.round(box!.width * 0.3), y: Math.round(box!.height * 0.35) } })
+  await canvas.click({ position: { x: Math.round(box!.width * 0.7), y: Math.round(box!.height * 0.4) } })
+  await picker.press('Escape')
+  await expect(picker).toBeHidden()
 
-  editor = await openSpaceEditor()
-  await editor.getByRole('button', { name: 'Remove', exact: true }).click()
-  await saveSpaceEditor(editor)
-
-  await expect.poll(async () => (await saved(id)).color2).toBeUndefined()
-  await expect.poll(() => cssVariable(ui, '--space-2')).toBe('#993333')
+  await expect.poll(async () => (await saved(id)).chromeTheme?.gradient?.stops?.length ?? 0).toBeGreaterThanOrEqual(2)
+  await expect.poll(() => cssVariable(ui, '--space')).toBe((await saved(id)).color)
 })
 
-test("a color picked in the space editor shows in the sidebar before it is saved, and closing the editor with Cancel or a click beside it puts the old color back", async () => {
-  const { id, color } = await space()
-  await dispatch({ type: 'updateSpace', id, background: '' })
-  const ui = await sidebar()
+test('editing a space name in the space editor can be cancelled via Cancel or clicking the scrim without saving', async () => {
+  const { id, name } = await space()
   for (const close of [
     (editor: Page) => editor.locator('.actions').getByRole('button', { name: 'Cancel' }).click(),
     (editor: Page) => editor.locator('.scrim').click({ position: { x: 5, y: 5 } })
   ]) {
     const editor = await openSpaceEditor()
-    await editor.getByRole('button', { name: 'Color #e0607e', exact: true }).click()
-    await expect.poll(() => cssVariable(ui, '--space')).toBe('#e0607e')
-    expect((await saved(id)).color).toBe(color)
-
+    await editor.locator('.space-editor input').first().fill('Unsaved Space Name')
     await close(editor)
-
     await expect(editor.locator('.space-editor')).toBeHidden()
-    await expect.poll(() => cssVariable(ui, '--space')).toBe(color)
-    expect((await saved(id)).color).toBe(color)
+    expect((await saved(id)).name).toBe(name)
   }
 })
 
@@ -223,11 +198,12 @@ const READABLE_ON: { color: string; light: Record<'page' | 'settings' | 'setting
 
 const shadeOf = (color: string) => {
   const [first, second, third] = color.match(/[\d.]+/g)!.map(Number)
-  const lightness = color.startsWith('oklch') ? first : (first + second + third) / 765
+  const lightness = color.startsWith('oklch') || color.startsWith('oklab') ? first : (first + second + third) / 765
   return lightness > 0.95 ? 'white' : lightness < 0.3 ? 'dark' : `grey ${color}`
 }
 
 async function paintSpace(color: string, appearance: 'light' | 'dark', ...pages: Page[]): Promise<void> {
+  await dispatch({ type: 'settings', patch: { chromeStyle: 'space' } })
   await dispatch({ type: 'updateSpace', id: (await space()).id, color, appearance, background: '' })
   for (const page of pages)
     await expect
@@ -247,7 +223,12 @@ async function filledButtonIn(page: Page, holder: string) {
   return async (hovered: boolean) => {
     if (hovered) await button.hover()
     else await page.mouse.move(0, 0)
-    return shadeOf(await button.evaluate((element) => getComputedStyle(element).color))
+    return shadeOf(
+      await button.evaluate(async (element) => {
+        await Promise.allSettled(element.getAnimations().map((animation) => animation.finished))
+        return getComputedStyle(element).color
+      })
+    )
   }
 }
 
@@ -289,6 +270,7 @@ for (const appearance of ['light', 'dark'] as const)
 test("a space's Sea background is drawn behind the sidebar until it's turned off, then the start surface shows the sea; its waves move while the window is in front, and stop once it is hidden", async () => {
   const ui = await sidebar()
   const { id } = await space()
+  await dispatch({ type: 'settings', patch: { chromeStyle: 'space' } })
   await expect(ui.locator('.start-surface')).toBeVisible()
   await app.evaluate(() => (globalThis as any).arcBrowser.window.win.focus())
   await dispatch({ type: 'updateSpace', id, background: 'sea' })

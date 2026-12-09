@@ -55,7 +55,11 @@ export function BendLook({ edit }: { edit: BendEdit }) {
         </div>
         <Switch label="Leave photos and video alone" on={wash.sparePhotos} onChange={(sparePhotos) => setWash({ sparePhotos })} />
         <Switch label="Flip light and dark" on={wash.flip} onChange={(flip) => setWash({ flip })} />
-        {wash.follow && <Switch label="Use the Space’s colours" on onChange={() => setWash({ follow: undefined })} />}
+        <Switch
+          label="Use the Space’s colours"
+          on={!!wash.follow}
+          onChange={(follow) => setWash(follow ? { follow: true, amount: wash.amount || 0.5 } : { follow: undefined })}
+        />
         <Slider label="Brightness" min={50} max={150} value={Math.round((look.brightness ?? 1) * 100)} onChange={(percent) => set({ brightness: percent / 100 })} />
         <Slider label="Contrast" min={50} max={150} value={Math.round((look.contrast ?? 1) * 100)} onChange={(percent) => set({ contrast: percent / 100 })} />
       </section>

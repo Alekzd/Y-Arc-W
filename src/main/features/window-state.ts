@@ -1,7 +1,25 @@
 // The state's `activeSpaceId`, `activeItemId`, `splits` and `sidebarVisible` are always the current window's (docs/multi-window.md).
+import { isSidebarAutoHidden, normalizeCompactModePolicy } from '../../shared/sidebar-geometry.ts'
 import { paneIds, removePane } from '../../shared/split.ts'
 import { spaceItems } from '../../shared/tree.ts'
-import type { ID, PersistedState, Rect, Space, Split, WindowView } from '../../shared/types'
+import type { ID, PersistedState, Rect, Settings, Space, Split, WindowView } from '../../shared/types'
+
+const viewCompact = new WeakMap<WindowView, boolean>()
+
+export function isViewCompact(view: WindowView, settings?: Pick<Settings, 'compactModePolicy'>): boolean {
+  const tracked = viewCompact.get(view)
+  if (tracked !== undefined) return tracked
+  return normalizeCompactModePolicy(settings?.compactModePolicy) === 'top' ? false : !view.sidebarVisible
+}
+
+export function setViewCompact(view: WindowView, compact: boolean): void {
+  viewCompact.set(view, compact)
+}
+
+export function applyCompactPolicy(settings: Pick<Settings, 'sidebarVisible' | 'compactModePolicy'>, compactActive: boolean): boolean {
+  settings.sidebarVisible = !isSidebarAutoHidden(settings, compactActive)
+  return compactActive
+}
 
 export function viewFromState(state: PersistedState, id: ID): WindowView {
   const view: WindowView = { id, activeSpaceId: state.activeSpaceId, selected: {}, splits: {}, sidebarVisible: state.settings.sidebarVisible }
@@ -10,10 +28,12 @@ export function viewFromState(state: PersistedState, id: ID): WindowView {
 }
 
 export function newView(id: ID, spaceId: ID, bounds?: Rect): WindowView {
-  return { id, activeSpaceId: spaceId, selected: {}, splits: {}, sidebarVisible: true, bounds }
+  const view: WindowView = { id, activeSpaceId: spaceId, selected: {}, splits: {}, sidebarVisible: true, bounds }
+  viewCompact.set(view, false)
+  return view
 }
 
-export function captureView(state: PersistedState, view: WindowView): void {
+export function captureView(state: PersistedState, view: WindowView, compactActive?: boolean): void {
   view.activeSpaceId = state.activeSpaceId
   view.selected = {}
   view.splits = {}
@@ -22,6 +42,14 @@ export function captureView(state: PersistedState, view: WindowView): void {
     if (s.splits.length) view.splits[s.id] = s.splits
   }
   view.sidebarVisible = state.settings.sidebarVisible
+  if (compactActive !== undefined) viewCompact.set(view, compactActive)
+  else if (normalizeCompactModePolicy(state.settings.compactModePolicy) !== 'top') viewCompact.set(view, !state.settings.sidebarVisible)
+}
+
+function sidebarVisibleForView(settings: Pick<Settings, 'compactModePolicy'>, view: WindowView): boolean {
+  return normalizeCompactModePolicy(settings.compactModePolicy) === 'top'
+    ? !isSidebarAutoHidden(settings, isViewCompact(view, settings))
+    : view.sidebarVisible
 }
 
 export function applyView(state: PersistedState, view: WindowView): void {
@@ -30,7 +58,7 @@ export function applyView(state: PersistedState, view: WindowView): void {
     s.activeItemId = selectedIn(state, s, view)
     s.splits = splitsIn(state, s, view)
   }
-  state.settings.sidebarVisible = view.sidebarVisible
+  state.settings.sidebarVisible = sidebarVisibleForView(state.settings, view)
 }
 
 export function stateForView<T extends PersistedState>(state: T, view: WindowView): T {
@@ -38,7 +66,7 @@ export function stateForView<T extends PersistedState>(state: T, view: WindowVie
     ...state,
     activeSpaceId: spaceOf(state, view),
     spaces: state.spaces.map((s) => ({ ...s, activeItemId: selectedIn(state, s, view), splits: splitsIn(state, s, view) })),
-    settings: { ...state.settings, sidebarVisible: view.sidebarVisible }
+    settings: { ...state.settings, sidebarVisible: sidebarVisibleForView(state.settings, view) }
   }
 }
 

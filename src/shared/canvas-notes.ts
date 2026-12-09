@@ -82,13 +82,9 @@ export function withListMark(texts: string[], kind: ListKind): string[] {
 /** What was typed in the link field as a web address, adding https:// when it has no scheme; undefined when it isn't one. */
 export function linkAddress(typed: string): string | undefined {
   const address = /^[a-z][a-z0-9+.-]*:\/\//i.test(typed.trim()) ? typed.trim() : `https://${typed.trim()}`
-  try {
-    const { protocol, hostname } = new URL(address)
-    const isWebAddress = (protocol === 'http:' || protocol === 'https:') && (hostname.includes('.') || hostname === 'localhost') && !/\s/.test(address)
-    return isWebAddress ? address : undefined
-  } catch {
-    return undefined
-  }
+  const parsed = URL.parse(address)
+  const isWebAddress = !!parsed && (parsed.protocol === 'http:' || parsed.protocol === 'https:') && (parsed.hostname.includes('.') || parsed.hostname === 'localhost') && !/\s/.test(address)
+  return isWebAddress ? address : undefined
 }
 
 export const withLinkLine = (text: string, address: string) => (text && !text.endsWith('\n') ? `${text}\n${address}` : text + address)

@@ -1,0 +1,716 @@
+/* TopToolbar, BookmarkBar, and BookmarksPopover styles. */
+
+.top-toolbar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 6px 0 0;
+  overflow: hidden;
+  /* Unified no-drag lets right-click contextmenu and programmatic window drag share the exact same blank bar pixels. */
+  -webkit-app-region: no-drag;
+  z-index: 2;
+}
+
+.top-toolbar-lead {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  padding-left: 10px;
+}
+
+.top-toolbar-lead.aligned {
+  width: min(var(--toolbar-lead-width, 227px), max(44px, calc(100vw - 440px)));
+}
+
+.mac:not(.fullscreen):not(.sidebar-right) .top-toolbar-lead {
+  padding-left: 74px;
+  min-width: 108px;
+}
+
+.mac.sidebar-right:not(.fullscreen):not(.sidebar-hidden) .top-toolbar,
+.mac.sidebar-right:not(.fullscreen) .top-toolbar.floating {
+  padding-right: 74px;
+}
+
+@keyframes top-toolbar-slide-down {
+  from {
+    opacity: 0;
+    transform: translateY(-100%);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.top-toolbar.floating {
+  isolation: isolate;
+  background: var(--panel);
+  border-bottom: 1px solid var(--panel-line);
+  box-shadow: var(--shadow-lg);
+  animation: top-toolbar-slide-down var(--duration-slide) var(--ease);
+}
+
+body.sea-space .top-toolbar.floating {
+  background: linear-gradient(var(--sea-frost), var(--sea-frost)), var(--panel);
+}
+
+.top-toolbar-overlay-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.top-toolbar-overlay-layer .top-toolbar.floating {
+  z-index: 0;
+  pointer-events: auto;
+}
+
+.mac:not(.fullscreen) .top-toolbar-hidden-anchor ~ .bookmark-bar {
+  top: 8px;
+}
+
+.top-toolbar-nav {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+  -webkit-app-region: no-drag;
+}
+
+.top-toolbar .icon-btn {
+  transition:
+    background var(--duration-fade) var(--ease),
+    color var(--duration-fade) var(--ease),
+    transform var(--duration-fade) var(--ease);
+}
+
+.top-toolbar .icon-btn:active:not(:disabled) {
+  transform: scale(0.95);
+}
+
+.top-toolbar .sidebar-toggle .icon {
+  width: 18px;
+  height: 18px;
+}
+
+.top-toolbar-center {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  justify-content: center;
+  padding: 0 6px;
+}
+
+.top-url-pill {
+  flex: 1;
+  max-width: 900px;
+  min-width: 0;
+  overflow: hidden;
+  height: 28px;
+  border-radius: var(--radius-md);
+  background: var(--urlfield);
+  border: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 4px 0 0;
+  color: var(--text-2);
+  -webkit-app-region: no-drag;
+  transition:
+    background var(--duration-fade) var(--ease),
+    border-color var(--duration-fade) var(--ease),
+    box-shadow var(--duration-fade) var(--ease);
+}
+
+.top-url-pill:hover {
+  background: color-mix(in oklab, var(--urlfield) 92%, var(--text) 8%);
+}
+
+.top-url-trigger {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 4px 0 10px;
+  border-radius: var(--radius-md);
+  text-align: left;
+  cursor: text;
+  transition: background var(--duration-fade) var(--ease), color var(--duration-fade) var(--ease);
+}
+
+.top-url-icon {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  opacity: 0.72;
+  transition: opacity var(--duration-fade) var(--ease), color var(--duration-fade) var(--ease);
+}
+
+.top-url-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--type-md);
+}
+
+.top-url-host {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.top-url-rest {
+  color: var(--text-2);
+  font-weight: 400;
+}
+
+.top-url-placeholder {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-2);
+  font-weight: 400;
+}
+
+.top-url-controls {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+
+.top-url-agents {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  margin-inline-end: 4px;
+}
+
+.top-url-pill .icon-btn {
+  width: 22px;
+  height: 22px;
+  border-radius: var(--radius-xs);
+}
+
+.top-url-zoom,
+.top-url-split {
+  height: 20px;
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  background: var(--hover);
+  color: var(--text);
+  font-size: var(--type-xs);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  -webkit-app-region: no-drag;
+  transition: background var(--duration-fade) var(--ease), transform var(--duration-fade) var(--ease);
+}
+
+.top-url-zoom:hover,
+.top-url-split:hover {
+  background: var(--active);
+}
+
+.top-url-split.active {
+  background: color-mix(in oklab, var(--accent) 22%, var(--hover));
+  color: var(--accent);
+}
+
+.top-url-zoom:active,
+.top-url-split:active {
+  transform: scale(0.95);
+}
+
+@keyframes bookmark-star-pop {
+  0% {
+    transform: scale(0.8);
+  }
+  55% {
+    transform: scale(1.22);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.top-url-star.bookmarked {
+  color: var(--gold);
+}
+
+.top-url-star.bookmarked .icon {
+  animation: bookmark-star-pop 0.22s var(--ease-spring);
+}
+
+.top-url-star.bookmarked:hover:not(:disabled) {
+  color: var(--gold);
+}
+
+.top-url-pill .shield {
+  width: auto;
+  min-width: 22px;
+  padding: 0 5px;
+  gap: 3px;
+  display: inline-flex;
+  align-items: center;
+  color: var(--accent);
+}
+
+.top-url-pill .shield.off {
+  color: var(--text-3);
+}
+
+.top-url-pill .shield .count {
+  font-size: var(--type-xs);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.top-url-pill .bend-button {
+  position: relative;
+  color: var(--text-2);
+}
+
+.top-url-pill .bend-button.on {
+  color: var(--accent);
+}
+
+.top-url-pill .bend-dot {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--warning);
+  border: 1.5px solid var(--urlfield);
+}
+
+.top-toolbar-right {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: 0 1 auto;
+  min-width: 0;
+  -webkit-app-region: no-drag;
+}
+
+.top-toolbar-right .extension-bar {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.top-toolbar-right > .icon-btn,
+.top-toolbar-right .extensions-button {
+  flex: none;
+  flex-shrink: 0;
+}
+
+.top-toolbar-caption-spacer {
+  flex: none;
+  height: 100%;
+  width: calc(100vw - env(titlebar-area-x, 100vw) - env(titlebar-area-width, 0px));
+  min-width: 138px;
+  -webkit-app-region: drag;
+}
+
+.has-top-toolbar .peek-strip {
+  top: 40px;
+}
+
+/* Bookmark bar */
+.bookmark-bar {
+  position: absolute;
+  height: 30px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 2px;
+  overflow: hidden;
+  /* Unified no-drag enables right-click bookmarkBarMenu, bookmark drop onto blank bar, and window drag together. */
+  -webkit-app-region: no-drag;
+  z-index: 2;
+}
+
+.bookmark-bar-track {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  overflow: hidden;
+}
+
+.bookmark-bar-measure {
+  position: absolute;
+  left: 0;
+  top: 0;
+  visibility: hidden;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  white-space: nowrap;
+}
+
+.bookmark-measure-glyph {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+
+.bookmark-item {
+  position: relative;
+  height: 24px;
+  padding: 0 7px;
+  border-radius: var(--radius-sm);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--type-sm);
+  color: var(--text-2);
+  flex: none;
+  transition:
+    background var(--duration-fade) var(--ease),
+    color var(--duration-fade) var(--ease),
+    transform var(--duration-fade) var(--ease);
+}
+
+.bookmark-item:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.bookmark-item:active {
+  transform: scale(0.95);
+}
+
+.bookmark-item-title {
+  max-width: 145px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bookmark-fav {
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  flex: none;
+  object-fit: contain;
+  filter: var(--favicon-edge);
+}
+
+.bookmark-fav.letter {
+  font-size: 9px;
+  display: grid;
+  place-items: center;
+}
+
+.bookmark-item.drop-before::before,
+.bookmark-item.drop-after::after {
+  content: '';
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--accent);
+}
+
+.bookmark-item.drop-before::before {
+  left: -1px;
+}
+
+.bookmark-item.drop-after::after {
+  right: -1px;
+}
+
+.bookmark-overflow {
+  width: 24px;
+  height: 24px;
+  flex: none;
+}
+
+.bookmark-add-empty,
+.bookmark-other {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: var(--radius-sm);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--type-sm);
+  color: var(--text-2);
+  flex: none;
+  transition:
+    background var(--duration-fade) var(--ease),
+    color var(--duration-fade) var(--ease),
+    transform var(--duration-fade) var(--ease);
+}
+
+.bookmark-add-empty {
+  color: var(--text-3);
+}
+
+.bookmark-add-empty:hover,
+.bookmark-other:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.bookmark-add-empty:active,
+.bookmark-other:active {
+  transform: scale(0.95);
+}
+
+/* Bookmarks popover & editor (overlay) */
+@keyframes popover-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.bookmarks-popover,
+.bookmark-editor {
+  position: fixed;
+  padding: 6px;
+  background: var(--panel);
+  border: 1px solid var(--panel-line);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-lg);
+  transform-origin: top center;
+  animation: popover-pop-in var(--duration-pop) var(--ease-spring);
+  display: flex;
+  flex-direction: column;
+}
+
+.bookmarks-popover-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px 6px;
+  font-size: var(--type-sm);
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.bookmarks-popover-head .icon-btn {
+  width: 22px;
+  height: 22px;
+  transition: background var(--duration-fade) var(--ease), color var(--duration-fade) var(--ease), transform var(--duration-fade) var(--ease);
+}
+
+.bookmarks-popover-head .icon-btn:active:not(:disabled) {
+  transform: scale(0.95);
+}
+
+.bookmarks-popover-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bookmarks-popover-list {
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-height: 0;
+}
+
+.bookmarks-popover-empty {
+  padding: 12px 10px;
+  font-size: var(--type-sm);
+  color: var(--text-3);
+  text-align: center;
+}
+
+.bookmarks-popover-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: var(--radius-md);
+  font-size: var(--type-md);
+  color: var(--text);
+  text-align: left;
+  flex: none;
+  transition: background var(--duration-fade) var(--ease), transform var(--duration-fade) var(--ease);
+}
+
+.bookmarks-popover-row:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+.bookmarks-popover-row:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.bookmarks-popover-row:disabled {
+  opacity: var(--disabled-opacity);
+}
+
+.bookmarks-popover-row-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bookmarks-popover-line {
+  height: 1px;
+  margin: 6px 4px;
+  background: var(--panel-line);
+  flex: none;
+}
+
+.bookmarks-popover-new-folder {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px;
+}
+
+.bookmarks-popover-new-folder .text-input {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 8px;
+  font-size: var(--type-sm);
+}
+
+.bookmark-editor {
+  padding: 12px;
+  gap: 10px;
+}
+
+.bookmark-editor-title {
+  font-size: var(--type-md);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.bookmark-editor-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: var(--type-sm);
+  color: var(--text-2);
+}
+
+.bookmark-editor-field .text-input {
+  width: 100%;
+}
+
+.bookmark-editor-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-top: 2px;
+}
+
+.bookmark-editor-actions .btn {
+  transition: background var(--duration-fade) var(--ease), color var(--duration-fade) var(--ease), transform var(--duration-fade) var(--ease);
+}
+
+.bookmark-editor-actions .btn:active:not(:disabled) {
+  transform: scale(0.95);
+}
+
+.bookmark-editor-actions .spacer {
+  flex: 1;
+}
+
+@media (max-width: 640px) {
+  .top-toolbar {
+    gap: 4px;
+  }
+
+  .top-toolbar-lead.aligned {
+    width: auto;
+  }
+
+  .top-toolbar-nav {
+    gap: 0;
+  }
+
+  .top-toolbar-center {
+    padding: 0 2px;
+  }
+
+  .top-url-trigger {
+    padding: 0 4px 0 8px;
+    gap: 4px;
+  }
+
+  .top-url-controls {
+    gap: 1px;
+  }
+
+  .top-url-agents,
+  .top-url-zoom,
+  .top-url-pill .shield .count,
+  .top-url-pill .bend-button {
+    display: none;
+  }
+
+  .top-toolbar-right .extension-action {
+    display: none;
+  }
+
+  .bookmark-other {
+    padding: 0 6px;
+  }
+
+  .bookmark-other > span {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .top-toolbar.floating,
+  .top-url-star.bookmarked .icon,
+  .bookmarks-popover,
+  .bookmark-editor {
+    animation: none !important;
+  }
+
+  .top-toolbar .icon-btn,
+  .top-url-pill,
+  .top-url-trigger,
+  .top-url-icon,
+  .top-url-zoom,
+  .top-url-split,
+  .bookmark-item,
+  .bookmark-add-empty,
+  .bookmark-other,
+  .bookmarks-popover-head .icon-btn,
+  .bookmarks-popover-row,
+  .bookmark-editor-actions .btn {
+    transition: none !important;
+  }
+}

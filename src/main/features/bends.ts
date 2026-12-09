@@ -2,7 +2,8 @@ import { app, Menu, nativeTheme, type WebContents } from 'electron'
 import { join } from 'node:path'
 import { FILE_KINDS } from '../../shared/bend-formats'
 import type { BendEditorTab, BendOp, ScriptState } from '../../shared/bend-views'
-import { appliesTo, bendParts, cleanSite, EVERY_SITE, hostChain, inOrder, LARGEST_CODE, matchesSite, mergedLook, newBend, NOTHING_YET, pageCss, siteHost, validBend, ZAP_MODES, type Bend, type SpaceColors } from '../../shared/bends'
+import { ambientPackCss, appliesTo, bendParts, cleanSite, EVERY_SITE, hostChain, inOrder, LARGEST_CODE, matchesAmbientSite, matchesSite, mergedLook, newBend, NOTHING_YET, pageCss, siteHost, validBend, ZAP_MODES, type Bend, type SpaceColors } from '../../shared/bends'
+import { resolveSpaceChromeTheme } from '../../shared/chrome-theme'
 import { findItem } from '../../shared/tree'
 import type { OverlayMode } from '../../shared/types'
 import type { Browser } from '../browser'
@@ -108,6 +109,15 @@ export class Bends implements BendHost {
     const itemId = browser.itemIdFor(page)
     const found = itemId ? findItem(browser.state, itemId) : undefined
     const space = (found && found.loc.kind !== 'favorite' && browser.store.space(found.loc.spaceId)) || browser.space
+    const chromeStyle = browser.state.settings.chromeStyle ?? 'charcoal'
+    if (chromeStyle === 'space') {
+      const resolved = resolveSpaceChromeTheme(space, 'space', nativeTheme.shouldUseDarkColors)
+      const stops = space.chromeTheme?.gradient?.stops
+      const primary = resolved.fallbackColor || stops?.[0]?.color || space.color
+      const secondary = stops && stops.length > 1 ? stops[stops.length - 1].color : stops?.length === 1 ? primary : space.color2
+      const dark = resolved.appearance === 'dark'
+      return { spaceId: space.id, dark, incognito: false, colors: { color: primary, color2: secondary, dark } }
+    }
     const dark = (space.appearance ?? (nativeTheme.shouldUseDarkColors ? 'dark' : 'light')) === 'dark'
     return { spaceId: space.id, dark, incognito: false, colors: { color: space.color, color2: space.color2, dark } }
   }
@@ -123,21 +133,25 @@ export class Bends implements BendHost {
     this.watch(page)
     if (ask.newPage) this.startPage(page)
     const candidates = this.candidatesFor(url)
-    if (!candidates.length) {
+    const context = this.contextOf(page)
+    const asMade = this.original.has(page) || this.unbent.has(page)
+    const ambientCss =
+      !asMade && !context.incognito && bendable(url) && context.colors && matchesAmbientSite(this.browser.state.settings.ambientWebSites, url)
+        ? ambientPackCss(context.colors, context.dark)
+        : ''
+    if (!candidates.length && !ambientCss) {
       if (this.shown.delete(page)) this.browser.emitAll()
       return { watchPaths: false }
     }
-    const context = this.contextOf(page)
-    const asMade = this.original.has(page) || this.unbent.has(page)
     const applied = asMade ? [] : inOrder(candidates.filter((bend) => appliesTo(bend, { url, topFrame: true, ...context })))
     const ids = applied.map((bend) => bend.id)
     if (ids.join() !== (this.shown.get(page) ?? []).join()) this.browser.emitAll()
     this.shown.set(page, ids)
     const watchPaths = candidates.some((bend) => bend.sites.some((site) => site.includes('/')))
-    if (!applied.length) return { watchPaths }
+    if (!applied.length && !ambientCss) return { watchPaths }
     const look = mergedLook(applied)
     const scripts = applied.flatMap((bend) => (bend.script && this.scriptState(bend) === 'on' ? [{ id: bend.id, code: bend.script.code, runAt: bend.script.runAt }] : []))
-    return { watchPaths, bends: { css: pageCss(applied, context.colors), scripts, zoom: look.zoom, scheme: look.appearance } }
+    return { watchPaths, bends: { css: pageCss(applied, context.colors, ambientCss), scripts, zoom: look.zoom, scheme: look.appearance } }
   }
 
   private startPage(page: WebContents): void {
@@ -229,7 +243,7 @@ export class Bends implements BendHost {
     if (JSON.stringify(this.local.lostSince) !== before) this.store.saveLocal(this.local)
   }
 
-  private refresh(...changed: (Bend | undefined)[]): void {
+  refresh(...changed: (Bend | undefined)[]): void {
     for (const page of this.pages) {
       const url = page.mainFrame.url
       const touched = !changed.length || changed.some((bend) => bend && (this.shown.get(page)?.includes(bend.id) || matchesSite(bend.sites, url)))
@@ -436,6 +450,8 @@ export class Bends implements BendHost {
       case 'menu':
         return bend ? this.screens.menu(browser, bend) : undefined
       case 'popover': {
+        // Any other overlay closes Peek, which would take the popover's page with it.
+        if (browser.cur.peek) return
         const origin = browser.sidebarOrigin(browser.window.win) ?? { x: 0, y: 0 }
         const { x, y, width, height } = op.anchor
         return browser.setOverlay({ kind: 'bends', anchor: { x: Number(x) + origin.x, y: Number(y) + origin.y, width: Number(width), height: Number(height) } })

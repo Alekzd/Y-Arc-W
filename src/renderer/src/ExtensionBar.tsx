@@ -15,7 +15,7 @@ interface BrowserActionApi {
   getState(partition: string): Promise<ActionState>
   addObserver(partition: string): void
   removeObserver(partition: string): void
-  activate(partition: string, details: { eventType: 'click'; extensionId: string; tabId: number; alignment: string; anchorRect: { x: number; y: number; width: number; height: number } }): Promise<void>
+  activate(partition: string, details: { eventType: 'click'; extensionId: string; tabId: number; alignment: string; anchorRect: { x: number; y: number; width: number; height: number }; mouseDownAt?: number }): Promise<void>
 }
 
 /** What electron-chrome-extensions' preload exposes to the pages that show extension buttons. */
@@ -50,19 +50,21 @@ export function ExtensionButton({ id, profileId, tab, alignment }: { id: string;
   return <button is="browser-action" className="extension-action" id={id} partition={partitionOf(profileId)} tab={tab === undefined ? undefined : String(tab)} alignment={alignment} />
 }
 
-export const actionAlignment = (state: AppState) => (state.settings.sidebarRight ? 'bottom left' : 'bottom right')
+export const actionAlignment = (state: AppState) =>
+  state.settings.topToolbar || state.settings.sidebarRight ? 'bottom left' : 'bottom right'
 
-export function ExtensionBar({ state, profileId, tab }: { state: AppState; profileId: ID; tab?: number }) {
+export function ExtensionBar({ state, profileId, tab, alignment }: { state: AppState; profileId: ID; tab?: number; alignment?: string }) {
   const installed = state.extensions[profileId] ?? []
   const ready = useBrowserActions(partitionOf(profileId), installed.length > 0)
   const profile = state.profiles.find((candidate) => candidate.id === profileId)
   if (!profile || state.incognito) return null
+  const resolvedAlignment = alignment ?? actionAlignment(state)
   return (
     <>
       {pinnedOf(profile, installed)
         .filter((extension) => ready.has(extension.id))
         .map((extension) => (
-          <ExtensionButton key={extension.id} id={extension.id} profileId={profileId} tab={tab} alignment={actionAlignment(state)} />
+          <ExtensionButton key={extension.id} id={extension.id} profileId={profileId} tab={tab} alignment={resolvedAlignment} />
         ))}
       <button
         className="icon-btn extensions-button"

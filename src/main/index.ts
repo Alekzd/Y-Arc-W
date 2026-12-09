@@ -20,7 +20,7 @@ if (app.isPackaged && ['remote-debugging-port', 'remote-debugging-pipe'].some((s
 }
 
 if (process.env.YARC_USER_DATA) app.setPath('userData', process.env.YARC_USER_DATA)
-else app.setPath('userData', profileDir(app.getPath('appData'), app.isPackaged ? 'YARC' : 'YARC (dev)'))
+else app.setPath('userData', profileDir(app.getPath('appData'), app.isPackaged ? 'YARC Work' : 'YARC Work (dev)'))
 startLog(join(app.isPackaged && !process.env.YARC_USER_DATA ? app.getPath('logs') : join(app.getPath('userData'), 'logs'), 'main.log'))
 // Electron's crash dialog waits for a click that never comes in a test run.
 if (process.env.YARC_TEST)
@@ -39,10 +39,10 @@ app.userAgentFallback = browserUserAgent(app.userAgentFallback)
 registerUiScheme()
 askForClientCertificates()
 app.setAboutPanelOptions({
-  applicationName: 'YARC',
+  applicationName: 'YARC Work',
   applicationVersion: app.getVersion(),
   copyright: 'Copyright © 2026 YARC contributors. GPL-3.0-or-later.',
-  credits: "Not affiliated with The Browser Company. 'Arc' is a trademark of The Browser Company."
+  credits: "Forked from YARC (GPL-3.0-or-later). Not affiliated with The Browser Company or Zen Browser. 'Arc' is a trademark of The Browser Company."
 })
 app.on('web-contents-created', (_e, wc) => {
   // A <webview> could carry its own preload and preferences.
@@ -54,7 +54,7 @@ app.on('web-contents-created', (_e, wc) => {
   })
 })
 // Matches electron-builder's appId.
-if (process.platform === 'win32') app.setAppUserModelId('org.arcshell.browser')
+if (process.platform === 'win32') app.setAppUserModelId('local.yarc.work')
 
 type LaunchTask = 'newTab' | 'newWindow' | 'littleArc' | 'incognito'
 function taskArg(argv: string[]): LaunchTask | undefined {
@@ -84,8 +84,8 @@ function installJumpList(): void {
     description
   })
   app.setUserTasks([
-    task('--new-tab', 'New Tab', 'Open the command bar in YARC'),
-    task('--new-window', 'New Window', 'Open another YARC window'),
+    task('--new-tab', 'New Tab', 'Open the command bar in YARC Work'),
+    task('--new-window', 'New Window', 'Open another YARC Work window'),
     task('--little-arc', 'New Little Window', 'Open a small window for a quick lookup'),
     task('--incognito', 'New Incognito Window', 'Browse without saving history, cookies or site data')
   ])

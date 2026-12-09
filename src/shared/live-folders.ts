@@ -1,4 +1,5 @@
 import type { LiveSource } from './types'
+import { hostOf } from './url.ts'
 
 export type GitHubPreset = 'mine' | 'review' | 'repo' | 'custom'
 
@@ -41,7 +42,7 @@ export function cleanLiveSource(source: LiveSource): LiveSource | undefined {
 }
 
 export function liveFolderName(source: LiveSource): string {
-  if (source.kind === 'feed') return URL.canParse(source.url) ? new URL(source.url).hostname.replace(/^www\./, '') : 'Feed'
+  if (source.kind === 'feed') return hostOf(source.url) || 'Feed'
   const { preset, repo } = githubPreset(source.query)
   if (preset === 'mine') return 'My Pull Requests'
   if (preset === 'review') return 'Review Requests'

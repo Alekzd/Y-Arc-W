@@ -4,6 +4,101 @@ export const MAX_PANES = 4
 export const SPLIT_GAP = 6
 
 export type Side = 'left' | 'right' | 'top' | 'bottom'
+export type SplitPreset = 'horizontal' | 'vertical' | 'grid'
+
+export function buildSplitPreset(itemIds: ID[], preset: SplitPreset): SplitGroup | undefined {
+  if (!Array.isArray(itemIds) || (preset !== 'horizontal' && preset !== 'vertical' && preset !== 'grid')) return undefined
+  const ids: ID[] = []
+  for (const id of itemIds) {
+    if (typeof id !== 'string' || !id || ids.includes(id)) return undefined
+    ids.push(id)
+  }
+  if (ids.length < 2 || ids.length > MAX_PANES) return undefined
+  if (preset === 'horizontal' || preset === 'vertical') {
+    const dir: SplitGroup['dir'] = preset === 'horizontal' ? 'row' : 'column'
+    return { dir, children: ids.map((itemId) => ({ itemId })), sizes: Array(ids.length).fill(1 / ids.length) }
+  }
+  if (ids.length === 2) {
+    return { dir: 'row', children: [{ itemId: ids[0] }, { itemId: ids[1] }], sizes: [0.5, 0.5] }
+  }
+  if (ids.length === 3) {
+    return {
+      dir: 'column',
+      children: [{ dir: 'row', children: [{ itemId: ids[0] }, { itemId: ids[1] }], sizes: [0.5, 0.5] }, { itemId: ids[2] }],
+      sizes: [0.5, 0.5]
+    }
+  }
+  return {
+    dir: 'column',
+    children: [
+      { dir: 'row', children: [{ itemId: ids[0] }, { itemId: ids[1] }], sizes: [0.5, 0.5] },
+      { dir: 'row', children: [{ itemId: ids[2] }, { itemId: ids[3] }], sizes: [0.5, 0.5] }
+    ],
+    sizes: [0.5, 0.5]
+  }
+}
+
+const TWO_PART_SLD = new Set([
+  'co.uk', 'org.uk', 'gov.uk', 'ac.uk', 'com.au', 'net.au', 'org.au',
+  'co.jp', 'ne.jp', 'or.jp', 'com.br', 'com.vn', 'net.vn', 'org.vn'
+])
+
+export function registrableHost(url: string): string {
+  const host = URL.parse(url)?.hostname.toLowerCase().replace(/^www\./, '') ?? ''
+  if (!host || host === 'localhost' || /^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.includes(':')) return host
+  const parts = host.split('.').filter(Boolean)
+  if (parts.length <= 2) return host
+  const lastTwo = parts.slice(-2).join('.')
+  return TWO_PART_SLD.has(lastTwo) && parts.length >= 3 ? parts.slice(-3).join('.') : lastTwo
+}
+
+export function planTidyToday<T extends { id: ID; url: string }>(
+  today: readonly T[],
+  splits: readonly Split[],
+  domainOf: (url: string) => string = registrableHost
+): { items: T[]; previousOrder: ID[]; changed: boolean } {
+  const previousOrder = today.map((item) => item.id)
+  const splitIds = new Set(splits.flatMap((sp) => paneIds(sp.root)))
+  const inSplits: T[] = []
+  const unsplit: { item: T; domain: string; index: number }[] = []
+  today.forEach((item, index) => {
+    if (splitIds.has(item.id)) {
+      inSplits.push(item)
+    } else {
+      const domain = (domainOf(item.url) || '').trim().toLowerCase()
+      unsplit.push({ item, domain, index })
+    }
+  })
+  unsplit.sort((a, b) => {
+    if (a.domain === b.domain) return a.index - b.index
+    if (!a.domain) return 1
+    if (!b.domain) return -1
+    return a.domain.localeCompare(b.domain)
+  })
+  const items = [...inSplits, ...unsplit.map((entry) => entry.item)]
+  const changed = items.some((item, index) => item.id !== previousOrder[index])
+  return { items, previousOrder, changed }
+}
+
+export function restoreTodayOrder<T extends { id: ID }>(today: readonly T[], previousOrder: readonly ID[]): T[] {
+  const byId = new Map(today.map((item) => [item.id, item]))
+  const restored: T[] = []
+  const seen = new Set<ID>()
+  for (const item of today) {
+    if (!previousOrder.includes(item.id)) {
+      restored.push(item)
+      seen.add(item.id)
+    }
+  }
+  for (const id of previousOrder) {
+    const item = byId.get(id)
+    if (item && !seen.has(id)) {
+      restored.push(item)
+      seen.add(id)
+    }
+  }
+  return restored
+}
 
 export function isPane(node: SplitNode): node is SplitPane {
   return 'itemId' in node
@@ -70,7 +165,7 @@ export function removePane(root: SplitGroup, id: ID): SplitGroup | undefined {
 }
 
 /** `target` gives up half its space; a side across its group nests the two in a new group. */
-export function insertPane(root: SplitGroup, target: ID, added: ID, side: Side): SplitGroup {
+function insertPane(root: SplitGroup, target: ID, added: ID, side: Side): SplitGroup {
   const axis = axisOf(side)
   const visit = (group: SplitGroup): SplitGroup => {
     const children: SplitNode[] = []
@@ -199,7 +294,7 @@ export function dividers(root: SplitGroup, rect: Rect, gap = SPLIT_GAP): Divider
   return out
 }
 
-export function groupAt(root: SplitGroup, path: number[]): SplitGroup | undefined {
+function groupAt(root: SplitGroup, path: number[]): SplitGroup | undefined {
   let node: SplitNode = root
   for (const i of path) {
     if (isPane(node)) return undefined

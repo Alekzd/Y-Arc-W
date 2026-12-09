@@ -4,24 +4,26 @@ import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import type { Action } from '../../shared/actions'
+import { normalizeHexColor, validateSeaPhase, validateSpaceChromeTheme } from '../../shared/chrome-theme'
 import { IPC } from '../../shared/ipc'
 import { markGetStartedUsed } from '../../shared/get-started'
 import { commandForInput, type CommandId } from '../../shared/keymap'
 import { validSettingsPatch } from '../../shared/settings'
+import { normalizeCompactModePolicy } from '../../shared/sidebar-geometry'
 import { resizeGroup, splitOf } from '../../shared/split'
 import { findCanvas, findFolder, findItem, spaceItems } from '../../shared/tree'
 import type { ID } from '../../shared/types'
 import type { Browser } from '../browser'
 import { openInChrome } from '../core/chrome'
-import { newId } from '../core/store'
 import type { LiveTab } from '../core/tab'
 import { importChoices, runImport } from '../importers'
 import { finishOnboarding, importForWelcome } from './onboarding'
 import { bookmarksHtml } from './export-files'
 import { exportEverything } from './export-everything'
 import { FLOATING_DEMO_URL } from './floating-demo'
-import { buildAppMenu, buildCanvasMenu, buildFolderMenu, buildItemMenu, buildSidebarMenu, buildSpaceMenu, buildSplitMenu } from './menus'
+import { buildAppMenu, buildCanvasMenu, buildFolderMenu, buildItemMenu, buildSpaceMenu, buildSplitMenu, buildTopToolbarMenu, confirmDeleteCanvas } from './menus'
 import { runPageAction } from './page-actions'
+import { applyCompactPolicy, setViewCompact } from './window-state'
 
 const isMac = process.platform === 'darwin'
 
@@ -36,6 +38,7 @@ const COMMAND_ACTIONS: Partial<Record<CommandId, Action>> = {
   downloads: { type: 'overlay', mode: { kind: 'library', tab: 'downloads' } },
   library: { type: 'overlay', mode: { kind: 'library', tab: 'archive' } },
   settings: { type: 'overlay', mode: { kind: 'settings' } },
+  shortcutsSettings: { type: 'overlay', mode: { kind: 'settings', section: 'shortcuts' } },
   trafficControl: { type: 'overlay', mode: { kind: 'settings', section: 'traffic' } },
   historySync: { type: 'overlay', mode: { kind: 'settings', section: 'sync' } },
   agentSettings: { type: 'overlay', mode: { kind: 'settings', section: 'agents' } },
@@ -47,6 +50,8 @@ const COMMAND_ACTIONS: Partial<Record<CommandId, Action>> = {
   littleArc: { type: 'littleArc' },
   reopenClosed: { type: 'reopenClosed' },
   clearToday: { type: 'clearToday' },
+  tidyToday: { type: 'tidyToday' },
+  undoTidyToday: { type: 'undoTidyToday' },
   showStart: { type: 'showStart' },
   nextSpace: { type: 'switchSpaceRelative', delta: 1 },
   prevSpace: { type: 'switchSpaceRelative', delta: -1 },
@@ -69,10 +74,12 @@ const COMMAND_ACTIONS: Partial<Record<CommandId, Action>> = {
   exportBookmarks: { type: 'exportBookmarks' },
   exportEverything: { type: 'exportEverything' },
   extensions: { type: 'extensionsStore' },
+  openExtensionsManager: { type: 'overlay', mode: { kind: 'settings', section: 'extensions' } },
   bendSite: { type: 'bend', op: 'new' },
   zapSomething: { type: 'bend', op: 'zapSomething' },
   allBends: { type: 'overlay', mode: { kind: 'library', tab: 'bends' } },
-  reloadWithoutBends: { type: 'bend', op: 'reloadWithout' }
+  reloadWithoutBends: { type: 'bend', op: 'reloadWithout' },
+  bookmarkCurrent: { type: 'bookmarkToggleCurrent' }
 }
 
 async function exportBookmarks(browser: Browser): Promise<void> {
@@ -121,13 +128,21 @@ export function handleInput(browser: Browser, event: Event, input: Input): void 
     return
   }
   if (browser.recordingShortcut) return
-  if (input.type === 'keyDown' && input.key === 'Escape' && browser.panelInFront()) {
-    event.preventDefault()
-    const mode = browser.window.overlayMode
-    if (mode.kind === 'bend-editor' && mode.picking) return browser.setOverlay({ ...mode, picking: false, repick: undefined })
-    if (mode.kind === 'onboarding') return finishOnboarding(browser, false)
-    browser.setOverlay({ kind: 'none' })
-    return
+  if (input.type === 'keyDown' && input.key === 'Escape') {
+    if (browser.panelInFront()) {
+      event.preventDefault()
+      const mode = browser.window.overlayMode
+      if (mode.kind === 'bend-editor' && mode.picking) return browser.setOverlay({ ...mode, picking: false, repick: undefined })
+      if (mode.kind === 'onboarding') return finishOnboarding(browser, false)
+      browser.setOverlay({ kind: 'none' })
+      browser.setTopToolbarRevealed(false)
+      return
+    }
+    if (browser.cur.topToolbarRevealed) {
+      event.preventDefault()
+      browser.setTopToolbarRevealed(false)
+      return
+    }
   }
   const cmd = commandForInput(input, isMac, browser.state.settings.shortcuts)
   if (!cmd) return
@@ -168,20 +183,40 @@ export function runCommand(browser: Browser, cmd: CommandId | string): void {
     return
   }
   switch (cmd as CommandId) {
-    case 'editUrl':
+    case 'editUrl': {
       // The command bar replaces Peek; edit the Peek page's URL as a real tab.
-      if (browser.cur.peek) browser.expandPeek()
-      return browser.setOverlay({ kind: 'command', target: 'current', editCurrent: true, initial: tab?.wc.getURL() ?? '' })
+      const expanded = browser.cur.peek ? browser.expandPeek() : undefined
+      return browser.setOverlay({ kind: 'command', target: 'current', editCurrent: true, initial: (expanded ?? tab)?.wc.getURL() ?? '' })
+    }
     case 'newWindow':
       return browser.openNewWindow()
     case 'newIncognitoWindow':
       return void browser.openIncognito()
     case 'closeTab':
       if (browser.cur.peek) return browser.closePeek()
-      if (space.activeItemId) browser.tabs.close(space.activeItemId)
+      if (space.activeItemId) {
+        if (browser.work.getCanvasMeta(space.profileId, space.activeItemId)) {
+          space.activeItemId = undefined
+          browser.relayout()
+          return
+        }
+        browser.tabs.close(space.activeItemId)
+      }
       return
     case 'togglePin':
       if (space.activeItemId) browser.tabs.togglePin(space.activeItemId)
+      return
+    case 'muteTab':
+      if (tab) {
+        tab.wc.setAudioMuted(!tab.wc.isAudioMuted())
+        browser.emitSoon()
+      }
+      return
+    case 'unloadTab':
+      if (space.activeItemId && findItem(browser.state, space.activeItemId)) browser.tabs.unload(space.activeItemId)
+      return
+    case 'flipSplit':
+      if (space.activeItemId) browser.splits.flipSplit(space.activeItemId)
       return
     case 'nextTab':
     case 'prevTab': {
@@ -225,14 +260,37 @@ export function runCommand(browser: Browser, cmd: CommandId | string): void {
       return void browser.updater.apply()
     case 'newCanvas':
       return browser.newCanvas()
+    case 'newWorkCanvas':
+      return void browser.workPages.create()
     case 'capture':
       return browser.startCapture()
     case 'editSpace':
       return browser.setOverlay({ kind: 'space-editor', spaceId: browser.space.id })
+    case 'themePicker':
+      return browser.setOverlay({ kind: 'theme-picker', spaceId: browser.space.id })
     case 'whatsNew':
       return browser.whatsNew.openWhatsNew()
     case 'floatingPlayerDemo':
       return void floatingPlayerDemo(browser)
+    case 'toggleTopToolbar':
+      return changeSettings(browser, { topToolbar: !browser.state.settings.topToolbar })
+    case 'toggleBookmarkBar':
+      return changeSettings(browser, { bookmarkBar: !browser.state.settings.bookmarkBar })
+  }
+  switch (cmd) {
+    case 'topToolbarReveal':
+      return browser.setTopToolbarRevealed(true)
+    case 'topToolbarHide':
+      return browser.setTopToolbarRevealed(false)
+    case 'topToolbarPin':
+      return browser.setTopToolbarHold('topToolbarPinned', true)
+    case 'topToolbarUnpin':
+      return browser.setTopToolbarHold('topToolbarPinned', false)
+    case 'topToolbarDismissAll':
+      browser.cur.sidebarReveal = false
+      browser.setTopToolbarRevealed(false)
+      if (browser.window.overlayMode.kind === 'sidebar') browser.setOverlay({ kind: 'none' }, false)
+      return
   }
 }
 
@@ -251,6 +309,8 @@ export async function dispatch(browser: Browser, action: Action): Promise<void> 
       return browser.activate(action.id)
     case 'close':
       return browser.tabs.close(action.id)
+    case 'removePinned':
+      return browser.tabs.removePinned(action.id)
     case 'open':
       browser.setOverlay({ kind: 'none' }, false)
       return browser.tabs.open(action.url, action.where, action.splitAt)
@@ -279,6 +339,10 @@ export async function dispatch(browser: Browser, action: Action): Promise<void> 
       return browser.tabs.moveToSpace(action.id, action.spaceId)
     case 'clearToday':
       return browser.tabs.clearToday()
+    case 'tidyToday':
+      return void browser.tabs.tidyToday()
+    case 'undoTidyToday':
+      return void browser.tabs.undoTidyToday()
     case 'showStart':
       return browser.tabs.showStart()
     case 'unload':
@@ -307,8 +371,7 @@ export async function dispatch(browser: Browser, action: Action): Promise<void> 
     case 'devtoolsPopOut':
       return tab && browser.devtools.popOut(tab)
     case 'newFolder':
-      space.pinned.unshift({ kind: 'folder', id: newId(), name: action.name || 'New Folder', open: true, children: [] })
-      return browser.changed()
+      return void browser.spaces.createFolder(space, action.name, action.parentId)
     case 'toggleFolder': {
       const folder = findFolder(space, action.id)
       if (folder) folder.open = !folder.open
@@ -345,14 +408,30 @@ export async function dispatch(browser: Browser, action: Action): Promise<void> 
       return browser.spaces.updateSpace(action)
     case 'deleteSpace':
       return browser.spaces.deleteSpace(action.id)
+    case 'reorderSpace':
+      return browser.spaces.reorderSpace(action.id, action.toIndex)
     case 'renameProfile': {
       const profile = browser.store.profile(action.id)
       if (profile) profile.name = action.name
       browser.historySync?.profilesChanged()
       return browser.changed()
     }
+    case 'setProfileArchive': {
+      const profile = browser.store.profile(action.id)
+      if (!profile) return
+      if (action.hours === undefined || action.hours === null) {
+        delete profile.archiveAfterHours
+      } else if (typeof action.hours === 'number' && Number.isFinite(action.hours) && action.hours >= 0) {
+        profile.archiveAfterHours = action.hours
+      } else {
+        return
+      }
+      return browser.changed()
+    }
     case 'splitWith':
       return browser.splits.splitWith(action.id, action.at)
+    case 'applySplitPreset':
+      return browser.splits.applySplitPreset(action.itemIds, action.preset)
     case 'splitMenu':
       return buildSplitMenu(browser, action.id)?.popup({ window: browser.window.win, x: Math.round(action.x), y: Math.round(action.y) })
     case 'moveInSplit':
@@ -383,13 +462,35 @@ export async function dispatch(browser: Browser, action: Action): Promise<void> 
     case 'sidebarReveal': {
       if (browser.state.settings.sidebarVisible || browser.cur.sidebarReveal === action.show || browser.panelInFront()) return
       browser.cur.sidebarReveal = action.show
-      return browser.setOverlay(action.show ? { kind: 'sidebar' } : { kind: 'none' }, false)
+      const keepTop = browser.cur.topToolbarRevealed
+      return browser.setOverlay(action.show || keepTop ? { kind: 'sidebar' } : { kind: 'none' }, false)
     }
+    case 'windowDrag':
+      return browser.window.handleWindowDrag(action)
     case 'overlay':
-      return browser.setOverlay(action.mode)
-    case 'previewSpaceColors':
-      browser.colorPreview = { window: browser.cur, spaceId: action.spaceId, color: action.color, color2: action.color2 || undefined }
+      return browser.setOverlay(action.mode, action.refocus ?? true)
+    case 'previewSpaceColors': {
+      const overlayKind = browser.window.overlayMode.kind
+      if (overlayKind !== 'space-editor' && overlayKind !== 'theme-picker') return
+      const color = normalizeHexColor(action.color)
+      if (!color) return
+      const color2 = action.color2 ? normalizeHexColor(action.color2) : undefined
+      const background = action.background === 'sea' || action.background === '' ? action.background : undefined
+      const appearance = action.appearance === 'light' || action.appearance === 'dark' || action.appearance === '' ? action.appearance : undefined
+      const chromeStyle = action.chromeStyle === 'charcoal' || action.chromeStyle === 'space' ? action.chromeStyle : undefined
+      browser.colorPreview = {
+        window: browser.cur,
+        spaceId: action.spaceId,
+        color,
+        color2,
+        chromeTheme: action.chromeTheme === undefined ? undefined : action.chromeTheme === null ? null : validateSpaceChromeTheme(action.chromeTheme) ?? null,
+        seaPhase: action.seaPhase === undefined ? undefined : action.seaPhase === '' ? '' : validateSeaPhase(action.seaPhase) ?? '',
+        background,
+        appearance,
+        chromeStyle
+      }
       return browser.emitSoon()
+    }
     case 'finishOnboarding':
       return finishOnboarding(browser, action.tour)
     case 'startTour':
@@ -405,10 +506,11 @@ export async function dispatch(browser: Browser, action: Action): Promise<void> 
       browser.recordingShortcut = action.on === true
       return
     case 'littleArc':
-      return void browser.openLittle(action.url)
+      return void browser.openLittle(typeof action.url === 'string' && /^https?:\/\//i.test(action.url) ? action.url : undefined)
     case 'peek':
       if (action.op === 'close') return browser.closePeek()
-      return browser.expandPeek(action.op === 'split')
+      browser.expandPeek(action.op === 'split')
+      return
     case 'openInChrome':
       return openTabInChrome(browser, action.id ? browser.live.get(action.id) : tab, action.id)
     case 'stopFind':
@@ -498,6 +600,7 @@ export async function dispatch(browser: Browser, action: Action): Promise<void> 
       browser.emitAll()
       return browser.toast('Ad blocking is off. Turn it back on in Settings.')
     case 'extensionsPopover': {
+      if (browser.window.overlayMode.kind === 'extensions') return browser.setOverlay({ kind: 'none' }, false)
       const origin = browser.sidebarOrigin(browser.window.win) ?? { x: 0, y: 0 }
       return browser.setOverlay({ kind: 'extensions', profileId: action.profileId, anchor: { ...action.anchor, x: action.anchor.x + origin.x, y: action.anchor.y + origin.y } })
     }
@@ -507,11 +610,22 @@ export async function dispatch(browser: Browser, action: Action): Promise<void> 
       return buildFolderMenu(browser, action.id)?.popup({ window: browser.window.win })
     case 'canvasMenu':
       return buildCanvasMenu(browser, action.id)?.popup({ window: browser.window.win })
-    case 'appMenu':
-      return buildAppMenu(browser).popup({ window: browser.window.win, x: Math.round(Number(action.x)), y: Math.round(Number(action.y)) })
+    case 'appMenu': {
+      const window = browser.cur
+      if (window.topToolbarRevealed) browser.setTopToolbarHold('topToolbarMenuOpen', true)
+      buildAppMenu(browser).popup({
+        window: browser.window.win,
+        x: Math.round(Number(action.x)),
+        y: Math.round(Number(action.y)),
+        callback: () => browser.inWin(window, () => browser.setTopToolbarHold('topToolbarMenuOpen', false))
+      })
+      return
+    }
     case 'renameCanvas':
       browser.canvases.rename(action.id, String(action.name))
       return browser.changed()
+    case 'deleteCanvas':
+      return void confirmDeleteCanvas(browser, action.id)
     case 'agentNewToken':
       return browser.agent?.newToken()
     case 'agentCopyCommand':
@@ -534,7 +648,16 @@ export async function dispatch(browser: Browser, action: Action): Promise<void> 
     case 'spaceMenu':
       return buildSpaceMenu(browser, action.id)?.popup({ window: browser.window.win })
     case 'sidebarMenu':
-      return buildSidebarMenu(browser).popup({ window: browser.window.win })
+      return browser.showSidebarContextMenu(browser.window.win)
+    case 'topToolbarMenu': {
+      const window = browser.cur
+      if (window.topToolbarRevealed) browser.setTopToolbarHold('topToolbarMenuOpen', true)
+      buildTopToolbarMenu(browser).popup({
+        window: browser.window.win,
+        callback: () => browser.inWin(window, () => browser.setTopToolbarHold('topToolbarMenuOpen', false))
+      })
+      return
+    }
     case 'extensionsStore':
       browser.setOverlay({ kind: 'none' }, false)
       browser.tabs.newTab('https://chromewebstore.google.com/category/extensions')
@@ -543,27 +666,89 @@ export async function dispatch(browser: Browser, action: Action): Promise<void> 
       return browser.extensions.remove(action.profileId, action.id)
     case 'bend':
       return browser.bends.run(browser, action)
+    case 'bookmarkAdd':
+      return browser.bookmarks.add(action.profileId, action.title, action.url, action.favicon, action.section, action.folderId)
+    case 'bookmarkAddFolder':
+      return browser.bookmarks.addFolder(action.profileId, action.title, action.section, action.folderId)
+    case 'bookmarkUpdate':
+      return browser.bookmarks.update(action.profileId, action.id, { title: action.title, url: action.url })
+    case 'bookmarkDelete':
+      return browser.bookmarks.delete(action.profileId, action.id)
+    case 'bookmarkMove':
+      return browser.bookmarks.move(action.profileId, action.id, action.toIndex, action.section)
+    case 'bookmarkToggleCurrent':
+      return browser.bookmarks.toggleCurrent()
+    case 'bookmarkMenu':
+      return browser.bookmarks.itemMenu(action.profileId, action.id, action.section)
+    case 'bookmarkBarMenu':
+      return browser.bookmarks.barMenu(action.profileId)
+    case 'bookmarksPopover':
+      return browser.bookmarks.openPopover(action.profileId, action.section, action.anchor, action.folderId, action.overflowFrom)
+    case 'workCreate':
+      return void browser.workPages.create(action.title, action.spaceId)
+    case 'workOpen':
+      return browser.workPages.open(action.id)
+    case 'workRename':
+      return browser.workPages.rename(action.id, action.title)
+    case 'workDuplicate':
+      return void browser.workPages.duplicate(action.id)
+    case 'workMoveToSpace':
+      return browser.workPages.moveToSpace(action.id, action.spaceId)
+    case 'workDelete':
+      return browser.workPages.delete(action.id)
+    case 'workDeleteMany':
+      return void browser.workPages.deleteMany(action.ids)
+    case 'workMenu':
+      return browser.workPages.menu(action.id)
+    case 'workToggleSplit': {
+      const activeId = space.activeItemId
+      const targetId =
+        action.canvasId ??
+        (activeId && browser.work.getCanvasMeta(space.profileId, activeId)
+          ? activeId
+          : activeId
+            ? browser.workPages.canvasForSplitTab(activeId)
+            : undefined)
+      if (targetId) browser.workPages.toggleSplit(targetId)
+      return
+    }
+    case 'workResizeSplit':
+      return browser.workPages.setSplitRatio(action.canvasId, action.ratio)
   }
 }
 
 function toggleSidebar(browser: Browser): void {
   const settings = browser.state.settings
-  settings.sidebarVisible = !settings.sidebarVisible
+  const policy = normalizeCompactModePolicy(settings.compactModePolicy)
+  const canToggleCompact = policy !== 'top' || !!settings.topToolbar
+  const nextCompact = canToggleCompact ? !browser.cur.compactActive : false
+  browser.cur.compactActive = nextCompact
+  applyCompactPolicy(settings, nextCompact)
+  setViewCompact(browser.cur.view, nextCompact)
   browser.cur.sidebarReveal = false
+  browser.setTopToolbarRevealed(false)
   if (browser.window.overlayMode.kind === 'sidebar') browser.window.setOverlay({ kind: 'none' }, undefined)
+  browser.syncPointerWatch()
   browser.relayout()
   if (browser.tour && browser.window.overlayMode.kind === 'none') browser.setOverlay({ kind: 'tour' }, false)
   browser.tourEvent('toggleSidebar')
 }
 
 function changeSettings(browser: Browser, patch: Extract<Action, { type: 'settings' }>['patch']): void {
+  if (!patch || typeof patch !== 'object') return
   Object.assign(browser.state.settings, validSettingsPatch(browser.state.settings, patch, isMac))
+  if (patch.compactModePolicy !== undefined || patch.topToolbar !== undefined) {
+    browser.syncCompactModeAcrossWindows()
+  }
   browser.adblock.sync(browser.state.settings)
   if (patch.theme) nativeTheme.themeSource = patch.theme
   if (patch.autoUpdate !== undefined) browser.updater.sync()
   if (patch.agentControl !== undefined || patch.agentPort !== undefined) void browser.agent?.sync()
   if (patch.syncSpaces !== undefined) browser.historySync?.spacesSwitched()
-  if (patch.sidebarRight !== undefined) for (const other of browser.wins) if (other !== browser.cur) browser.inWin(other, () => browser.layout())
+  if (patch.ambientWebSites !== undefined || patch.chromeStyle !== undefined) browser.bends.refresh()
+  if (patch.sidebarRight !== undefined || patch.topToolbar !== undefined || patch.bookmarkBar !== undefined || patch.chromeStyle !== undefined || patch.compactModePolicy !== undefined) {
+    for (const other of browser.wins) if (other !== browser.cur) browser.inWin(other, () => browser.layout())
+  }
   browser.relayout()
 }
 

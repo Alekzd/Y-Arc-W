@@ -1,0 +1,347 @@
+.theme-picker {
+  position: fixed;
+  bottom: 16px;
+  width: 320px;
+  max-width: calc(100vw - 24px);
+  max-height: calc(100vh - 32px);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: var(--radius-2xl);
+  background: color-mix(in oklab, var(--panel) 94%, transparent);
+  backdrop-filter: blur(28px) saturate(1.4);
+  -webkit-backdrop-filter: blur(28px) saturate(1.4);
+  border: 1px solid var(--panel-line);
+  box-shadow: var(--shadow-lg);
+  color: var(--text);
+  z-index: 2;
+  animation: overlay-gpu-pop var(--duration-pop) var(--ease-spring);
+}
+
+.tp-top-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.tp-mode-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--radius-pill);
+  background: var(--field);
+  border: 1px solid var(--panel-line);
+}
+
+.tp-mode-btn {
+  width: 30px;
+  height: 24px;
+  border-radius: var(--radius-pill);
+  display: inline-grid;
+  place-items: center;
+  color: var(--text-2);
+  transition: background var(--duration-fade) var(--ease), color var(--duration-fade) var(--ease);
+}
+
+.tp-mode-btn:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.tp-mode-btn[aria-pressed='true'] {
+  background: var(--active);
+  color: var(--text);
+  box-shadow: var(--active-shadow);
+}
+
+.tp-canvas {
+  position: relative;
+  width: 100%;
+  height: 224px;
+  flex: none;
+  border-radius: var(--radius-xl);
+  overflow: hidden;
+  border: 1px solid var(--panel-line);
+  cursor: crosshair;
+  touch-action: none;
+  user-select: none;
+  background: linear-gradient(var(--tp-angle) in oklab, var(--tp-c0) var(--tp-p0), var(--tp-c1) var(--tp-p1), var(--tp-c2) var(--tp-p2));
+  transition:
+    --tp-c0 0.42s var(--ease-smooth),
+    --tp-c1 0.42s var(--ease-smooth),
+    --tp-c2 0.42s var(--ease-smooth),
+    --tp-p0 0.42s var(--ease-smooth),
+    --tp-p1 0.42s var(--ease-smooth),
+    --tp-p2 0.42s var(--ease-smooth),
+    --tp-angle 0.42s var(--ease-smooth);
+}
+
+.tp-canvas.is-dragging {
+  transition:
+    --tp-c0 0.08s linear,
+    --tp-c1 0.08s linear,
+    --tp-c2 0.08s linear,
+    --tp-p0 0.08s linear,
+    --tp-p1 0.08s linear,
+    --tp-p2 0.08s linear,
+    --tp-angle 0.08s linear;
+}
+
+.tp-canvas-dots {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image: radial-gradient(circle, color-mix(in oklab, var(--text) 24%, transparent) 1px, transparent 1px);
+  background-size: 16px 16px;
+}
+
+.tp-canvas-hint {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  text-align: center;
+  pointer-events: none;
+  font-size: var(--type-sm);
+  font-weight: 500;
+  color: color-mix(in oklab, var(--text) 68%, transparent);
+}
+
+.tp-dot {
+  position: absolute;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  border: 2px solid rgb(255 255 255 / 0.92);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.35);
+  cursor: grab;
+  touch-action: none;
+  transition: width 0.1s var(--ease), height 0.1s var(--ease), box-shadow 0.1s var(--ease);
+}
+
+.tp-dot.selected {
+  width: 26px;
+  height: 26px;
+  box-shadow: 0 0 0 2.5px var(--accent), 0 3px 10px rgb(0 0 0 / 0.42);
+}
+
+.tp-dot:active {
+  cursor: grabbing;
+}
+
+.tp-canvas-controls {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  pointer-events: none;
+}
+
+.tp-canvas-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--radius-pill);
+  background: rgb(18 18 24 / 0.48);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgb(255 255 255 / 0.16);
+  pointer-events: auto;
+}
+
+.tp-canvas-btn {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  display: inline-grid;
+  place-items: center;
+  color: rgb(255 255 255 / 0.92);
+  transition: background var(--duration-fade) var(--ease), opacity var(--duration-fade) var(--ease);
+}
+
+.tp-canvas-btn:hover:not(:disabled) {
+  background: rgb(255 255 255 / 0.16);
+}
+
+.tp-canvas-btn:disabled {
+  opacity: 0.38;
+}
+
+.tp-carousel {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.tp-carousel-nav {
+  width: 24px;
+  height: 24px;
+  flex: none;
+  border-radius: 50%;
+  display: inline-grid;
+  place-items: center;
+  color: var(--text-2);
+  transition: background var(--duration-fade) var(--ease), color var(--duration-fade) var(--ease);
+}
+
+.tp-carousel-nav:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.tp-carousel-nav:disabled {
+  opacity: 0.35;
+}
+
+.tp-carousel-nav.prev .icon {
+  transform: rotate(180deg);
+}
+
+.tp-swatch-track {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: repeat(9, minmax(0, 1fr));
+  align-items: center;
+  justify-items: center;
+  gap: 4px;
+  min-height: 26px;
+}
+
+.tp-swatch {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 1px solid rgb(255 255 255 / 0.18);
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.12);
+  transition: transform 0.12s var(--ease), box-shadow 0.12s var(--ease);
+}
+
+.tp-swatch:hover {
+  transform: scale(1.12);
+}
+
+.tp-swatch[aria-pressed='true'] {
+  box-shadow: 0 0 0 2px var(--panel), 0 0 0 3.5px var(--accent);
+}
+
+.tp-controls-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.tp-wavy-slider {
+  flex: 1;
+  min-width: 0;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  padding: 0 6px;
+  border-radius: var(--radius-xl);
+  background: var(--field);
+  border: 1px solid var(--panel-line);
+  cursor: ew-resize;
+  touch-action: none;
+  color: var(--text-2);
+}
+
+.tp-wavy-svg {
+  width: 100%;
+  height: 36px;
+  display: block;
+  overflow: visible;
+}
+
+.tp-wavy-track {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  opacity: 0.25;
+}
+
+.tp-wavy-active {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2.6;
+  stroke-linecap: round;
+}
+
+.tp-wavy-thumb {
+  fill: var(--panel);
+  stroke: var(--accent);
+  stroke-width: 2.5;
+}
+
+.tp-angle-dial {
+  position: relative;
+  width: 54px;
+  height: 54px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--field);
+  border: 1px solid var(--panel-line);
+  display: grid;
+  place-items: center;
+  cursor: grab;
+  touch-action: none;
+  color: var(--text-2);
+}
+
+.tp-angle-dial:active {
+  cursor: grabbing;
+}
+
+.tp-angle-ticks {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.tp-angle-rotor {
+  position: relative;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: var(--panel);
+  border: 1px solid var(--panel-line);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.2);
+  pointer-events: none;
+}
+
+.tp-angle-pill {
+  position: absolute;
+  left: 50%;
+  top: 4px;
+  width: 3px;
+  height: 11px;
+  margin-left: -1.5px;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .theme-picker {
+    animation: none !important;
+  }
+
+  .tp-mode-btn,
+  .tp-canvas,
+  .tp-dot,
+  .tp-canvas-btn,
+  .tp-carousel-nav,
+  .tp-swatch {
+    transition: none !important;
+  }
+}

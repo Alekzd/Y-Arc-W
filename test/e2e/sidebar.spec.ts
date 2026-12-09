@@ -3,6 +3,7 @@ import { release } from 'node:os'
 import {
   activeTabId,
   app,
+  base,
   captureNextMenu,
   capturedMenuLabels,
   chooseFromCapturedMenu,
@@ -76,10 +77,12 @@ async function chooseFromSidebarMenu(...path: string[]): Promise<void> {
 test('on Windows and Linux, pages start below the native window buttons, the strip above them drags the window, and the menu button opens Settings', async () => {
   test.skip(process.platform === 'darwin', 'Windows and Linux only: macOS has the traffic lights and the menu bar instead')
   const ui = await sidebar()
-  const nativeButtonsHeight = 32
+  const nativeButtonsHeight = 40
 
-  expect((await state()).layout.content.y).toBe(nativeButtonsHeight)
+  await dispatch({ type: 'settings', patch: { topToolbar: false, bookmarkBar: false } })
+  await expect.poll(async () => (await state()).layout.content.y).toBe(nativeButtonsHeight)
   await expect.poll(() => ui.evaluate(() => (navigator as any).windowControlsOverlay?.visible)).toBe(true)
+  await expect(ui.locator('.caption-strip')).toBeVisible()
   await expect(ui.locator('.caption-strip')).toHaveCSS('-webkit-app-region', 'drag')
   await expect(ui.locator('.caption-strip')).toHaveCSS('height', `${nativeButtonsHeight}px`)
   await expect(ui.locator('.win-controls')).toHaveCount(0)
@@ -395,4 +398,313 @@ test('a toast sent while the sidebar is loading shows once it has loaded', async
 
   await reloaded
   await expect(ui.locator('.notices .toast', { hasText: 'Sent while loading' })).toBeVisible()
+})
+
+test('right-clicking blank space in sidebar (docked left, docked right, floating) and StartSurface opens the sidebar menu and its actions work', async () => {
+  const ui = await sidebar()
+  const clickMenuItem = async (...labels: string[]) => {
+    await app.evaluate((_electron, path) => {
+      let items: Electron.MenuItem[] = (globalThis as any).sidebarBlankMenu.items
+      for (const label of path.slice(0, -1)) items = items.find((item) => item.label === label)!.submenu!.items
+      items.find((item) => item.label === path[path.length - 1])!.click()
+    }, labels)
+  }
+
+  const rightClickBlankSidebar = async (host: Awaited<ReturnType<typeof sidebar>>) => {
+    await app.evaluate(() => delete (globalThis as any).sidebarBlankMenu)
+    await captureNextMenu('sidebarBlankMenu')
+    const scroll = host.locator('.sidebar .scroll')
+    await expect(scroll).toBeVisible()
+    const box = (await scroll.boundingBox())!
+    // Click near the bottom of .scroll (the blank area below + New Tab)
+    await host.mouse.click(Math.round(box.x + box.width / 2), Math.round(box.y + box.height - 20), { button: 'right' })
+    const labels = await capturedMenuLabels('sidebarBlankMenu')
+    expect(labels).toContain('New Folder')
+    expect(labels).toContain('Edit Space…')
+    expect(labels).toContain('Theme Colors')
+    expect(labels).toContain('Toggle Top Toolbar')
+    expect(labels).toContain('Toggle Bookmark Bar')
+    expect(labels).toContain('Sidebar on the Right')
+    return labels
+  }
+
+  // 1. Docked left sidebar blank area: no-drag for context menu & DnD + programmatic window drag & double-click maximize
+  await expect
+    .poll(() => ui.evaluate(() => getComputedStyle(document.querySelector('.sidebar .scroll')!).getPropertyValue('-webkit-app-region')))
+    .toBe('no-drag')
+  for (const selector of ['.sidebar .space-name', '.sidebar .bottombar', '.sidebar .spaces', '.sidebar .newtab']) {
+    await expect
+      .poll(() => ui.evaluate((sel) => getComputedStyle(document.querySelector(sel)!).getPropertyValue('-webkit-app-region'), selector))
+      .toBe('no-drag')
+  }
+  await rightClickBlankSidebar(ui)
+  await clickMenuItem('New Folder')
+  await expect.poll(async () => (await space()).pinned.some((node) => node.kind === 'folder')).toBe(true)
+
+  // Verify blank-zone drag-and-drop: pinned tab -> Today blank drop zone, and external URL -> new tab
+  const pinDropId = await openTab('/pin-drop-blank')
+  await dispatch({ type: 'togglePin', id: pinDropId })
+  await expect.poll(async () => (await space()).pinned.some((node) => node.id === pinDropId)).toBe(true)
+  await expect(ui.locator('.sidebar .row .title', { hasText: 'Page pin-drop-blank' })).toBeVisible()
+  await ui.evaluate(() => {
+    const pageGlobals = window as any
+    const row = [...document.querySelectorAll('.sidebar .row')].find((candidate) => candidate.querySelector('.title')?.textContent === 'Page pin-drop-blank')!
+    const zone = document.querySelector('[data-testid="sidebar-blank-drop-zone"]')!
+    const rect = zone.getBoundingClientRect()
+    const dropX = rect.left + rect.width / 2
+    const dropY = rect.bottom - 12
+    pageGlobals.blankTransfer = new DataTransfer()
+    row.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: pageGlobals.blankTransfer }))
+    const target = document.elementFromPoint(dropX, dropY) ?? zone
+    target.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, clientX: dropX, clientY: dropY, dataTransfer: pageGlobals.blankTransfer }))
+    target.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, clientX: dropX, clientY: dropY, dataTransfer: pageGlobals.blankTransfer }))
+    row.dispatchEvent(new DragEvent('dragend', { bubbles: true, cancelable: true, dataTransfer: pageGlobals.blankTransfer }))
+  })
+  await expect.poll(async () => (await space()).today.some((item) => item.id === pinDropId)).toBe(true)
+  await expect.poll(async () => (await space()).pinned.some((node) => node.id === pinDropId)).toBe(false)
+
+  // Drop Today tab onto .pinned-header to pin it back into Pinned
+  await ui.evaluate(() => {
+    const pageGlobals = window as any
+    const row = [...document.querySelectorAll('.sidebar .row')].find((candidate) => candidate.querySelector('.title')?.textContent === 'Page pin-drop-blank')!
+    const header = document.querySelector('.sidebar .pinned-header')!
+    const rect = header.getBoundingClientRect()
+    const dropX = rect.left + 20
+    const dropY = rect.top + rect.height / 2
+    pageGlobals.pinHeaderTransfer = new DataTransfer()
+    row.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: pageGlobals.pinHeaderTransfer }))
+    header.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, clientX: dropX, clientY: dropY, dataTransfer: pageGlobals.pinHeaderTransfer }))
+    header.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, clientX: dropX, clientY: dropY, dataTransfer: pageGlobals.pinHeaderTransfer }))
+    row.dispatchEvent(new DragEvent('dragend', { bubbles: true, cancelable: true, dataTransfer: pageGlobals.pinHeaderTransfer }))
+  })
+  await expect.poll(async () => (await space()).pinned.some((node) => node.id === pinDropId)).toBe(true)
+  await dispatch({ type: 'togglePin', id: pinDropId })
+  await expect.poll(async () => (await space()).today.some((item) => item.id === pinDropId)).toBe(true)
+
+  const droppedUrl = `${base}/dropped-blank-url`
+  await ui.evaluate((url) => {
+    const zone = document.querySelector('[data-testid="sidebar-blank-drop-zone"]')!
+    const rect = zone.getBoundingClientRect()
+    const dropX = rect.left + rect.width / 2
+    const dropY = rect.bottom - 12
+    const transfer = new DataTransfer()
+    transfer.setData('text/uri-list', url)
+    const target = document.elementFromPoint(dropX, dropY) ?? zone
+    target.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, clientX: dropX, clientY: dropY, dataTransfer: transfer }))
+    target.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, clientX: dropX, clientY: dropY, dataTransfer: transfer }))
+  }, droppedUrl)
+  await expect.poll(async () => (await space()).today.some((item) => item.url === droppedUrl)).toBe(true)
+
+  // Verify blank-zone left-drag (multi-step, zero compounding), maximized drag (stays inside workArea), and double-click maximize
+  const beforeDragBounds = await app.evaluate(({ screen }) => {
+    const win = (globalThis as any).arcBrowser.window.win
+    if (win.isMaximized()) win.unmaximize()
+    const area = screen.getPrimaryDisplay().workArea
+    win.setBounds({ x: area.x + 80, y: area.y + 60, width: 960, height: 680 })
+    return win.getBounds()
+  })
+  const blankZoneBox = (await ui.locator('.sidebar .scroll').boundingBox())!
+  const blankDragX = Math.round(blankZoneBox.x + blankZoneBox.width / 2)
+  const blankDragY = Math.round(blankZoneBox.y + blankZoneBox.height - 24)
+  await ui.mouse.move(blankDragX, blankDragY)
+  await ui.mouse.down()
+  await ui.mouse.move(blankDragX + 60, blankDragY + 40, { steps: 5 })
+  await ui.mouse.up()
+  await expect
+    .poll(() => app.evaluate(() => (globalThis as any).arcBrowser.window.win.getBounds()))
+    .toEqual({
+      x: beforeDragBounds.x + 60,
+      y: beforeDragBounds.y + 40,
+      width: beforeDragBounds.width,
+      height: beforeDragBounds.height
+    })
+
+  // Verify maximized window drag unmaximizes cleanly inside workArea without teleporting off-screen
+  await app.evaluate(() => (globalThis as any).arcBrowser.window.win.maximize())
+  await expect.poll(() => app.evaluate(() => (globalThis as any).arcBrowser.window.win.isMaximized())).toBe(true)
+  const maximizedScrollBox = (await ui.locator('.sidebar .scroll').boundingBox())!
+  const maxDragX = Math.round(maximizedScrollBox.x + maximizedScrollBox.width / 2)
+  const maxDragY = Math.round(maximizedScrollBox.y + maximizedScrollBox.height - 24)
+  await ui.mouse.move(maxDragX, maxDragY)
+  await ui.mouse.down()
+  await ui.mouse.move(maxDragX + 40, maxDragY + 20, { steps: 4 })
+  await ui.mouse.up()
+  await expect.poll(() => app.evaluate(() => (globalThis as any).arcBrowser.window.win.isMaximized())).toBe(false)
+  const afterMaxDrag = await app.evaluate(({ screen }) => {
+    const win = (globalThis as any).arcBrowser.window.win
+    const cursor = screen.getCursorScreenPoint()
+    const workArea = screen.getDisplayNearestPoint(cursor).workArea
+    return { bounds: win.getBounds(), workArea }
+  })
+  expect(afterMaxDrag.bounds.y).toBeGreaterThanOrEqual(afterMaxDrag.workArea.y)
+  expect(afterMaxDrag.bounds.x).toBeGreaterThanOrEqual(afterMaxDrag.workArea.x - afterMaxDrag.bounds.width + 64)
+
+  await app.evaluate((_electron, bounds) => {
+    ;(globalThis as any).arcBrowser.window.win.setBounds(bounds)
+  }, beforeDragBounds)
+  await ui.mouse.dblclick(blankDragX, blankDragY)
+  await expect.poll(() => app.evaluate(() => (globalThis as any).arcBrowser.window.win.isMaximized())).toBe(true)
+  const maxZoneBox = (await ui.locator('.sidebar .scroll').boundingBox())!
+  await ui.mouse.dblclick(Math.round(maxZoneBox.x + maxZoneBox.width / 2), Math.round(maxZoneBox.y + maxZoneBox.height - 24))
+  await expect.poll(() => app.evaluate(() => (globalThis as any).arcBrowser.window.win.isMaximized())).toBe(false)
+  await app.evaluate((_electron, bounds) => {
+    ;(globalThis as any).arcBrowser.window.win.setBounds(bounds)
+  }, beforeDragBounds)
+
+  // Verify TopToolbar and BookmarkBar blank spaces ALSO support BOTH right-click context menu AND left-drag window move
+  await expect
+    .poll(() => ui.evaluate(() => getComputedStyle(document.querySelector('.top-toolbar')!).getPropertyValue('-webkit-app-region')))
+    .toBe('no-drag')
+  await expect
+    .poll(() => ui.evaluate(() => getComputedStyle(document.querySelector('.bookmark-bar')!).getPropertyValue('-webkit-app-region')))
+    .toBe('no-drag')
+
+  const toolbarLeadBox = (await ui.locator('.top-toolbar-lead').boundingBox())!
+  const tbDragX = Math.round(toolbarLeadBox.x + toolbarLeadBox.width - 12)
+  const tbDragY = Math.round(toolbarLeadBox.y + toolbarLeadBox.height / 2)
+  await app.evaluate(() => delete (globalThis as any).topBarCtxMenu)
+  await captureNextMenu('topBarCtxMenu')
+  await ui.mouse.click(tbDragX, tbDragY, { button: 'right' })
+  expect(await capturedMenuLabels('topBarCtxMenu')).toContain('Toggle Top Toolbar')
+
+  const beforeTbDrag = await app.evaluate(() => (globalThis as any).arcBrowser.window.win.getBounds())
+  await ui.mouse.move(tbDragX, tbDragY)
+  await ui.mouse.down()
+  await ui.mouse.move(tbDragX + 45, tbDragY + 25, { steps: 4 })
+  await ui.mouse.up()
+  await expect
+    .poll(() => app.evaluate(() => (globalThis as any).arcBrowser.window.win.getBounds()))
+    .toEqual({
+      x: beforeTbDrag.x + 45,
+      y: beforeTbDrag.y + 25,
+      width: beforeTbDrag.width,
+      height: beforeTbDrag.height
+    })
+
+  const bmBarBox = (await ui.locator('.bookmark-bar-track').boundingBox())!
+  const bmDragX = Math.round(bmBarBox.x + bmBarBox.width - 18)
+  const bmDragY = Math.round(bmBarBox.y + bmBarBox.height / 2)
+  await app.evaluate(() => delete (globalThis as any).bmBarCtxMenu)
+  await captureNextMenu('bmBarCtxMenu')
+  await ui.mouse.click(bmDragX, bmDragY, { button: 'right' })
+  expect(await capturedMenuLabels('bmBarCtxMenu')).toContain('Bookmark Current Page')
+
+  const beforeBmDrag = await app.evaluate(() => (globalThis as any).arcBrowser.window.win.getBounds())
+  await ui.mouse.move(bmDragX, bmDragY)
+  await ui.mouse.down()
+  await ui.mouse.move(bmDragX - 45, bmDragY - 25, { steps: 4 })
+  await ui.mouse.up()
+  await expect
+    .poll(() => app.evaluate(() => (globalThis as any).arcBrowser.window.win.getBounds()))
+    .toEqual({
+      x: beforeBmDrag.x - 45,
+      y: beforeBmDrag.y - 25,
+      width: beforeBmDrag.width,
+      height: beforeBmDrag.height
+    })
+  await app.evaluate((_electron, bounds) => {
+    ;(globalThis as any).arcBrowser.window.win.setBounds(bounds)
+  }, beforeDragBounds)
+
+  // Verify system-context-menu handler triggers sidebar menu on docked blank space
+  await app.evaluate(() => delete (globalThis as any).sidebarBlankMenu)
+  await captureNextMenu('sidebarBlankMenu')
+  await app.evaluate(() => {
+    const browser = (globalThis as any).arcBrowser
+    const win = browser.window.win
+    const bounds = win.getContentBounds()
+    win.emit('system-context-menu', { preventDefault() {} }, { x: bounds.x + 40, y: bounds.y + bounds.height - 80 })
+  })
+  const sysLabels = await capturedMenuLabels('sidebarBlankMenu')
+  expect(sysLabels).toContain('Theme Colors')
+
+  const initialTopToolbar = !!(await state()).settings.topToolbar
+  await rightClickBlankSidebar(ui)
+  await clickMenuItem('Toggle Top Toolbar')
+  await expect.poll(async () => !!(await state()).settings.topToolbar).toBe(!initialTopToolbar)
+
+  const initialBookmarkBar = !!(await state()).settings.bookmarkBar
+  await rightClickBlankSidebar(ui)
+  await clickMenuItem('Toggle Bookmark Bar')
+  await expect.poll(async () => !!(await state()).settings.bookmarkBar).toBe(!initialBookmarkBar)
+
+  await rightClickBlankSidebar(ui)
+  await clickMenuItem('Edit Space…')
+  await expect.poll(overlayKind).toBe('space-editor')
+  await closeOverlay()
+
+  await rightClickBlankSidebar(ui)
+  await clickMenuItem('Theme Colors')
+  await expect.poll(overlayKind).toBe('theme-picker')
+  await closeOverlay()
+
+  await rightClickBlankSidebar(ui)
+  await clickMenuItem('Appearance', 'Dark')
+  await expect.poll(async () => (await state()).settings.theme).toBe('dark')
+
+  // 2. Move sidebar to the right via menu and verify no-drag + right-click on docked right blank area
+  await rightClickBlankSidebar(ui)
+  await clickMenuItem('Sidebar on the Right')
+  await expect.poll(async () => (await state()).settings.sidebarRight).toBe(true)
+  await expect(ui.locator('.sidebar.right')).toBeVisible()
+  await expect
+    .poll(() => ui.evaluate(() => getComputedStyle(document.querySelector('.sidebar.right .scroll')!).getPropertyValue('-webkit-app-region')))
+    .toBe('no-drag')
+
+  await rightClickBlankSidebar(ui)
+  await clickMenuItem('Sidebar on the Left')
+  await expect.poll(async () => (await state()).settings.sidebarRight).toBe(false)
+
+  // 3. Floating / Compact Mode sidebar blank area right-click (no window drag in floating mode)
+  await moveWindowOffThePointer()
+  await revealHiddenSidebar()
+  const floating = await overlay()
+  await expect(floating.locator('.sidebar.floating')).toBeVisible()
+  await expect
+    .poll(() => floating.evaluate(() => getComputedStyle(document.querySelector('.sidebar.floating .scroll')!).getPropertyValue('-webkit-app-region')))
+    .toBe('no-drag')
+  const floatingWindowBefore = await app.evaluate(() => (globalThis as any).arcBrowser.window.win.getBounds())
+  const floatingScrollBox = (await floating.locator('.sidebar.floating .scroll').boundingBox())!
+  const floatBlankX = Math.round(floatingScrollBox.x + floatingScrollBox.width / 2)
+  const floatBlankY = Math.round(floatingScrollBox.y + floatingScrollBox.height - 20)
+  await floating.mouse.move(floatBlankX, floatBlankY)
+  await floating.mouse.down()
+  await floating.mouse.move(floatBlankX + 50, floatBlankY + 30)
+  await floating.mouse.up()
+  expect(await app.evaluate(() => (globalThis as any).arcBrowser.window.win.getBounds())).toEqual(floatingWindowBefore)
+  await rightClickBlankSidebar(floating)
+  await clickMenuItem('Theme Colors')
+  await expect.poll(overlayKind).toBe('theme-picker')
+  await closeOverlay()
+  await dispatch({ type: 'settings', patch: { sidebarVisible: true } })
+
+  // 4. Blank StartSurface area right-click + left-drag window move (when no web tab is active)
+  await dispatch({ type: 'showStart' })
+  await expect(ui.locator('.start-surface')).toBeVisible()
+  await app.evaluate(() => delete (globalThis as any).sidebarBlankMenu)
+  await captureNextMenu('sidebarBlankMenu')
+  const startBox = (await ui.locator('.start-surface').boundingBox())!
+  const startBlankX = Math.round(startBox.x + startBox.width - 20)
+  const startBlankY = Math.round(startBox.y + startBox.height - 20)
+  await ui.mouse.click(startBlankX, startBlankY, { button: 'right' })
+  const startLabels = await capturedMenuLabels('sidebarBlankMenu')
+  expect(startLabels).toContain('New Space…')
+  expect(startLabels).toContain('Theme Colors')
+
+  const beforeStartDrag = await app.evaluate(() => (globalThis as any).arcBrowser.window.win.getBounds())
+  await ui.mouse.move(startBlankX, startBlankY)
+  await ui.mouse.down()
+  await ui.mouse.move(startBlankX - 40, startBlankY - 25, { steps: 4 })
+  await ui.mouse.up()
+  await expect
+    .poll(() => app.evaluate(() => (globalThis as any).arcBrowser.window.win.getBounds()))
+    .toEqual({
+      x: beforeStartDrag.x - 40,
+      y: beforeStartDrag.y - 25,
+      width: beforeStartDrag.width,
+      height: beforeStartDrag.height
+    })
+  await app.evaluate((_electron, bounds) => {
+    ;(globalThis as any).arcBrowser.window.win.setBounds(bounds)
+  }, beforeStartDrag)
 })

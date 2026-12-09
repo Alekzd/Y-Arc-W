@@ -30,11 +30,10 @@ export class Agent {
   private readonly notes: AgentNote[] = []
   private readonly browser: Browser
 
-  /** Never on at launch: the user turns AI apps on for each run of YARC, so a forgotten switch doesn't leave the door open. */
+  /** Persists across restarts once enabled by the user (defaults to false on fresh installs). */
   constructor(browser: Browser) {
     this.browser = browser
     this.toolbox = new AgentTools(browser, this.approvals)
-    browser.state.settings.agentControl = false
   }
 
   private get tokenFile(): string {
@@ -42,6 +41,7 @@ export class Agent {
   }
 
   private closeServer(): void {
+    this.browser.workPool.closeAll()
     if (!this.server) return
     this.serving++
     this.server.close()
@@ -100,6 +100,7 @@ export class Agent {
   }
 
   shutdown(): void {
+    this.browser.workPool.closeAll()
     this.server?.close()
   }
 

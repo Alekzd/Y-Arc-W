@@ -1,0 +1,98 @@
+html[data-chrome-mod-compact-sidebar="on"] .row {
+  height: 32px;
+  gap: 8px;
+  padding: 0 4px 0 8px;
+  font-size: var(--type-md);
+  border-radius: var(--radius-md);
+}
+
+html[data-chrome-mod-compact-sidebar="on"] .row .close {
+  width: 20px;
+  height: 20px;
+}
+
+html[data-chrome-mod-compact-sidebar="on"] .pinned-header,
+html[data-chrome-mod-compact-sidebar="on"] .canvas-section-header,
+html[data-chrome-mod-compact-sidebar="on"] .work-section-header {
+  height: 22px;
+  padding: 1px 4px 1px 8px;
+}
+
+html[data-chrome-mod-compact-sidebar="on"] .section-toggle,
+html[data-chrome-mod-compact-sidebar="on"] .pinned-action,
+html[data-chrome-mod-compact-sidebar="on"] .pinned-icon-action,
+html[data-chrome-mod-compact-sidebar="on"] .canvas-section-add,
+html[data-chrome-mod-compact-sidebar="on"] .work-section-add {
+  height: 18px;
+  min-height: 18px;
+}
+
+html[data-chrome-mod-compact-sidebar="on"] .pinned-icon-action,
+html[data-chrome-mod-compact-sidebar="on"] .canvas-section-add,
+html[data-chrome-mod-compact-sidebar="on"] .work-section-add {
+  width: 18px;
+}
+
+html[data-chrome-mod-compact-sidebar="on"] .divider {
+  height: 20px;
+  margin: 2px;
+}
+
+html[data-chrome-mod-compact-sidebar="on"] .children {
+  padding-left: 12px;
+  gap: 1px;
+}
+
+html[data-chrome-mod-superpins-grid="on"] .favorites {
+  grid-template-columns: repeat(auto-fill, minmax(46px, 1fr));
+  gap: 5px;
+  margin: 2px 0 6px;
+}
+
+html[data-chrome-mod-superpins-grid="on"] .favorite {
+  height: 38px;
+  border-radius: var(--radius-md);
+}
+
+html[data-chrome-mod-superpins-grid="on"] .favorite img,
+html[data-chrome-mod-superpins-grid="on"] .favorite .letter {
+  width: 16px;
+  height: 16px;
+}
+
+html[data-chrome-mod-superpins-grid="on"] .favorite.live::after {
+  bottom: 3px;
+}
+
+html[data-chrome-mod-superpins-grid="on"] .favorites-drop {
+  height: 38px;
+}
+
+html[data-chrome-mod-ghost-tabs="on"] .row.unloaded:not(.active) :is(.favicon-wrap, .favicon),
+html[data-chrome-mod-ghost-tabs="on"] .split-row .half.unloaded:not(.focused) :is(.fav-img, .letter, .favicon) {
+  opacity: 0.45;
+  filter: grayscale(0.8);
+}
+
+html[data-chrome-mod-ghost-tabs="on"] .row.unloaded:not(.active) .title,
+html[data-chrome-mod-ghost-tabs="on"] .split-row .half.unloaded:not(.focused) .title {
+  opacity: 0.52;
+  font-style: italic;
+}
+
+html[data-chrome-mod-ghost-tabs="on"] .row.unloaded:hover :is(.favicon-wrap, .favicon, .title),
+html[data-chrome-mod-ghost-tabs="on"] .split-row .half.unloaded:hover :is(.fav-img, .letter, .favicon, .title) {
+  opacity: 0.9;
+}
+
+html[data-chrome-mod-floating-findbar="on"] .findbar {
+  border-radius: var(--radius-pill);
+  padding: 0 10px 0 14px;
+  background: var(--panel);
+  border: 1px solid var(--panel-line);
+  box-shadow: 0 8px 20px rgb(0 0 0 / 0.28), 0 2px 6px rgb(0 0 0 / 0.16);
+}
+
+html[data-chrome-mod-floating-findbar="on"] .findbar input {
+  font-size: var(--type-md);
+}

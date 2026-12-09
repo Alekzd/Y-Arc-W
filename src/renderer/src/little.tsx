@@ -1,7 +1,7 @@
 import { useEffect, useState, type MouseEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { LittleOp, LittleState } from '../../shared/ipc'
-import { arc, displayHost, isMac } from './api'
+import { arc, cx, displayHost, isMac } from './api'
 import { Icon } from './icons'
 import './styles.css'
 import './little.css'
@@ -28,17 +28,20 @@ function App() {
   }, [s?.title])
 
   return (
-    <div className={isMac ? 'mac' : 'win'}>
-      <div className="little-bar">
+    <div className={cx(isMac ? 'mac' : 'win', s?.loading && 'loading')}>
+      <div className={cx('little-bar', s?.loading && 'loading')}>
         <div className="little-url" title={s?.url}>
           <button className="little-profile" onClick={menuBelow('profileMenu')} title="Open this page with another profile">
             <Icon name="profile" size={14} stroke={2} />
             {s?.profileName}
           </button>
           <span className="little-host">{s ? displayHost(s.url) : ''}</span>
-          <button className="icon-btn" onClick={() => void arc.little('copyUrl')} title={`Copy URL (${isMac ? '⇧⌘C' : 'Ctrl+Shift+C'})`}>
-            <Icon name="link" />
-          </button>
+          <span style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 4 }}>
+            {s?.loading ? <span className="spinner" aria-label="Loading" title="Loading…" /> : null}
+            <button className="icon-btn" onClick={() => void arc.little('copyUrl')} title={`Copy URL (${isMac ? '⇧⌘C' : 'Ctrl+Shift+C'})`}>
+              <Icon name="link" />
+            </button>
+          </span>
         </div>
         <div className="little-open">
           <button className="little-open-main" onClick={() => void arc.little('openInMain')} title="Move this page into the main window">

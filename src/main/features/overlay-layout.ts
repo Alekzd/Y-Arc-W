@@ -1,5 +1,6 @@
 import type { Point, Rectangle } from 'electron'
-import { FLOATING_SIDEBAR_INSET, SIDEBAR_GAP, SIDEBAR_PAD, TOP_BAR_HEIGHT, URL_FIELD_HEIGHT } from '../../shared/sidebar-geometry'
+import { BOOKMARK_BAR_HEIGHT, TOP_TOOLBAR_HEIGHT } from '../../shared/bookmarks'
+import { compactOverlayBounds, FLOATING_SIDEBAR_INSET, SIDEBAR_GAP, SIDEBAR_PAD, TOP_BAR_HEIGHT, URL_FIELD_HEIGHT } from '../../shared/sidebar-geometry'
 import type { OverlayMode, Rect, Settings } from '../../shared/types'
 import { PROMPT_WIDTH, type PromptAnchor } from '../core/prompt-view'
 import { PAD, TRAFFIC_LIGHTS, TRAFFIC_LIGHTS_WIDTH } from '../core/window'
@@ -8,8 +9,9 @@ export interface WindowFrame {
   size: { width: number; height: number }
   content: Rect
   peekArea: Rect
-  settings: Pick<Settings, 'sidebarVisible' | 'sidebarWidth' | 'sidebarRight'>
+  settings: Pick<Settings, 'sidebarVisible' | 'sidebarWidth' | 'sidebarRight' | 'topToolbar' | 'bookmarkBar' | 'compactModePolicy'>
   sidebarRevealed: boolean
+  topToolbarRevealed?: boolean
   captionHeight: number
 }
 
@@ -22,13 +24,27 @@ export function overlayRect(mode: OverlayMode, frame: WindowFrame, tabDrag: bool
     case 'none':
       return undefined
     case 'sidebar': {
-      if (tabDrag) return whole
-      const sidebarWidth = settings.sidebarWidth + PAD
-      return { x: settings.sidebarRight ? width - sidebarWidth : 0, y: 0, width: sidebarWidth, height }
+      const revealedTopH = TOP_TOOLBAR_HEIGHT + (settings.bookmarkBar ? BOOKMARK_BAR_HEIGHT : 0)
+      return (
+        compactOverlayBounds(
+          frame.size,
+          settings,
+          {
+            sidebarRevealed: frame.sidebarRevealed || !frame.topToolbarRevealed,
+            topToolbarRevealed: !!frame.topToolbarRevealed,
+            tabDrag
+          },
+          revealedTopH,
+          PAD
+        ) ?? whole
+      )
     }
     case 'extensions':
     case 'adblock':
     case 'bends':
+    case 'bookmarks-popover':
+    case 'bookmark-editor':
+    case 'theme-picker':
       return whole
     case 'bend-editor': {
       if (mode.picking) return content
@@ -38,6 +54,7 @@ export function overlayRect(mode: OverlayMode, frame: WindowFrame, tabDrag: bool
     case 'peek':
       return frame.peekArea
     case 'command':
+      return frame.topToolbarRevealed ? whole : content
     case 'split-drop':
     case 'capture':
     case 'agent-note':
@@ -47,8 +64,15 @@ export function overlayRect(mode: OverlayMode, frame: WindowFrame, tabDrag: bool
       return { x: centeredX(cardWidth), y: content.y + 16, width: cardWidth, height: 44 }
     }
     case 'find': {
-      const cardWidth = Math.min(380, content.width - 16)
-      return { x: content.x + content.width - cardWidth - 12, y: content.y + 12, width: cardWidth, height: 60 }
+      const padX = 24
+      const padTop = 16
+      const padBottom = 28
+      const cardWidth = Math.max(Math.min(220, width - padX * 2), Math.min(360, content.width - 16))
+      const rectWidth = Math.min(width, cardWidth + padX * 2)
+      const rectHeight = Math.min(height, 44 + padTop + padBottom)
+      const x = Math.max(0, Math.min(width - rectWidth, content.x + content.width - cardWidth - 16 - padX))
+      const y = Math.max(0, content.y + 12 - padTop)
+      return { x, y, width: rectWidth, height: rectHeight }
     }
     case 'tour': {
       const cardWidth = Math.min(460, content.width - 24)

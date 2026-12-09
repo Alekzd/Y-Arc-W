@@ -1,13 +1,16 @@
-import type { LoadURLOptions, PostBody, WebContents } from 'electron'
+import type { LoadURLOptions, PostBody, Session, WebContents } from 'electron'
 import { randomUUID } from 'node:crypto'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { actableItem, AGENT_KEYS, type AxNode, AGENT_TOUCH_MS, agentSpaces, agentTabs, findInPage, historyReadable, isWebUrl, pageText, pageTree, readableItem, untrusted } from '../../shared/agent'
 import type { ID } from '../../shared/types'
+import { isWorkWorkerId } from '../../shared/work'
 import { clickAt, isGuarded, isSecretField, pressKey, scrollBy, typeInto } from '../core/page-control'
 import { accessibilityTree, elementChain, selectorsFor, viewportShot, type InspectedNode } from '../core/page-devtools'
 import { objectSchema, type AgentContent, type AgentTool } from '../net/agent-server'
 import type { Browser } from '../browser'
 import type { AgentApprovals } from './agent-approvals'
 import { AgentBends, BEND_TOOLS } from './agent-bends'
+import { AgentWork, waitWorkerLoaded as loaded, WORK_TOOLS } from './work-tools'
 
 const LOAD_WAIT_MS = 15_000
 const SETTLE_MS = 400
@@ -51,15 +54,24 @@ export const AGENT_TOOLS: AgentTool[] = [
     description: 'Waits until the tab stops loading and, if given, its text contains `text`. At most 30 s.',
     inputSchema: objectSchema({ ...tabId, text: { type: 'string' }, timeout_ms: { type: 'number' } }, ['tab_id'])
   },
-  ...BEND_TOOLS
+  ...BEND_TOOLS,
+  ...WORK_TOOLS
 ]
 
 const ACTS = ['open_tab', 'navigate', 'click', 'type', 'press_key', 'scroll']
+const NO_READ_TAINT = new Set([
+  'list_spaces',
+  'work_list_canvases',
+  'work_create_canvas',
+  'work_upsert_node',
+  'work_connect_nodes',
+  'work_auto_layout',
+  'work_close_worker'
+])
 
 const text = (value: string): AgentContent[] => [{ type: 'text', text: value }]
 const fromPages = (value: string): AgentContent[] => text(untrusted(value, randomUUID()))
 const gone = (id: ID, acting: boolean) => new Error(`No tab ${id} in a space you may ${acting ? 'act' : 'read'} in any more. Use list_tabs.`)
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 /** The load's error, if it failed; another navigation taking over (a redirect by script) isn't a failure. */
 async function load(page: WebContents, url: string, options?: LoadURLOptions): Promise<string | undefined> {
@@ -71,29 +83,18 @@ async function load(page: WebContents, url: string, options?: LoadURLOptions): P
   return Promise.race([outcome, sleep(LOAD_WAIT_MS).then(() => `still loading after ${LOAD_WAIT_MS / 1000} seconds`)])
 }
 
-function loaded(page: WebContents, waitMs = LOAD_WAIT_MS): Promise<void> {
-  if (!page.isLoading() && page.getURL()) return Promise.resolve()
-  return new Promise((resolve) => {
-    const done = () => {
-      clearTimeout(timer)
-      page.removeListener('did-stop-loading', done)
-      resolve()
-    }
-    const timer = setTimeout(done, waitMs)
-    page.on('did-stop-loading', done)
-  })
-}
-
 export class AgentTools {
   private readonly browser: Browser
   private readonly approvals: AgentApprovals
   private readonly touched = new Map<ID, number>()
   private readonly bends: AgentBends
+  private readonly work: AgentWork<Session, WebContents>
 
   constructor(browser: Browser, approvals: AgentApprovals) {
     this.browser = browser
     this.approvals = approvals
     this.bends = new AgentBends(browser)
+    this.work = new AgentWork(browser, approvals)
   }
 
   actedOn(id: ID): boolean {
@@ -102,8 +103,14 @@ export class AgentTools {
 
   /** `live`: the call's app still waits and AI apps are still on; checked again after every wait, before anything happens in a page. */
   async run(name: string, args: Record<string, unknown>, client: string, live: () => boolean = () => true): Promise<AgentContent[]> {
-    const result = BEND_TOOLS.some((tool) => tool.name === name) ? this.bends.run(name, args) : ACTS.includes(name) ? await this.act(name, args, client, live) : await this.read(name, args, live)
-    if (name !== 'list_spaces') this.approvals.read()
+    const result = WORK_TOOLS.some((tool) => tool.name === name)
+      ? await this.work.run(name, args, client, live)
+      : BEND_TOOLS.some((tool) => tool.name === name)
+        ? this.bends.run(name, args)
+        : ACTS.includes(name)
+          ? await this.act(name, args, client, live)
+          : await this.read(name, args, live)
+    if (!NO_READ_TAINT.has(name)) this.approvals.read()
     return result
   }
 
@@ -136,6 +143,9 @@ export class AgentTools {
       return result
     }
     if (name === 'screenshot') {
+      if (isWorkWorkerId(id)) {
+        throw new Error('screenshot requires a visible tab; use read_page or find on background workers.')
+      }
       if (!this.browser.wins.some((window) => window.open && window.main.isShown(this.browser.live.get(id)!.view)))
         throw new Error('A screenshot needs the tab on screen in a YARC window, and this one isn’t. read_page works on any tab.')
       return checked([{ type: 'image', data: (await viewportShot(page)).toString('base64'), mimeType: 'image/png' }])
@@ -152,16 +162,19 @@ export class AgentTools {
   private async act(name: string, args: Record<string, unknown>, client: string, live: () => boolean): Promise<AgentContent[]> {
     if (name === 'open_tab') return this.openTab(String(args.url ?? ''), args.space_id ? String(args.space_id) : undefined, client, live)
     const id = String(args.tab_id ?? '')
+    const isWorker = isWorkWorkerId(id)
     const page = await this.page(id, true)
     this.still(id, true, page, live)
-    this.show(id)
-    if (!(await this.approvals.guard(page, client))) throw new Error('YARC can’t watch this tab’s requests (its DevTools may be open), so it won’t act in it.')
+    if (!isWorker) this.show(id)
+    if (!(await this.approvals.guard(page, client, isWorker ? { autoRead: true } : undefined)))
+      throw new Error('YARC can’t watch this tab’s requests (its DevTools may be open), so it won’t act in it.')
     this.still(id, true, page, live)
     if (name === 'navigate') {
       const url = String(args.url ?? '')
       if (url) {
         if (!isWebUrl(url)) throw new Error('Only http and https URLs.')
-        if (!(await this.approvals.allow({ url, method: 'GET', navigation: true }, client))) throw new Error('The user didn’t allow that.')
+        if (!(await this.approvals.allow({ url, method: 'GET', navigation: true, ...(isWorker ? { autoRead: true } : {}) }, client)))
+          throw new Error('The user didn’t allow that.')
         this.stillGuarded(id, page, live)
         this.approvals.inputSent(page)
         const failed = await load(page, url)
@@ -273,6 +286,11 @@ export class AgentTools {
   /** Access is checked again after each wait: the user may have changed the space, stopped AI apps, or the tab may have closed. */
   private still(id: ID, acting: boolean, page: WebContents, live: () => boolean): void {
     if (!live()) throw new Error('The app stopped waiting for this call, or AI apps were turned off.')
+    if (isWorkWorkerId(id)) {
+      const { wc } = this.work.resolveWorker(id, acting)
+      if (wc !== page || page.isDestroyed()) throw new Error(`No active worker ${id} in a space you may ${acting ? 'act' : 'read'} in.`)
+      return
+    }
     if (!this.allowed(id, acting) || this.browser.live.get(id)?.wc !== page || page.isDestroyed()) throw gone(id, acting)
   }
 
@@ -284,6 +302,13 @@ export class AgentTools {
 
   /** Loads a sleeping tab; a page no window shows gets the window's size, so it lays out and takes clicks. */
   private async page(id: ID, acting: boolean, waitMs = LOAD_WAIT_MS): Promise<WebContents> {
+    if (isWorkWorkerId(id)) {
+      const { wc } = this.work.resolveWorker(id, acting)
+      await loaded(wc, Math.max(0, waitMs))
+      const current = this.work.resolveWorker(id, acting)
+      if (current.wc !== wc || wc.isDestroyed()) throw new Error(`No active worker ${id} in a space you may ${acting ? 'act' : 'read'} in.`)
+      return wc
+    }
     const allowed = this.allowed(id, acting)
     const refusal = `No tab ${id} in a space you may ${acting ? 'act' : 'read'} in. Use list_tabs.`
     if (!allowed) throw new Error(refusal)

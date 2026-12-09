@@ -1,17 +1,78 @@
 import { app, clipboard, dialog, Menu, type ContextMenuParams, type MenuItemConstructorOptions, type WebContents } from 'electron'
 import { join } from 'node:path'
+import { cleanAmbientSite, matchesAmbientSite } from '../../shared/bends'
+import { hasBookmarkUrl } from '../../shared/bookmarks'
 import { IPC, type EditRequest } from '../../shared/ipc'
+import { CHROME_MODS, sanitizeChromeMods, type ChromeModId } from '../../shared/ipc-types'
+import { COMPACT_MODE_POLICIES, normalizeCompactModePolicy } from '../../shared/sidebar-geometry'
 import { paneIds, splitMenuModel } from '../../shared/split'
-import { findCanvas, findFolder, findItem, isAwayFromSaved, spaceCanvases } from '../../shared/tree'
+import { findCanvas, findFolder, findItem, isAwayFromSaved, spaceCanvases, spaceItems } from '../../shared/tree'
 import { THEMES } from '../../shared/settings'
-import { SEARCH_ENGINES, searchUrl } from '../../shared/url'
+import { hostOf, SEARCH_ENGINES, searchUrl, withoutTracking } from '../../shared/url'
 import { bindingLabel, commandTitle, type CommandId } from '../../shared/keymap'
 import type { Browser } from '../browser'
 import { chromeInstalled } from '../core/chrome'
 import type { LiveTab } from '../core/tab'
-import type { Settings } from '../../shared/types'
+import type { ID, PinnedNode, Settings, Space } from '../../shared/types'
 
 const WEB_LINK = /^https?:/i
+
+const CHROME_MOD_LABELS: Record<ChromeModId, string> = {
+  'compact-sidebar': 'Compact Sidebar',
+  'superpins-grid': 'Compact Pins Grid',
+  'ghost-tabs': 'Ghost Tabs',
+  'floating-findbar': 'Floating Find Bar'
+}
+
+const COMPACT_HIDE_LABELS: Record<(typeof COMPACT_MODE_POLICIES)[number]['value'], string> = {
+  sidebar: 'Hide Sidebar Only',
+  top: 'Hide Top Toolbar Only',
+  both: 'Hide Both'
+}
+
+function markdownLinkFor(title: string, url: string): string {
+  const cleanUrl = withoutTracking(url)
+  const label = title.trim() || cleanUrl
+  return `[${label}](${cleanUrl})`
+}
+
+function chromeModsSubmenu(browser: Browser): MenuItemConstructorOptions {
+  const enabled = sanitizeChromeMods(browser.store.state.settings.enabledChromeMods)
+  return {
+    label: 'Interface Mods',
+    submenu: CHROME_MODS.map((mod) => ({
+      label: CHROME_MOD_LABELS[mod],
+      type: 'checkbox',
+      checked: enabled.includes(mod),
+      click: () => {
+        const current = sanitizeChromeMods(browser.store.state.settings.enabledChromeMods)
+        const next = current.includes(mod) ? current.filter((id) => id !== mod) : [...current, mod]
+        void browser.dispatch({ type: 'settings', patch: { enabledChromeMods: next } })
+      }
+    }))
+  }
+}
+
+function compactPolicyRadioItems(browser: Browser): MenuItemConstructorOptions[] {
+  const current = normalizeCompactModePolicy(browser.store.state.settings.compactModePolicy)
+  return COMPACT_MODE_POLICIES.map(({ value }) => ({
+    label: COMPACT_HIDE_LABELS[value],
+    type: 'radio',
+    checked: current === value,
+    click: () => void browser.dispatch({ type: 'settings', patch: { compactModePolicy: value } })
+  }))
+}
+
+function compactModeSubmenu(browser: Browser): MenuItemConstructorOptions {
+  return {
+    label: 'Compact Mode',
+    submenu: [
+      { label: 'Toggle Compact Mode', click: () => browser.runCommand('toggleSidebar') },
+      { type: 'separator' },
+      ...compactPolicyRadioItems(browser)
+    ]
+  }
+}
 
 /** A submenu of the space's canvases, and a new one, for what a page offers to put on a canvas. */
 function addToCanvasItem(browser: Browser, label: string, add: (canvasId: string) => void): MenuItemConstructorOptions {
@@ -22,6 +83,19 @@ function addToCanvasItem(browser: Browser, label: string, add: (canvasId: string
       ...canvases.map((canvas) => ({ label: canvas.name, click: () => add(canvas.id) })),
       ...(canvases.length ? [{ type: 'separator' as const }] : []),
       { label: 'New Canvas', click: () => add('new') }
+    ]
+  }
+}
+
+/** A submenu of the space's Work Canvases, and a new one, to send web excerpts or pages to Work. */
+function addToWorkItem(browser: Browser, label: string, add: (canvasId: string) => void): MenuItemConstructorOptions {
+  const workCanvases = browser.work.listCanvases(browser.space.profileId, browser.space.id)
+  return {
+    label,
+    submenu: [
+      ...workCanvases.map((canvas) => ({ label: canvas.title, click: () => add(canvas.id) })),
+      ...(workCanvases.length ? [{ type: 'separator' as const }] : []),
+      { label: 'New Work Canvas', click: () => add('new') }
     ]
   }
 }
@@ -43,6 +117,9 @@ export function buildContextMenu(browser: Browser, tab: LiveTab, p: ContextMenuP
         { label: 'Open Link in a Little Window', click: () => browser.openLittle(p.linkURL) },
         { label: 'Open Link in Incognito Window', click: () => browser.openIncognito(p.linkURL) }
       )
+    }
+    if (WEB_LINK.test(p.linkURL)) {
+      items.push(addToWorkItem(browser, 'Send Link to Work Canvas', (canvasId) => browser.workPages.addPage(tab, canvasId, p.linkURL)))
     }
     items.push({ label: 'Copy Link', click: () => clipboard.writeText(p.linkURL) })
     sep()
@@ -89,9 +166,14 @@ export function buildContextMenu(browser: Browser, tab: LiveTab, p: ContextMenuP
       { label: `Search ${SEARCH_ENGINES[engine].name} for “${short}”`, click: () => browser.tabs.open(searchUrl(text, engine), 'tab') }
     )
     if (!browser.incognito) items.push(addToCanvasItem(browser, 'Add Selection to Canvas', (canvasId) => void browser.canvases.addSelection(tab, text, canvasId)))
+    items.push(addToWorkItem(browser, 'Send Selection to Work Canvas', (canvasId) => void browser.workPages.addSelection(tab, text, canvasId)))
     sep()
   }
-  if (!p.linkURL && !p.isEditable && !p.selectionText.trim() && p.mediaType === 'none') {
+  if (!p.linkURL && !p.isEditable && !p.selectionText.trim() && p.mediaType !== 'image') {
+    const pageUrl = wc.getURL()
+    const found = findItem(browser.store.state, tab.itemId)
+    const profile = browser.store.profile(tab.profileId)
+    const isWebPage = WEB_LINK.test(pageUrl)
     items.push(
       { label: 'Back', enabled: wc.navigationHistory.canGoBack(), click: () => wc.navigationHistory.goBack() },
       { label: 'Forward', enabled: wc.navigationHistory.canGoForward(), click: () => wc.navigationHistory.goForward() },
@@ -100,10 +182,71 @@ export function buildContextMenu(browser: Browser, tab: LiveTab, p: ContextMenuP
       { label: 'Save Page As…', click: () => void savePageAs(browser, wc) },
       { label: 'Print…', click: () => wc.print() },
       { type: 'separator' },
-      { label: 'Copy URL', click: () => browser.dispatch({ type: 'copyUrl' }) }
+      { label: 'Copy URL', click: () => browser.dispatch({ type: 'copyUrl' }) },
+      {
+        label: 'Copy URL as Markdown',
+        click: () => {
+          if (browser.live.has(tab.itemId)) {
+            void browser.dispatch({ type: 'copyUrl', markdown: true, id: tab.itemId })
+          } else {
+            clipboard.writeText(markdownLinkFor(wc.getTitle(), pageUrl))
+            browser.toast('Copied URL as Markdown')
+          }
+        }
+      }
     )
+    if (found && found.loc.kind !== 'favorite') {
+      items.push({
+        label: found.loc.kind === 'today' ? 'Pin Tab' : 'Unpin Tab',
+        click: () => void browser.dispatch({ type: 'togglePin', id: tab.itemId })
+      })
+    }
+    if (found || isWebPage) {
+      items.push({
+        label: 'Duplicate Tab',
+        click: () => {
+          if (found) void browser.dispatch({ type: 'duplicate', id: tab.itemId })
+          else browser.tabs.newTab(pageUrl)
+        }
+      })
+    }
+    items.push({
+      label: wc.isAudioMuted() ? 'Unmute Tab' : 'Mute Tab',
+      click: () => {
+        wc.setAudioMuted(!wc.isAudioMuted())
+        browser.emitSoon()
+      }
+    })
+    if (isWebPage) {
+      const bookmarked = hasBookmarkUrl(profile?.bookmarks, profile?.otherBookmarks, pageUrl)
+      items.push({
+        label: bookmarked ? 'Remove Bookmark' : 'Bookmark This Page',
+        click: () => browser.bookmarks.toggleCurrent()
+      })
+    }
+    if (!browser.incognito && isWebPage) {
+      const ambientHost = cleanAmbientSite(hostOf(pageUrl))
+      if (ambientHost) {
+        const ambientSites = browser.store.state.settings.ambientWebSites ?? []
+        items.push({
+          label: `Ambient Web Tint on ${ambientHost}`,
+          type: 'checkbox',
+          checked: matchesAmbientSite(ambientSites, pageUrl),
+          click: () => {
+            const current = browser.store.state.settings.ambientWebSites ?? []
+            const next = matchesAmbientSite(current, pageUrl)
+              ? current.filter((site) => !matchesAmbientSite([site], pageUrl))
+              : [...new Set([...current, ambientHost])]
+            void browser.dispatch({ type: 'settings', patch: { ambientWebSites: next } })
+          }
+        })
+      }
+    }
+    if (isWebPage) {
+      items.push(addToWorkItem(browser, 'Send Page to Work Canvas', (canvasId) => browser.workPages.addPage(tab, canvasId)))
+    }
     if (chromeInstalled()) items.push({ label: 'Open in Chrome', click: () => browser.dispatch({ type: 'openInChrome', id: tab.itemId }) })
-    items.push({ type: 'separator' }, { label: 'View Page Source', click: () => browser.tabs.open(`view-source:${wc.getURL()}`, 'tab') })
+    items.push({ type: 'separator' }, { label: 'View Page Source', click: () => browser.tabs.open(`view-source:${pageUrl}`, 'tab') })
     sep()
   }
   const fromExtensions = browser.extensions.contextMenuItems(tab, p)
@@ -258,6 +401,24 @@ function requestEdit(browser: Browser, req: EditRequest): void {
   browser.window.ui.send(IPC.edit, req)
 }
 
+function normalFolderTargets(space: Space, excludeId?: ID): { id: ID; label: string }[] {
+  const targets: { id: ID; label: string }[] = []
+  const seen = new Set<ID>()
+  const walk = (nodes: PinnedNode[], prefix: string) => {
+    for (const node of nodes) {
+      if (node.kind !== 'folder' || seen.has(node.id)) continue
+      seen.add(node.id)
+      if (node.live) continue
+      if (excludeId && node.id === excludeId) continue
+      const label = prefix ? `${prefix} / ${node.name}` : node.name
+      targets.push({ id: node.id, label })
+      walk(node.children, label)
+    }
+  }
+  walk(space.pinned, '')
+  return targets
+}
+
 export function buildItemMenu(browser: Browser, id: string): Menu | undefined {
   const state = browser.store.state
   const found = findItem(state, id)
@@ -267,6 +428,8 @@ export function buildItemMenu(browser: Browser, id: string): Menu | undefined {
   const url = live?.wc.getURL() || item.url
   const d = (a: Parameters<Browser['dispatch']>[0]) => () => void browser.dispatch(a)
   const space = browser.store.activeSpace
+  const profileId = loc.kind === 'favorite' ? loc.profileId : (browser.store.space(loc.spaceId)?.profileId ?? space.profileId)
+  const inSplit = space.splits.some((sp) => paneIds(sp.root).includes(id))
   const items: MenuItemConstructorOptions[] = []
   if (loc.kind === 'today') {
     items.push({ label: 'Pin Tab', click: d({ type: 'togglePin', id }) }, { label: 'Add to Favorites', click: d({ type: 'addFavorite', id }) })
@@ -278,12 +441,41 @@ export function buildItemMenu(browser: Browser, id: string): Menu | undefined {
   if (item.savedUrl && isAwayFromSaved(item, url)) items.push({ label: 'Back to Pinned URL', click: d({ type: 'resetToSaved', id }) })
   items.push({ type: 'separator' })
   if (space.activeItemId && space.activeItemId !== id) items.push({ label: 'Open in Split View', click: d({ type: 'splitWith', id }) })
-  if (space.splits.some((sp) => paneIds(sp.root).includes(id))) items.push({ label: 'Remove from Split View', click: d({ type: 'unsplit', id }) })
+  if (!inSplit) items.push({ label: 'Add Split View', click: () => browser.setOverlay({ kind: 'command', target: 'split', splitAt: { target: id, side: 'right' } }) })
+  if (inSplit) items.push({ label: 'Remove from Split View', click: d({ type: 'unsplit', id }) })
+  const title = (live?.wc.getTitle() || item.savedTitle || item.title || url).trim()
   items.push(
+    ...(WEB_LINK.test(url)
+      ? [
+          { label: 'Open in Little Window', click: d({ type: 'littleArc', url }) },
+          { label: 'Preview in Peek', click: () => browser.openPeek(profileId, url) }
+        ]
+      : []),
     { label: 'Duplicate', click: d({ type: 'duplicate', id }) },
     { label: 'Copy URL', click: () => clipboard.writeText(url) },
+    { label: 'Copy URL as Markdown', click: () => clipboard.writeText(markdownLinkFor(title, url)) },
     { label: 'Rename…', click: () => requestEdit(browser, { kind: 'rename', id }) }
   )
+  if (loc.kind !== 'favorite') {
+    const folders = normalFolderTargets(space, id)
+    const currentFolderId = loc.kind === 'pinned' ? loc.folder?.id : undefined
+    items.push({
+      label: 'Move to Folder',
+      submenu: [
+        {
+          label: 'Root (Pinned)',
+          enabled: loc.kind === 'today' || !!currentFolderId,
+          click: d({ type: 'move', id, to: { section: 'pinned', index: space.pinned.length } })
+        },
+        ...(folders.length ? [{ type: 'separator' as const }] : []),
+        ...folders.map((folder) => ({
+          label: folder.label,
+          enabled: currentFolderId !== folder.id,
+          click: d({ type: 'move', id, to: { section: 'pinned', folderId: folder.id, index: findFolder(space, folder.id)?.children.length ?? 0 } })
+        }))
+      ]
+    })
+  }
   if (loc.kind !== 'favorite' && state.spaces.length > 1) {
     items.push({
       label: 'Move to Space',
@@ -292,10 +484,12 @@ export function buildItemMenu(browser: Browser, id: string): Menu | undefined {
         .map((s) => ({ label: `${s.emoji ?? ''} ${s.name}`.trim(), click: d({ type: 'moveToSpace', id, spaceId: s.id }) }))
     })
   }
-  if (live?.info().audible || live?.wc.isAudioMuted()) items.push({ label: live.wc.isAudioMuted() ? 'Unmute Tab' : 'Mute Tab', click: d({ type: 'mute', id }) })
-  items.push({ label: 'Open in Chrome', click: d({ type: 'openInChrome', id }) }, { type: 'separator' })
-  if (loc.kind !== 'today' && live) items.push({ label: 'Unload Tab', click: d({ type: 'unload', id }) })
-  items.push({ label: loc.kind === 'today' ? 'Close Tab' : 'Close (keep in sidebar)', click: d({ type: 'close', id }) })
+  if (live) items.push({ label: live.wc.isAudioMuted() ? 'Unmute Tab' : 'Mute Tab', click: d({ type: 'mute', id }) })
+  if (chromeInstalled()) items.push({ label: 'Open in Chrome', click: d({ type: 'openInChrome', id }) })
+  const showClose = loc.kind === 'today' || !!live || inSplit || !!(item.savedUrl && isAwayFromSaved(item, url))
+  if (live || showClose) items.push({ type: 'separator' })
+  if (live) items.push({ label: 'Unload Tab', click: d({ type: 'unload', id }) })
+  if (showClose) items.push({ label: loc.kind === 'today' ? 'Close Tab' : 'Close (keep in sidebar)', click: d({ type: 'close', id }) })
   return Menu.buildFromTemplate(items)
 }
 
@@ -312,10 +506,39 @@ export function buildSplitMenu(browser: Browser, id: string): Menu | undefined {
     { label: m.addBefore.label, enabled: m.canAdd, click: d({ type: 'addSplit', id, side: m.addBefore.side }) },
     { type: 'separator' },
     { label: 'Separate Tab from Split', click: d({ type: 'separateFromSplit', id }) },
-    { label: m.convert, click: d({ type: 'flipSplit', id }) },
-    { type: 'separator' },
-    { label: 'Share Split View…', enabled: false }
+    { label: m.convert, click: d({ type: 'flipSplit', id }) }
   ])
+}
+
+export async function confirmDeleteCanvas(browser: Browser, id: ID): Promise<void> {
+  const hit = findCanvas(browser.store.state, id)
+  if (!hit) return
+  let space = hit.space
+  if (hit.canvas.temporary) {
+    browser.canvases.discard(id)
+  } else {
+    const { response } = await dialog.showMessageBox(browser.window.win, {
+      type: 'warning',
+      buttons: ['Delete', 'Cancel'],
+      defaultId: 1,
+      cancelId: 1,
+      message: `Delete the canvas “${hit.canvas.name}”?`,
+      detail: 'Its files stay in the profile’s trash folder for 30 days.'
+    })
+    if (response !== 0) return
+    const latest = findCanvas(browser.store.state, id)
+    if (!latest) return
+    space = latest.space
+    browser.canvases.delete(id)
+  }
+  if (browser.store.state.spaces.includes(space) && space.activeItemId === id) {
+    const remainingTab = spaceItems(browser.store.state, space)[0]?.id
+    const remainingCanvas = spaceCanvases(space)[0]?.id
+    const remainingWork = browser.work.listCanvases(space.profileId, space.id)[0]?.id
+    space.activeItemId = remainingTab ?? remainingCanvas ?? remainingWork
+  }
+  browser.layout()
+  browser.changed()
 }
 
 export function buildCanvasMenu(browser: Browser, id: string): Menu | undefined {
@@ -342,20 +565,7 @@ export function buildCanvasMenu(browser: Browser, id: string): Menu | undefined 
     { type: 'separator' },
     {
       label: 'Delete Canvas…',
-      click: async () => {
-        const { response } = await dialog.showMessageBox(browser.window.win, {
-          type: 'warning',
-          buttons: ['Delete', 'Cancel'],
-          defaultId: 1,
-          cancelId: 1,
-          message: `Delete the canvas “${hit.canvas.name}”?`,
-          detail: 'Its files stay in the profile’s trash folder for 30 days.'
-        })
-        if (response !== 0) return
-        browser.canvases.delete(id)
-        browser.layout()
-        browser.changed()
-      }
+      click: () => void confirmDeleteCanvas(browser, id)
     }
   )
   return Menu.buildFromTemplate(items)
@@ -366,6 +576,10 @@ export function buildFolderMenu(browser: Browser, id: string): Menu | undefined 
   if (!folder) return undefined
   const toggle: MenuItemConstructorOptions = { label: folder.open ? 'Collapse Folder' : 'Expand Folder', click: () => void browser.dispatch({ type: 'toggleFolder', id }) }
   const rename: MenuItemConstructorOptions = { label: 'Rename…', click: () => requestEdit(browser, { kind: 'renameFolder', id }) }
+  const createItems: MenuItemConstructorOptions[] = [
+    { label: 'New Folder', click: () => void browser.dispatch({ type: 'newFolder' }) },
+    { label: 'New Live Folder…', click: () => browser.setOverlay({ kind: 'live-folder' }) }
+  ]
   if (folder.live) {
     return Menu.buildFromTemplate([
       toggle,
@@ -373,11 +587,16 @@ export function buildFolderMenu(browser: Browser, id: string): Menu | undefined 
       { label: 'Edit Live Folder…', click: () => browser.setOverlay({ kind: 'live-folder', folderId: id }) },
       rename,
       { type: 'separator' },
+      ...createItems,
+      { type: 'separator' },
       { label: 'Delete Live Folder', click: () => void browser.dispatch({ type: 'deleteFolder', id }) }
     ])
   }
   return Menu.buildFromTemplate([
     toggle,
+    { label: 'New Subfolder', click: () => void browser.dispatch({ type: 'newFolder', parentId: id }) },
+    ...createItems,
+    { type: 'separator' },
     rename,
     { type: 'separator' },
     { label: 'Delete Folder (keep tabs)', click: () => void browser.dispatch({ type: 'deleteFolder', id }) }
@@ -387,17 +606,58 @@ export function buildFolderMenu(browser: Browser, id: string): Menu | undefined 
 export function buildSidebarMenu(browser: Browser): Menu {
   const { settings } = browser.store.state
   const patch = (changes: Partial<Settings>) => void browser.dispatch({ type: 'settings', patch: changes })
+  const runAndCloseSidebar = (cmd: CommandId) => () => {
+    if (browser.window.overlayMode.kind === 'sidebar') browser.setOverlay({ kind: 'none' }, false)
+    browser.runCommand(cmd)
+  }
   return Menu.buildFromTemplate([
+    { label: 'New Folder', click: () => void browser.dispatch({ type: 'newFolder' }) },
+    { label: 'New Live Folder…', click: () => browser.setOverlay({ kind: 'live-folder' }) },
+    { label: 'New Canvas Board', enabled: !browser.incognito, click: runAndCloseSidebar('newCanvas') },
+    { label: 'New Work Canvas', click: runAndCloseSidebar('newWorkCanvas') },
+    ...(browser.space.today.length > 1
+      ? [{ label: 'Tidy Today Tabs', click: () => void browser.dispatch({ type: 'tidyToday' }) }]
+      : []),
+    ...(browser.space.today.length > 0
+      ? [{ label: 'Clear Unpinned Tabs', click: () => browser.runCommand('clearToday') }]
+      : []),
+    { type: 'separator' },
     { label: 'New Space…', click: () => browser.setOverlay({ kind: 'space-editor' }) },
-    { label: 'Edit Space…', click: () => browser.setOverlay({ kind: 'space-editor', spaceId: browser.store.activeSpace.id }) },
+    { label: 'Edit Space…', click: () => browser.setOverlay({ kind: 'space-editor', spaceId: browser.space.id }) },
+    { label: 'Theme Colors', click: () => browser.setOverlay({ kind: 'theme-picker', spaceId: browser.space.id }) },
+    { type: 'separator' },
+    { label: 'Toggle Sidebar', type: 'checkbox', checked: !!settings.sidebarVisible, click: () => browser.runCommand('toggleSidebar') },
+    { label: 'Toggle Top Toolbar', type: 'checkbox', checked: !!settings.topToolbar, click: () => browser.runCommand('toggleTopToolbar') },
+    { label: 'Toggle Bookmark Bar', type: 'checkbox', checked: !!settings.bookmarkBar, click: () => browser.runCommand('toggleBookmarkBar') },
+    compactModeSubmenu(browser),
     { type: 'separator' },
     {
       label: 'Appearance',
       submenu: THEMES.map(({ value, label }) => ({ label, type: 'radio', checked: settings.theme === value, click: () => patch({ theme: value }) }))
     },
+    chromeModsSubmenu(browser),
     { type: 'separator' },
     { label: 'Sidebar on the Left', type: 'radio', checked: !settings.sidebarRight, click: () => patch({ sidebarRight: false }) },
     { label: 'Sidebar on the Right', type: 'radio', checked: settings.sidebarRight, click: () => patch({ sidebarRight: true }) }
+  ])
+}
+
+export function buildTopToolbarMenu(browser: Browser): Menu {
+  const { settings } = browser.store.state
+  return Menu.buildFromTemplate([
+    { label: 'Toggle Compact Mode', click: () => browser.runCommand('toggleSidebar') },
+    {
+      label: 'Compact Mode Hides',
+      submenu: compactPolicyRadioItems(browser)
+    },
+    { type: 'separator' },
+    { label: 'Toggle Top Toolbar', type: 'checkbox', checked: !!settings.topToolbar, click: () => browser.runCommand('toggleTopToolbar') },
+    { label: 'Toggle Bookmark Bar', type: 'checkbox', checked: !!settings.bookmarkBar, click: () => browser.runCommand('toggleBookmarkBar') },
+    { type: 'separator' },
+    { label: 'Theme Colors', click: () => browser.setOverlay({ kind: 'theme-picker', spaceId: browser.space.id }) },
+    chromeModsSubmenu(browser),
+    { type: 'separator' },
+    { label: 'Settings…', click: () => browser.runCommand('settings') }
   ])
 }
 
@@ -406,8 +666,13 @@ export function buildSpaceMenu(browser: Browser, id: string): Menu | undefined {
   if (!space) return undefined
   const state = browser.store.state
   const profile = browser.store.profile(space.profileId)
+  const idx = state.spaces.findIndex((s) => s.id === id)
   return Menu.buildFromTemplate([
+    { label: 'Theme Colors', click: () => browser.setOverlay({ kind: 'theme-picker', spaceId: space.id }) },
     { label: 'Edit Space…', click: () => browser.setOverlay({ kind: 'space-editor', spaceId: id }) },
+    { label: 'Move Space Left', enabled: idx > 0, click: () => void browser.dispatch({ type: 'reorderSpace', id, toIndex: idx - 1 }) },
+    { label: 'Move Space Right', enabled: idx >= 0 && idx < state.spaces.length - 1, click: () => void browser.dispatch({ type: 'reorderSpace', id, toIndex: idx + 1 }) },
+    ...(space.id !== browser.space.id ? [{ label: 'Switch to Space', click: () => browser.spaces.switchSpace(space.id) }] : []),
     { label: `Profile: ${profile?.name ?? '?'}`, enabled: false },
     { type: 'separator' },
     {

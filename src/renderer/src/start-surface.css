@@ -33,8 +33,39 @@
   flex: 1;
 }
 
-.start-search.under-command-bar {
+.start-search.under-command-bar,
+.start-quick-actions.under-command-bar {
   visibility: hidden;
+}
+
+.start-quick-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: -16px;
+}
+
+.start-quick-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: var(--radius-lg);
+  background: var(--panel);
+  box-shadow: var(--shadow-lg);
+  color: var(--text);
+  font-size: var(--type-sm);
+  font-weight: 500;
+  transition: background var(--duration-fade) var(--ease), transform var(--duration-fade) var(--ease);
+}
+
+.start-quick-btn:hover {
+  background: color-mix(in oklab, var(--panel) 84%, var(--active));
+}
+
+.start-quick-btn:active {
+  transform: scale(0.98);
 }
 
 .start-good-parts {

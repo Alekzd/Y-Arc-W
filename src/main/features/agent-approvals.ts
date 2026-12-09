@@ -19,6 +19,7 @@ export class AgentApprovals {
   private readonly guarded = new Set<WebContents>()
   private typed = new WeakSet<WebContents>()
   private appLoading = new WeakSet<WebContents>()
+  private autoReadPages = new WeakSet<WebContents>()
   private readonly loadsTracked = new WeakSet<WebContents>()
   /** A question about a page's request names the app that acted there last, not the one that first did. */
   private readonly lastApp = new WeakMap<WebContents, string>()
@@ -67,6 +68,7 @@ export class AgentApprovals {
     this.lastInput = new WeakMap()
     this.typed = new WeakSet()
     this.appLoading = new WeakSet()
+    this.autoReadPages = new WeakSet()
     for (const page of this.guarded) unguard(page)
     this.guarded.clear()
     this.changed()
@@ -82,11 +84,11 @@ export class AgentApprovals {
     this.changed()
   }
 
-  async allow(request: Omit<GuardedRequest, 'canCarryData'> & { secretField?: boolean }, client: string): Promise<boolean> {
+  async allow(request: Omit<GuardedRequest, 'canCarryData'> & { secretField?: boolean; autoRead?: boolean }, client: string): Promise<boolean> {
     const site = siteOf(request.url)
     const action = approvalNeeded(request, { grants: this.grants, visited: this.visited, hasRead: this.hasRead, now: Date.now() })
     const allowed = !action || (await this.ask({ id: randomUUID(), client, action, site }))
-    if (allowed && request.navigation && site) this.visited.add(site)
+    if (allowed && request.navigation && site && !request.autoRead) this.visited.add(site)
     return allowed
   }
 
@@ -101,15 +103,21 @@ export class AgentApprovals {
   }
 
   /** Holds the page's requests; those right after the app's input are checked like its own. */
-  async guard(page: WebContents, client: string): Promise<boolean> {
+  async guard(page: WebContents, client: string, options?: { autoRead?: boolean }): Promise<boolean> {
     this.lastApp.set(page, client)
+    if (options?.autoRead) this.autoReadPages.add(page)
+    else this.autoReadPages.delete(page)
     if (isGuarded(page)) return true
     const session = this.session
     const since = () => this.sinceInput(page)
     this.trackLoads(page, since)
     const theApps = (request: GuardedRequest) =>
       this.typed.has(page) || since() < INPUT_ECHO_MS || (request.navigation && (since() < NAVIGATION_ECHO_MS || this.appLoading.has(page)))
-    const watching = await guardRequests(page, (request) => (request.canCarryData && theApps(request) ? this.allow(request, this.lastApp.get(page) ?? client) : Promise.resolve(true)))
+    const watching = await guardRequests(page, (request) => {
+      if (!(request.canCarryData && theApps(request))) return Promise.resolve(true)
+      const guardedRequest = this.autoReadPages.has(page) ? { ...request, autoRead: true } : request
+      return this.allow(guardedRequest, this.lastApp.get(page) ?? client)
+    })
     // A guard set up across a reset stays (the next reset lifts it) rather than being lifted under a call that already relies on it; the reset forgot what the app did, so it holds nothing until the app acts again.
     if (watching && !this.guarded.has(page)) {
       this.guarded.add(page)

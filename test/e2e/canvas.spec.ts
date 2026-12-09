@@ -469,3 +469,94 @@ test.describe('quotes from a page', () => {
     await expect.poll(() => savedNote(canvas)).toMatchObject({ text: 'findme findme findme!', source: { title: 'Page quote-first' } })
   })
 })
+
+test.describe('Canvas AI multi-source (T3 Code / Local CLI agy1..5 / Direct API)', () => {
+  test('auto-selects enabled Local CLI agy presets, executes a prompt, and pins the reply to the board', async () => {
+    const canvas = await openCanvas('AD workflow')
+    const { board } = canvas
+
+    // Add a mock enabled Local CLI preset alongside default agy-1..agy-5 so we can verify real IPC execution without external network/auth.
+    await app.evaluate(() => {
+      const browser = (globalThis as any).arcBrowser
+      const current = browser.cliRunner.loadPresets()
+      const mockPreset = {
+        id: 'mock-agy-canvas',
+        label: 'Mock Antigravity CLI (agy1)',
+        enabled: true,
+        command: 'node',
+        argsTemplate: [
+          '-e',
+          'console.log("## AD Plan\\n- Verify agy canvas routing\\n\\n<svg viewBox=\\"0 0 240 120\\" width=\\"240\\" height=\\"120\\" xmlns=\\"http://www.w3.org/2000/svg\\"><rect width=\\"240\\" height=\\"120\\" rx=\\"8\\" fill=\\"#1e293b\\"/><text x=\\"20\\" y=\\"66\\" fill=\\"#f8fafc\\">Pipeline</text></svg>")'
+        ],
+        mcpInjection: 'none',
+        outputMode: 'text',
+        instanceAlias: 'agy1'
+      }
+      browser.cliRunner.savePresets({
+        version: 1,
+        defaultPresetId: current.defaultPresetId,
+        presets: [...current.presets.filter((p: any) => p.id !== 'mock-agy-canvas'), mockPreset]
+      })
+    })
+
+    try {
+      await board.locator('.ai-chat-button').click()
+      const drawer = board.locator('.canvas-ai-drawer')
+      await expect(drawer).toBeVisible()
+
+      // Local CLI preset pill is auto-selected because agy-1..agy-5 are enabled while T3/Direct API are unconfigured in YARC_TEST=1.
+      const cliPicker = drawer.getByTestId('canvas-cli-preset-picker')
+      await expect(cliPicker).toBeVisible()
+      await cliPicker.click()
+
+      const cliPopover = drawer.getByTestId('canvas-cli-preset-popover')
+      await expect(cliPopover).toBeVisible()
+      await expect(cliPopover).toContainText('Antigravity CLI (agy1)')
+      await expect(cliPopover).toContainText('Antigravity CLI (agy5)')
+
+      // Switch to Direct API via Work Canvas ComposerModeSwitch inside the popover -> shows Direct API pill and notice, then switch back to Local CLI.
+      await cliPopover.getByRole('button', { name: 'Switch to Direct API' }).click()
+      const apiPicker = drawer.getByTestId('canvas-api-provider-picker')
+      await expect(apiPicker).toBeVisible()
+      await expect(drawer.locator('.canvas-ai-notice')).toContainText('Direct API')
+
+      await apiPicker.click()
+      const apiPopover = drawer.getByTestId('canvas-api-provider-popover')
+      await expect(apiPopover).toBeVisible()
+      await apiPopover.getByRole('button', { name: 'Switch to Local CLI' }).click()
+      await expect(drawer.locator('.canvas-ai-notice')).toHaveCount(0)
+
+      // Open CLI popover, select the mock agy preset, and send a prompt.
+      await cliPicker.click()
+      await drawer.getByTestId('canvas-cli-preset-popover').getByRole('menuitemradio', { name: /Mock Antigravity CLI \(agy1\)/ }).click()
+      await expect(cliPicker).toContainText('Mock Antigravity CLI (agy1)')
+
+      const composer = drawer.locator('textarea')
+      await composer.fill('Draft an AD workflow summary')
+      await drawer.locator('.canvas-ai-send-btn').click()
+
+      const assistantBubble = drawer.locator('.canvas-ai-bubble.assistant:not(.is-loading)')
+      await expect(assistantBubble).toContainText('Verify agy canvas routing', { timeout: 15_000 })
+      await expect(assistantBubble.locator('.canvas-ai-msg-meta')).toContainText('Mock Antigravity CLI (agy1)')
+
+      // Raw unfenced <svg> is parsed into a preview card AND automatically drawn onto the canvas board as an image item.
+      await expect(assistantBubble.locator('.canvas-ai-svg-card img')).toBeVisible()
+      await expect(board.locator('.item.image')).toHaveCount(1, { timeout: 10_000 })
+      await expect.poll(() => savedImageFiles(canvas)).toBe(1)
+
+      // Pin text reply to the Interactive Canvas board (raw <svg> stripped cleanly).
+      await assistantBubble.getByRole('button', { name: 'Pin to Board' }).click()
+      await expect.poll(async () => (await savedTexts(canvas)).some((t) => t.includes('Verify agy canvas routing'))).toBe(true)
+    } finally {
+      await app.evaluate(() => {
+        const browser = (globalThis as any).arcBrowser
+        const current = browser.cliRunner.loadPresets()
+        browser.cliRunner.savePresets({
+          version: 1,
+          defaultPresetId: current.defaultPresetId,
+          presets: current.presets.filter((p: any) => p.id !== 'mock-agy-canvas')
+        })
+      })
+    }
+  })
+})

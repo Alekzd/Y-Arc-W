@@ -2,6 +2,11 @@
   backdrop-filter: blur(6px);
 }
 
+:root:not([data-platform='darwin']) .scrim.intro-scrim {
+  backdrop-filter: none;
+  background: color-mix(in oklab, var(--panel) 32%, var(--scrim));
+}
+
 /* .panel.intro: styles.css's .panel (translateX only) mustn't win whichever stylesheet loads last. */
 .panel.intro {
   top: 50%;

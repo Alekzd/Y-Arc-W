@@ -12,7 +12,9 @@ body.page-index.sea-space::before {
   display: none;
 }
 
-body.sea-space .sidebar:not(.floating) {
+body.sea-space .sidebar:not(.floating),
+body.sea-space .top-toolbar,
+body.sea-space .bookmark-bar {
   background: var(--sea-frost);
 }
 
@@ -133,6 +135,8 @@ body.sea-space .sidebar.floating {
   flex-direction: column;
   align-items: flex-start;
   gap: 6px;
+  z-index: 20;
+  pointer-events: none;
 }
 
 .sidebar-right .notices {
@@ -147,7 +151,7 @@ body.sea-space .sidebar.floating {
   max-width: 360px;
   transform: translateX(-50%);
   align-items: center;
-  z-index: 10;
+  z-index: 20;
 }
 
 .swipe-strip {
@@ -265,11 +269,12 @@ body.sea-space .sidebar.floating {
   overflow: hidden;
   text-overflow: ellipsis;
   cursor: default;
+  pointer-events: auto;
 }
 
 .findbar {
   position: fixed;
-  inset: 0;
+  inset: 16px 24px 28px 24px;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -277,6 +282,7 @@ body.sea-space .sidebar.floating {
   background: var(--panel);
   border-radius: var(--radius-xl);
   border: 1px solid var(--panel-line);
+  box-shadow: var(--shadow-md, 0 8px 24px rgb(20 10 40 / 0.16), 0 2px 6px rgb(20 10 40 / 0.1));
 }
 
 .findbar input {
@@ -444,7 +450,7 @@ select:focus {
   display: grid;
   place-items: center;
   border-radius: var(--radius-md);
-  background: color-mix(in oklab, var(--accent) 22%, rgb(255 255 255 / 0.35));
+  background: color-mix(in oklab, var(--accent) 24%, color-mix(in oklab, var(--panel) 55%, transparent));
   border: 2px solid color-mix(in oklab, var(--accent) 70%, transparent);
   box-shadow: 0 8px 30px rgb(0 0 0 / 0.18);
   backdrop-filter: blur(8px);

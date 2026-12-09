@@ -12,6 +12,7 @@ import {
 } from 'electron'
 import type { ID, LiveInfo } from '../../shared/types'
 import { originOf } from '../../shared/url'
+import { normalizeZoomFactor } from '../../shared/zoom'
 import { openExternalLink } from './external-links'
 import { userAgentFor } from './useragent'
 
@@ -137,7 +138,7 @@ export class LiveTab {
       playing: this.playing,
       canGoBack: wc.navigationHistory.canGoBack(),
       canGoForward: wc.navigationHistory.canGoForward(),
-      zoom: wc.getZoomLevel(),
+      zoom: normalizeZoomFactor(wc.getZoomFactor()),
       blocked: 0,
       shielded: false,
       barColor: this.barColor,
@@ -208,6 +209,7 @@ export class LiveTab {
       if (isMainFrame) this.host.onTabChanged(this, { url })
     })
     wc.on('audio-state-changed', () => this.host.onTabChanged(this, {}))
+    wc.on('zoom-changed', () => this.host.onTabChanged(this, {}))
     wc.on('media-started-playing', () => this.setPlaying(true))
     wc.on('media-paused', () => this.setPlaying(false))
     wc.on('did-start-navigation', (details) => {
@@ -321,21 +323,99 @@ function wirePopup(win: BrowserWindow, session: Session): void {
 /** Each data: URL is stored with its tab and sent to the UI with every update. */
 export const FAVICON_MAX = 16_000
 const IMAGE_TYPES: Record<string, string> = { ico: 'image/x-icon', png: 'image/png', svg: 'image/svg+xml', gif: 'image/gif', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp' }
+const REJECTED_FAVICON_MIMES = new Set(['text/html', 'application/xhtml+xml', 'application/json', 'text/plain', 'application/javascript', 'text/css'])
+const EXPLICIT_IMAGE_MIMES = new Set(['image/png', 'image/x-icon', 'image/vnd.microsoft.icon', 'image/jpeg', 'image/webp', 'image/gif', 'image/svg+xml'])
+const BLOCKED_METADATA_HOSTS = new Set(['169.254.169.254', '169.254.170.2', 'metadata.google.internal', 'fd00:ec2::254'])
+
+function normalizedHost(rawUrl: string): string {
+  const parsed = URL.parse(rawUrl)
+  if (!parsed) return ''
+  return parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '')
+}
+
+function isBlockedMetadataHost(rawUrl: string): boolean {
+  const host = normalizedHost(rawUrl)
+  return !host || BLOCKED_METADATA_HOSTS.has(host)
+}
+
+function isLoopbackHost(rawUrl: string): boolean {
+  const host = normalizedHost(rawUrl)
+  return host === 'localhost' || host.endsWith('.localhost') || host === '127.0.0.1' || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host) || host === '::1' || host === '0:0:0:0:0:0:0:1'
+}
+
+async function readFaviconBody(res: Response, maxBytes: number): Promise<Buffer | undefined> {
+  const declared = Number(res.headers.get('content-length'))
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    await res.body?.cancel().catch(() => {})
+    return undefined
+  }
+  if (!res.body) {
+    const body = Buffer.from(await res.arrayBuffer())
+    return body.length > 0 && body.length <= maxBytes ? body : undefined
+  }
+  const reader = res.body.getReader()
+  const chunks: Buffer[] = []
+  let total = 0
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      if (!value || !value.byteLength) continue
+      total += value.byteLength
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {})
+        return undefined
+      }
+      chunks.push(Buffer.from(value.buffer, value.byteOffset, value.byteLength))
+    }
+  } finally {
+    reader.releaseLock()
+  }
+  const body = Buffer.concat(chunks, total)
+  return body.length > 0 && body.length <= maxBytes ? body : undefined
+}
+
+function looksLikeTextOrHtmlPayload(body: Buffer): boolean {
+  const head = body.subarray(0, 256).toString('utf8').replace(/^\uFEFF/, '').trimStart().toLowerCase()
+  return head.startsWith('<!') || head.startsWith('<html') || head.startsWith('<head') || head.startsWith('<body') || head.startsWith('{')
+}
 
 /** With the tab's own session (in memory for incognito), so YARC's UI never loads anything from the network itself. */
-export async function faviconData(session: Session, url: string | undefined): Promise<string | undefined> {
+export async function faviconData(session: Session, url: string | undefined, signal?: AbortSignal): Promise<string | undefined> {
   if (!url) return undefined
   if (/^data:image\//i.test(url)) return url.length <= FAVICON_MAX * 1.4 ? url : undefined
-  if (!/^https?:/i.test(url)) return undefined
+  if (!/^https?:/i.test(url) || isBlockedMetadataHost(url)) return undefined
+  if (signal?.aborted) return undefined
   try {
-    const res = await session.fetch(url, { signal: AbortSignal.timeout(10_000) })
-    if (!res.ok) return undefined
-    let type = (res.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase()
-    // Servers often send .ico files as text/plain or application/octet-stream.
-    if (!type.startsWith('image/')) type = IMAGE_TYPES[/\.(\w+)$/.exec(new URL(url).pathname)?.[1]?.toLowerCase() ?? ''] ?? ''
-    if (!type) return undefined
-    const body = Buffer.from(await res.arrayBuffer())
-    if (!body.length || body.length > FAVICON_MAX) return undefined
+    const timeoutSignal = AbortSignal.timeout(10_000)
+    const fetchSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal
+    const res = await session.fetch(url, { signal: fetchSignal })
+    if (!res.ok) {
+      await res.body?.cancel().catch(() => {})
+      return undefined
+    }
+    const finalUrl = res.url || url
+    if (!/^https?:/i.test(finalUrl) || isBlockedMetadataHost(finalUrl) || (!isLoopbackHost(url) && isLoopbackHost(finalUrl))) {
+      await res.body?.cancel().catch(() => {})
+      return undefined
+    }
+    const rawType = (res.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase()
+    if (REJECTED_FAVICON_MIMES.has(rawType)) {
+      await res.body?.cancel().catch(() => {})
+      return undefined
+    }
+    let type = rawType
+    if (!type.startsWith('image/')) {
+      const ext = /\.(\w+)$/.exec(new URL(finalUrl).pathname)?.[1]?.toLowerCase() ?? /\.(\w+)$/.exec(new URL(url).pathname)?.[1]?.toLowerCase() ?? ''
+      type = IMAGE_TYPES[ext] ?? ''
+    }
+    if (!type) {
+      await res.body?.cancel().catch(() => {})
+      return undefined
+    }
+    const body = await readFaviconBody(res, FAVICON_MAX)
+    if (!body) return undefined
+    if (!EXPLICIT_IMAGE_MIMES.has(rawType) && looksLikeTextOrHtmlPayload(body)) return undefined
     return `data:${type};base64,${body.toString('base64')}`
   } catch {
     return undefined

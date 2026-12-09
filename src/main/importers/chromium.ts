@@ -4,8 +4,9 @@ import { copyFile, mkdtemp, rm } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import type { ImportedVisit } from '../core/history'
-import type { PinnedFolder, PinnedNode } from '../../shared/types'
+import type { ImportedVisit } from '../core/history.ts'
+import { mergeBookmarkNodes, normalizeBookmarkUrl, type BookmarkNode as ProfileBookmarkNode } from '../../shared/bookmarks.ts'
+import type { PinnedFolder, PinnedNode } from '../../shared/types.ts'
 
 export interface ChromiumBrowser {
   name: string
@@ -204,16 +205,22 @@ function convertBookmarks(nodes: BookmarkNode[] | undefined, now: number, depth 
   return out
 }
 
-export function readBookmarks(profileDir: string, now = Date.now()): PinnedNode[] {
-  const out: PinnedNode[] = []
+function readBookmarkRoots(profileDir: string): Record<string, BookmarkNode>[] {
+  const out: Record<string, BookmarkNode>[] = []
   for (const file of ['Bookmarks', 'AccountBookmarks']) {
-    let roots: Record<string, BookmarkNode> | undefined
     try {
-      roots = JSON.parse(readFileSync(join(profileDir, file), 'utf8'))?.roots
+      const roots = JSON.parse(readFileSync(join(profileDir, file), 'utf8'))?.roots
+      if (roots && typeof roots === 'object') out.push(roots)
     } catch {
       continue
     }
-    if (!roots || typeof roots !== 'object') continue
+  }
+  return out
+}
+
+export function readBookmarks(profileDir: string, now = Date.now()): PinnedNode[] {
+  const out: PinnedNode[] = []
+  for (const roots of readBookmarkRoots(profileDir)) {
     out.push(...convertBookmarks(roots.bookmark_bar?.children, now))
     for (const [key, fallback] of [['other', 'Other bookmarks'], ['synced', 'Mobile bookmarks']] as const) {
       const children = convertBookmarks(roots[key]?.children, now)
@@ -221,6 +228,58 @@ export function readBookmarks(profileDir: string, now = Date.now()): PinnedNode[
     }
   }
   return out
+}
+
+export interface ImportedProfileBookmarks {
+  bar: ProfileBookmarkNode[]
+  other: ProfileBookmarkNode[]
+}
+
+function convertProfileBookmarks(nodes: BookmarkNode[] | undefined, depth = 0): ProfileBookmarkNode[] {
+  if (!Array.isArray(nodes) || depth > 32) return []
+  const out: ProfileBookmarkNode[] = []
+  for (const n of nodes) {
+    if (n?.type === 'folder') {
+      const children = convertProfileBookmarks(n.children, depth + 1)
+      out.push({
+        kind: 'folder',
+        id: randomUUID(),
+        title: (typeof n.name === 'string' && n.name.trim()) || 'Untitled folder',
+        children
+      })
+    } else if (n?.type === 'url' && typeof n.url === 'string') {
+      const url = normalizeBookmarkUrl(n.url)
+      if (!url) continue
+      out.push({
+        kind: 'link',
+        id: randomUUID(),
+        title: (typeof n.name === 'string' && n.name.trim()) || url,
+        url
+      })
+    }
+  }
+  return out
+}
+
+export function readProfileBookmarks(profileDir: string): ImportedProfileBookmarks {
+  const bar: ProfileBookmarkNode[] = []
+  const other: ProfileBookmarkNode[] = []
+  for (const roots of readBookmarkRoots(profileDir)) {
+    mergeBookmarkNodes(bar, convertProfileBookmarks(roots.bookmark_bar?.children))
+    mergeBookmarkNodes(other, convertProfileBookmarks(roots.other?.children))
+    const synced = convertProfileBookmarks(roots.synced?.children)
+    if (synced.length) {
+      mergeBookmarkNodes(other, [
+        {
+          kind: 'folder',
+          id: randomUUID(),
+          title: roots.synced?.name?.trim() || 'Mobile bookmarks',
+          children: synced
+        }
+      ])
+    }
+  }
+  return { bar, other }
 }
 
 export function countTabs(nodes: PinnedNode[]): number {

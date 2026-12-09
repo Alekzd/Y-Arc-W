@@ -234,7 +234,7 @@
   height: 26px;
 }
 
-.bend-stepper span {
+.bend-stepper :is(span, output) {
   width: 40px;
   text-align: center;
   font-variant-numeric: tabular-nums;

@@ -1,3 +1,4 @@
+import { paneIds } from './split.ts'
 import type { ID, PersistedState, PinnedCanvas, PinnedFolder, PinnedNode, Space, TabItem } from './types'
 
 export type ItemLocation =
@@ -57,6 +58,25 @@ export function spaceCanvases(space: Space): PinnedCanvas[] {
   return out
 }
 
+/** Moves a pure canvas inside `space` to `toIndex` among `spaceCanvases(space)`, extracting it from any legacy folder to root `space.pinned`. */
+export function reorderSpaceCanvas(space: Space, canvasId: ID, toIndex: number): boolean {
+  const hit = findInPinned(space.pinned, canvasId)
+  const node = hit?.list[hit.index]
+  if (!hit || node?.kind !== 'canvas') return false
+  const canvases = spaceCanvases(space)
+  const fromCanvasIndex = canvases.findIndex((canvas) => canvas.id === canvasId)
+  if (fromCanvasIndex < 0) return false
+  let targetCanvasIndex = Math.max(0, Math.min(toIndex, canvases.length))
+  if (fromCanvasIndex < targetCanvasIndex) targetCanvasIndex -= 1
+  hit.list.splice(hit.index, 1)
+  const remainingCanvases = spaceCanvases(space)
+  const anchor = remainingCanvases[targetCanvasIndex]
+  const anchorRootIndex = anchor ? space.pinned.findIndex((item) => item.id === anchor.id) : -1
+  if (anchorRootIndex >= 0) space.pinned.splice(anchorRootIndex, 0, node)
+  else space.pinned.push(node)
+  return true
+}
+
 export function findFolder(space: Space, id: ID): PinnedFolder | undefined {
   const hit = findInPinned(space.pinned, id)
   const node = hit?.list[hit.index]
@@ -90,6 +110,29 @@ export function profileOfItem(state: PersistedState, id: ID): ID | undefined {
 export function containsNode(node: PinnedNode, id: ID): boolean {
   if (node.id === id) return true
   return node.kind === 'folder' && node.children.some((c) => containsNode(c, id))
+}
+
+/** Tab IDs currently visible in the viewport: the active tab plus any panes sharing its active split. */
+export function activeVisibleTabIds(space: Pick<Space, 'activeItemId' | 'splits'>): Set<ID> {
+  const ids = new Set<ID>()
+  if (!space.activeItemId) return ids
+  ids.add(space.activeItemId)
+  for (const split of space.splits) {
+    const panes = paneIds(split.root)
+    if (panes.includes(space.activeItemId)) {
+      for (const id of panes) ids.add(id)
+    }
+  }
+  return ids
+}
+
+export function hasActiveTabInNodes(nodes: PinnedNode[], activeIds: ReadonlySet<ID>): boolean {
+  if (activeIds.size === 0) return false
+  for (const node of nodes) {
+    if (node.kind === 'tab' && activeIds.has(node.id)) return true
+    if (node.kind === 'folder' && hasActiveTabInNodes(node.children, activeIds)) return true
+  }
+  return false
 }
 
 export function isAwayFromSaved(item: TabItem, currentUrl?: string): boolean {

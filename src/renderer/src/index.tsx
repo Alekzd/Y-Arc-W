@@ -1,38 +1,60 @@
 import { useEffect, useRef, useState } from 'react'
-import { appearanceOf } from '../../shared/sea'
 import { createRoot } from 'react-dom/client'
 import { devtoolsWidthWithin } from '../../shared/devtools-layout'
 import { dividers, dragBorder, SPLIT_GAP, type Divider } from '../../shared/split'
 import { findItem } from '../../shared/tree'
+import { applyChromeMods } from '../../shared/ipc-types'
 import type { SwipeHint } from '../../shared/ipc'
 import type { AppState, Rect } from '../../shared/types'
-import { activeSpace, arc, cx, dispatch, displayHost, isMac, useAppState, useSpaceTheme, useToast } from './api'
+import { activeSpace, arc, cx, dispatch, displayHost, isMac, useAppState, useChromeTheme, useToast } from './api'
+import { BookmarkBar } from './BookmarkBar'
 import { Icon } from './icons'
 import { Sea } from './sea/Sea'
 import { Sidebar } from './Sidebar'
 import { StartSurface } from './StartSurface'
+import { TopToolbar } from './TopToolbar'
 import './styles.css'
+import './top-chrome.css'
+import './chrome-mods.css'
 
 if (isMac) document.body.classList.add('vibrant')
 
 function App() {
   const state = useAppState()
-  const space = state ? activeSpace(state) : undefined
-  useSpaceTheme(space, space && appearanceOf(space))
+  const { space, charcoal } = useChromeTheme(state)
   const toast = useToast()
+
+  useEffect(() => {
+    applyChromeMods(state?.settings.enabledChromeMods)
+  }, [state?.settings.enabledChromeMods])
+
   if (!state || !space) return null
   const s = state.settings
   const hidden = !s.sidebarVisible
   const fullscreenPage = state.layout.views.length === 1 && state.layout.content.x === 0 && state.layout.content.y === 0
+  const topToolbarAutoHidden = state.topToolbarRevealed !== undefined
+  const showTopToolbar = !!s.topToolbar && !fullscreenPage
+  const showBookmarkBar = !!s.bookmarkBar && !fullscreenPage && !topToolbarAutoHidden
 
   return (
-    <div className={cx(isMac ? 'mac' : 'win', hidden && 'sidebar-hidden', s.sidebarRight && 'sidebar-right', state.fullscreen && 'fullscreen')} style={{ height: '100%' }}>
-      {space.background === 'sea' ? <Sea time="sunrise" moving={state.seaMoving} water={space.color} sky={space.color2} /> : null}
+    <div
+      className={cx(
+        isMac ? 'mac' : 'win',
+        hidden && 'sidebar-hidden',
+        s.sidebarRight && 'sidebar-right',
+        state.fullscreen && 'fullscreen',
+        showTopToolbar && 'has-top-toolbar',
+        state.tabDrag && 'tab-dragging'
+      )}
+      style={{ height: '100%' }}
+    >
+      {!charcoal && space.background === 'sea' ? <Sea time="sunrise" phase={space.seaPhase} moving={state.seaMoving} water={space.color} sky={space.color2} /> : null}
       {!hidden && !fullscreenPage ? <Sidebar state={state} /> : null}
-      {!isMac && !state.fullscreen && !fullscreenPage ? <CaptionStrip state={state} /> : null}
+      {showTopToolbar ? <TopToolbar state={state} /> : !isMac && !state.fullscreen && !fullscreenPage ? <CaptionStrip state={state} /> : null}
+      {showBookmarkBar ? <BookmarkBar state={state} /> : null}
       {hidden ? (
         <>
-          {isMac ? <div className="drag-strip" /> : null}
+          {isMac && !showTopToolbar ? <div className="drag-strip" /> : null}
           <div
             className="peek-strip"
             style={s.sidebarRight ? { right: 0 } : { left: 0 }}
@@ -120,7 +142,7 @@ function PaneBar({ state, view, active }: { state: AppState; view: PaneView; act
       {/* Shows in the page's rounded corners, so bar and page read as one card. */}
       <div className="pane-card" style={{ left: bar.x, top: bar.y, width: bar.width, height: bar.height + view.rect.height, background: color }} />
       <div
-        className={cx('pane-bar', active && 'active', isDarkRgb(color) && 'dark')}
+        className={cx('pane-bar', active && 'active', color && (isDarkRgb(color) ? 'dark' : 'sampled-light'))}
         style={{ left: bar.x, top: bar.y, width: bar.width, height: bar.height, background: color }}
         onMouseDown={focus}
       >
@@ -193,6 +215,7 @@ function ContentDecor({ state }: { state: AppState }) {
   const { content, views, splitId } = state.layout
   const space = activeSpace(state)
   const drag = useRef<{ splitId: string; divider: Divider; start: number } | undefined>(undefined)
+  const workDrag = useRef<{ canvasId: string } | undefined>(undefined)
   const stills = useStills()
 
   if (views.length === 0) return <StartSurface state={state} rect={content} />
@@ -211,15 +234,17 @@ function ContentDecor({ state }: { state: AppState }) {
       </button>
     ))
   const split = splitId ? space.splits.find((sp) => sp.id === splitId) : undefined
-  if (!split || views.length < 2)
+  const panes = views.filter((v): v is PaneView => !!v.bar)
+  const isWorkSplit = !split && !!splitId && views.length >= 2 && (state.workCanvases ?? []).some((canvas) => canvas.id === splitId)
+  if ((!split && panes.length === 0 && !isWorkSplit) || views.length < 2)
     return (
       <>
         {blanks}
         {elsewhere}
       </>
     )
-  const panes = views.filter((v): v is PaneView => !!v.bar)
   const active = panes.find((v) => v.id === space.activeItemId)
+  const workFocusPane = isWorkSplit && !active ? views.find((v) => v.id === space.activeItemId) : undefined
   const along = (d: Divider, e: { clientX: number; clientY: number }) => (d.dir === 'row' ? e.clientX : e.clientY)
 
   return (
@@ -234,30 +259,61 @@ function ContentDecor({ state }: { state: AppState }) {
           className="focus-ring"
           style={{ left: active.bar.x - 3, top: active.bar.y - 3, width: active.bar.width + 6, height: active.bar.height + active.rect.height + 6 }}
         />
+      ) : workFocusPane ? (
+        <div
+          className="focus-ring"
+          style={{ left: workFocusPane.rect.x - 3, top: workFocusPane.rect.y - 3, width: workFocusPane.rect.width + 6, height: workFocusPane.rect.height + 6 }}
+        />
       ) : null}
-      {dividers(split.root, content).map((d) => {
-        const grabArea = d.dir === 'row' ? { ...d.rect, x: d.rect.x - 2, width: d.rect.width + 4 } : { ...d.rect, y: d.rect.y - 2, height: d.rect.height + 4 }
-        return (
-          <div
-            key={`${d.path.join('.')}-${d.index}`}
-            className={`split-handle ${d.dir}`}
-            style={{ left: grabArea.x, top: grabArea.y, width: grabArea.width, height: grabArea.height }}
-            onPointerDown={(e) => {
-              e.currentTarget.setPointerCapture(e.pointerId)
-              drag.current = { splitId: split.id, divider: d, start: along(d, e) }
-            }}
-            onPointerMove={(e) => {
-              const g = drag.current
-              if (!g) return
-              const length = g.divider.dir === 'row' ? g.divider.group.width : g.divider.group.height
-              const sizes = dragBorder(g.divider.sizes, g.divider.index, along(g.divider, e) - g.start, length)
-              dispatch({ type: 'resizeSplit', splitId: g.splitId, path: g.divider.path, sizes })
-            }}
-            onPointerUp={() => (drag.current = undefined)}
-            onDoubleClick={() => dispatch({ type: 'resizeSplit', splitId: split.id, path: d.path, sizes: d.sizes.map(() => 1) })}
-          />
-        )
-      })}
+      {split
+        ? dividers(split.root, content).map((d) => {
+            const grabArea = d.dir === 'row' ? { ...d.rect, x: d.rect.x - 2, width: d.rect.width + 4 } : { ...d.rect, y: d.rect.y - 2, height: d.rect.height + 4 }
+            return (
+              <div
+                key={`${d.path.join('.')}-${d.index}`}
+                className={`split-handle ${d.dir}`}
+                style={{ left: grabArea.x, top: grabArea.y, width: grabArea.width, height: grabArea.height }}
+                onPointerDown={(e) => {
+                  e.currentTarget.setPointerCapture(e.pointerId)
+                  drag.current = { splitId: split.id, divider: d, start: along(d, e) }
+                }}
+                onPointerMove={(e) => {
+                  const g = drag.current
+                  if (!g) return
+                  const length = g.divider.dir === 'row' ? g.divider.group.width : g.divider.group.height
+                  const sizes = dragBorder(g.divider.sizes, g.divider.index, along(g.divider, e) - g.start, length)
+                  dispatch({ type: 'resizeSplit', splitId: g.splitId, path: g.divider.path, sizes })
+                }}
+                onPointerUp={() => (drag.current = undefined)}
+                onPointerCancel={() => (drag.current = undefined)}
+                onLostPointerCapture={() => (drag.current = undefined)}
+                onDoubleClick={() => dispatch({ type: 'resizeSplit', splitId: split.id, path: d.path, sizes: d.sizes.map(() => 1) })}
+              />
+            )
+          })
+        : isWorkSplit && views.length >= 2 && splitId
+          ? (
+              <div
+                className="split-handle row"
+                data-testid="work-split-handle"
+                style={{ left: views[0].rect.x + views[0].rect.width, top: content.y, width: SPLIT_GAP, height: content.height }}
+                onPointerDown={(e) => {
+                  e.currentTarget.setPointerCapture(e.pointerId)
+                  workDrag.current = { canvasId: splitId }
+                }}
+                onPointerMove={(e) => {
+                  const activeDrag = workDrag.current
+                  if (!activeDrag) return
+                  const ratio = Math.min(0.75, Math.max(0.25, (e.clientX - content.x) / Math.max(1, content.width)))
+                  dispatch({ type: 'workResizeSplit', canvasId: activeDrag.canvasId, ratio })
+                }}
+                onPointerUp={() => (workDrag.current = undefined)}
+                onPointerCancel={() => (workDrag.current = undefined)}
+                onLostPointerCapture={() => (workDrag.current = undefined)}
+                onDoubleClick={() => dispatch({ type: 'workResizeSplit', canvasId: splitId, ratio: 0.5 })}
+              />
+            )
+          : null}
     </>
   )
 }

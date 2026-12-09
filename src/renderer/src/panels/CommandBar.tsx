@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { WORTH_KNOWING } from '../../../shared/get-started'
 import type { CommandId } from '../../../shared/keymap'
-import { matchSiteSearch, siteSearchUrl, type SiteSearch } from '../../../shared/site-search'
+import { matchSiteSearch, siteSearchOrigin, siteSearchUrl, type SiteSearch } from '../../../shared/site-search'
 import type { AppState, OverlayMode, SearchResult } from '../../../shared/types'
 import { arc, cx, dispatch, displayHost, shortcutLabel } from '../api'
 import { Favicon, Icon, type IconName } from '../icons'
@@ -20,7 +20,8 @@ const KIND_ICON: Partial<Record<SearchResult['kind'], IconName>> = {
   command: 'command',
   url: 'globe',
   archive: 'archive',
-  canvas: 'canvas'
+  canvas: 'canvas',
+  work: 'work'
 }
 
 const isTabResult = (result: SearchResult) => result.kind === 'tab' || result.kind === 'pinned' || result.kind === 'favorite'
@@ -33,6 +34,7 @@ export function CommandBar({ state, mode, close }: { state: AppState; mode: Extr
   const [suffix, setSuffix] = useState('')
   const [site, setSite] = useState<{ site: SiteSearch; backspaceRestores: string }>()
   const typing = useRef(false)
+  const prevResultsLen = useRef(0)
   const input = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
   const target = mode.target ?? 'tab'
@@ -70,7 +72,7 @@ export function CommandBar({ state, mode, close }: { state: AppState; mode: Extr
     return [...local, ...extra].slice(0, MAX_RESULTS + suggested)
   }, [local, suggestions, site, query])
 
-  const tabSite = site ? undefined : matchSiteSearch(query)
+  const tabSite = site ? undefined : matchSiteSearch(query, state.settings.customSiteSearches)
 
   useEffect(() => {
     const top = results[0]
@@ -83,13 +85,24 @@ export function CommandBar({ state, mode, close }: { state: AppState; mode: Extr
     if (suffix) input.current?.setSelectionRange(query.length, query.length + suffix.length)
   }, [suffix, query])
 
+  const activeSel = results.length > 0 ? Math.max(0, Math.min(sel, results.length - 1)) : 0
+
+  useEffect(() => {
+    if (results.length === 0 || prevResultsLen.current === 0) {
+      setSel(0)
+    } else {
+      setSel((selected) => Math.max(0, Math.min(results.length - 1, selected)))
+    }
+    prevResultsLen.current = results.length
+  }, [results.length])
+
   useEffect(() => {
     listRef.current?.querySelector('.result.sel')?.scrollIntoView({ block: 'nearest' })
-  }, [sel])
+  }, [activeSel])
 
   const run = (result: SearchResult | undefined, alt = false) => {
     if (!result) {
-      const url = site ? `https://${site.site.keyword}` : query.trim() ? query : ''
+      const url = site ? siteSearchOrigin(site.site) : query.trim() ? query : ''
       if (url) dispatch({ type: 'open', url, where: target, splitAt: mode.splitAt })
       return
     }
@@ -105,7 +118,7 @@ export function CommandBar({ state, mode, close }: { state: AppState; mode: Extr
       } else dispatch({ type: 'command', id: result.target })
       return
     }
-    if (result.kind === 'canvas' && result.target) {
+    if ((result.kind === 'canvas' || result.kind === 'work') && result.target) {
       close()
       dispatch({ type: 'activate', id: result.target })
       return
@@ -126,7 +139,7 @@ export function CommandBar({ state, mode, close }: { state: AppState; mode: Extr
         <Icon name="search" size={18} />
         {site ? (
           <span className="site-chip">
-            <Favicon url={`https://${site.site.keyword}`} favicon={site.site.favicon} />
+            <Favicon url={siteSearchOrigin(site.site)} favicon={site.site.favicon} />
             {site.site.name}
           </span>
         ) : null}
@@ -155,7 +168,7 @@ export function CommandBar({ state, mode, close }: { state: AppState; mode: Extr
               event.preventDefault()
             } else if (event.key === 'Tab') {
               event.preventDefault()
-              if (results.length) setSel((selected) => (selected + (event.shiftKey ? -1 : 1) + results.length) % results.length)
+              if (results.length) setSel((selected) => (Math.max(0, selected) + (event.shiftKey ? -1 : 1) + results.length) % results.length)
             } else if (event.key === 'Backspace' && site && !query) {
               event.preventDefault()
               typing.current = false
@@ -167,13 +180,13 @@ export function CommandBar({ state, mode, close }: { state: AppState; mode: Extr
               setSuffix('')
             } else if (event.key === 'ArrowDown') {
               event.preventDefault()
-              setSel((selected) => Math.min(results.length - 1, selected + 1))
+              if (results.length > 0) setSel((selected) => Math.min(results.length - 1, Math.max(0, selected) + 1))
             } else if (event.key === 'ArrowUp') {
               event.preventDefault()
               setSel((selected) => Math.max(0, selected - 1))
             } else if (event.key === 'Enter') {
               event.preventDefault()
-              run(results[sel], event.shiftKey)
+              run(results[activeSel], event.shiftKey)
             }
           }}
         />
@@ -189,7 +202,7 @@ export function CommandBar({ state, mode, close }: { state: AppState; mode: Extr
           {results.map((result, index) => (
             <Fragment key={result.id}>
               {result.section && result.section !== results[index - 1]?.section ? <h2 className="section">{result.section}</h2> : null}
-              <ResultRow result={result} selected={index === sel} activeSpaceId={state.activeSpaceId} onHover={() => setSel(index)} onClick={(event) => run(result, event.shiftKey)} />
+              <ResultRow result={result} selected={index === activeSel} activeSpaceId={state.activeSpaceId} onHover={() => setSel(index)} onClick={(event) => run(result, event.shiftKey)} />
             </Fragment>
           ))}
         </div>
@@ -221,6 +234,7 @@ function hintFor(result: SearchResult, activeSpaceId: string) {
   if (isTabResult(result)) return result.spaceId && result.spaceId !== activeSpaceId ? 'Switch to Space & Tab' : 'Switch to Tab'
   if (result.kind === 'command' && result.target && !result.target.startsWith('space:')) return shortcutLabel(result.target as CommandId)
   if (result.kind === 'canvas') return result.spaceId && result.spaceId !== activeSpaceId ? 'Switch to Space & Canvas' : 'Open Canvas'
+  if (result.kind === 'work') return result.spaceId && result.spaceId !== activeSpaceId ? 'Switch to Space & Work' : 'Open Work Canvas'
   if (result.kind === 'archive') return 'Restore'
   return ''
 }

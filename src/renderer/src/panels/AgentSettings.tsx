@@ -2,6 +2,7 @@ import { AGENT_LEVELS } from '../../../shared/agent'
 import type { AppState, Space } from '../../../shared/types'
 import { dispatch } from '../api'
 import { Icon } from '../icons'
+import { ProviderSetupContent } from '../work/ProviderSetupModal'
 import { Group, patch, Row, ToggleRow } from './settings-controls'
 
 const AGENT_RISKS = [
@@ -31,7 +32,7 @@ export function AgentSettings({ state }: { state: AppState }) {
         </ul>
       </div>
       <Group>
-        <ToggleRow title="Let AI apps use YARC" hint="Turns itself off when YARC quits, so it's on only while you want it. Nothing listens while it's off." checked={settings.agentControl} onChange={(on) => patch({ agentControl: on })} />
+        <ToggleRow title="Let AI apps use YARC" hint="Stays enabled across restarts until you turn it off or click Stop. Listens on 127.0.0.1 only." checked={settings.agentControl} onChange={(on) => patch({ agentControl: on })} />
         {settings.agentControl && (
           <>
             <Row title="Connect" hint={connect?.error ?? `Copies the command that adds YARC to Claude Code. Other apps take ${connect?.address ?? 'the same address'} with the same Authorization header.`}>
@@ -67,6 +68,11 @@ export function AgentSettings({ state }: { state: AppState }) {
         a site, go to a new site after reading your pages, or type into a password or card field. An app that may act can use every site this space’s
         profile is signed in to. Favorites are never shared; history only for a profile whose every space is shared.
       </p>
+      <Group title="Work Canvas AI Providers">
+        <div className="set-provider-setup" data-testid="settings-work-providers">
+          <ProviderSetupContent variant="embedded" />
+        </div>
+      </Group>
     </>
   )
 }

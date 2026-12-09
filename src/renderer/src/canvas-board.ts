@@ -14,7 +14,9 @@ export const titleOf = (items: BoardItem[]) => items.find((item): item is TextIt
 export const hasColor = (item: BoardItem): item is Extract<BoardItem, { color: Color }> => 'color' in item
 export const keepsShape = (item: BoardItem) => item.kind === 'capture' || item.kind === 'image'
 export const isBlankText = (item: BoardItem) => item.kind === 'text' && !item.text.trim()
-export const isTyping = (target: EventTarget | null) => target instanceof HTMLElement && (target.isContentEditable || target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')
+export const isTyping = (target: EventTarget | null) =>
+  target instanceof HTMLElement &&
+  (target.isContentEditable || target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')
 export const copyOf = (item: BoardItem, shift: Point): BoardItem =>
   item.kind === 'text' ? { ...item, id: newId(), x: item.x + shift.x, y: item.y + shift.y, title: false } : { ...item, id: newId(), x: item.x + shift.x, y: item.y + shift.y }
 const clampZoom = (zoom: number) => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoom))

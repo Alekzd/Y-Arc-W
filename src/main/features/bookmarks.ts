@@ -1,0 +1,531 @@
+import { clipboard, Menu, type MenuItemConstructorOptions, type Session } from 'electron'
+import {
+  TOP_TOOLBAR_HEIGHT,
+  findBookmark,
+  findBookmarkByUrl,
+  insertBookmark,
+  moveBookmark,
+  normalizeBookmarkUrl,
+  removeBookmark,
+  topChromeHeight,
+  updateBookmark,
+  type BookmarkFolder,
+  type BookmarkLink,
+  type BookmarkNode,
+  type BookmarkSection
+} from '../../shared/bookmarks'
+import { findItem, profileOfItem, walkPinned } from '../../shared/tree'
+import { originOf } from '../../shared/url'
+import type { ID, Rect } from '../../shared/types'
+import type { Browser } from '../browser'
+import { newId } from '../core/store'
+import { faviconData } from '../core/tab'
+import { liveSource } from '../net/outbound'
+
+const FAVICON_BACKFILL_CONCURRENCY = 4
+const FAVICON_FETCH_TIMEOUT_MS = 4000
+const FAVICON_HTML_MAX_BYTES = 64 * 1024
+const ORIGIN_CACHE_MAX = 500
+const BLOCKED_METADATA_HOSTS = new Set(['169.254.169.254', '169.254.170.2', 'metadata.google.internal', 'fd00:ec2::254'])
+
+function isHttpUrl(raw: string): boolean {
+  const protocol = URL.parse(raw)?.protocol
+  return protocol === 'http:' || protocol === 'https:'
+}
+
+function normalizedHost(raw: string): string {
+  const parsed = URL.parse(raw)
+  if (!parsed) return ''
+  return parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '')
+}
+
+function isBlockedMetadataHost(raw: string): boolean {
+  const host = normalizedHost(raw)
+  return !host || BLOCKED_METADATA_HOSTS.has(host)
+}
+
+function isLoopbackHost(raw: string): boolean {
+  const host = normalizedHost(raw)
+  return host === 'localhost' || host.endsWith('.localhost') || host === '127.0.0.1' || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host) || host === '::1' || host === '0:0:0:0:0:0:0:1'
+}
+
+function isAllowedRemoteUrl(raw: string): boolean {
+  return isHttpUrl(raw) && !isBlockedMetadataHost(raw)
+}
+
+function readAttr(tag: string, name: string): string | undefined {
+  const re = new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'=<>` + '`' + `]+))`, 'i')
+  const match = re.exec(tag)
+  const raw = match?.[1] ?? match?.[2] ?? match?.[3]
+  return raw?.replaceAll('&amp;', '&').trim()
+}
+
+function extractIconLinks(html: string, baseUrl: string): string[] {
+  const primary: string[] = []
+  const fallback: string[] = []
+  const seen = new Set<string>()
+  const linkRe = /<link\b[^>]*>/gi
+  let match: RegExpExecArray | null
+  while ((match = linkRe.exec(html)) !== null) {
+    const tag = match[0]
+    const relRaw = readAttr(tag, 'rel')
+    const hrefRaw = readAttr(tag, 'href')
+    if (!relRaw || !hrefRaw) continue
+    const tokens = relRaw.toLowerCase().split(/\s+/).filter(Boolean)
+    const isIcon = tokens.includes('icon')
+    const isAppleTouch = tokens.includes('apple-touch-icon') || tokens.includes('apple-touch-icon-precomposed')
+    if (!isIcon && !isAppleTouch) continue
+    const resolved = URL.parse(hrefRaw, baseUrl)
+    if (!resolved || (resolved.protocol !== 'http:' && resolved.protocol !== 'https:')) continue
+    if (seen.has(resolved.href)) continue
+    seen.add(resolved.href)
+    if (isIcon) primary.push(resolved.href)
+    else fallback.push(resolved.href)
+  }
+  return [...primary, ...fallback]
+}
+
+function collectFolderLinks(nodes: BookmarkNode[]): BookmarkLink[] {
+  const links: BookmarkLink[] = []
+  for (const node of nodes) {
+    if (node.kind === 'link') links.push(node)
+    else links.push(...collectFolderLinks(node.children))
+  }
+  return links
+}
+
+export class Bookmarks {
+  private readonly originCache = new Map<string, string | null>()
+  private readonly inFlight = new Set<ID>()
+
+  constructor(private browser: Browser) {}
+
+  private cacheKey(profileId: ID, origin: string): string {
+    return `${profileId}\0${origin}`
+  }
+
+  private setOriginCache(profileId: ID, origin: string, favicon: string | null): void {
+    const key = this.cacheKey(profileId, origin)
+    if (this.originCache.has(key)) {
+      this.originCache.delete(key)
+    } else if (this.originCache.size >= ORIGIN_CACHE_MAX) {
+      const oldest = this.originCache.keys().next().value
+      if (oldest !== undefined) this.originCache.delete(oldest)
+    }
+    this.originCache.set(key, favicon)
+  }
+
+  updateFaviconForUrl(profileId: ID, pageUrl: string, favicon: string): boolean {
+    if (!favicon) return false
+    const cleanUrl = normalizeBookmarkUrl(pageUrl)
+    if (!cleanUrl) return false
+    const profile = this.browser.store.profile(profileId)
+    if (!profile) return false
+    const pageOrigin = originOf(cleanUrl)
+    if (pageOrigin) this.setOriginCache(profileId, pageOrigin, favicon)
+    let changed = false
+
+    const walk = (nodes: BookmarkNode[] | undefined): void => {
+      if (!nodes) return
+      for (const node of nodes) {
+        if (node.kind === 'folder') {
+          walk(node.children)
+          continue
+        }
+        const nodeUrl = normalizeBookmarkUrl(node.url)
+        if (!nodeUrl) continue
+        const exactMatch = nodeUrl === cleanUrl
+        const originMatch = !node.favicon && pageOrigin !== '' && originOf(nodeUrl) === pageOrigin
+        if ((exactMatch || originMatch) && node.favicon !== favicon) {
+          node.favicon = favicon
+          changed = true
+        }
+      }
+    }
+
+    walk(profile.bookmarks)
+    walk(profile.otherBookmarks)
+    return changed
+  }
+
+  hasMissingFavicons(profileId: ID): boolean {
+    const targets = this.collectFaviconTargets(profileId, false)
+    return targets.some((target) => !this.originCache.has(this.cacheKey(profileId, target.origin)))
+  }
+
+  async backfillFavicons(profileId: ID, force = false): Promise<number> {
+    if (this.browser.incognito || this.inFlight.has(profileId)) return 0
+    const profile = this.browser.store.profile(profileId)
+    if (!profile) return 0
+    this.inFlight.add(profileId)
+    try {
+      const targets = this.collectFaviconTargets(profileId, force)
+      if (!targets.length) return 0
+
+      const byOrigin = new Map<string, { sampleUrl: string; nodes: { favicon?: string }[] }>()
+      for (const target of targets) {
+        const group = byOrigin.get(target.origin)
+        if (group) group.nodes.push(target.node)
+        else byOrigin.set(target.origin, { sampleUrl: target.url, nodes: [target.node] })
+      }
+
+      const resolvedByOrigin = new Map<string, string | null>()
+      const pendingOrigins: { origin: string; sampleUrl: string }[] = []
+
+      for (const [origin, group] of byOrigin) {
+        const key = this.cacheKey(profileId, origin)
+        if (!force && this.originCache.has(key)) {
+          resolvedByOrigin.set(origin, this.originCache.get(key) ?? null)
+        } else {
+          pendingOrigins.push({ origin, sampleUrl: group.sampleUrl })
+        }
+      }
+
+      if (pendingOrigins.length > 0) {
+        const session = this.browser.profiles.get(profileId).session
+        let nextIndex = 0
+        const worker = async (): Promise<void> => {
+          while (nextIndex < pendingOrigins.length) {
+            const current = pendingOrigins[nextIndex++]
+            if (!current) break
+            const icon = await this.fetchOriginFavicon(session, current.origin, current.sampleUrl)
+            const cached = icon ?? null
+            this.setOriginCache(profileId, current.origin, cached)
+            resolvedByOrigin.set(current.origin, cached)
+          }
+        }
+        await Promise.all(
+          Array.from({ length: Math.min(FAVICON_BACKFILL_CONCURRENCY, pendingOrigins.length) }, () => worker())
+        )
+      }
+
+      let updated = 0
+      for (const [origin, group] of byOrigin) {
+        const icon = resolvedByOrigin.get(origin)
+        if (!icon) continue
+        for (const node of group.nodes) {
+          if (node.favicon !== icon) {
+            node.favicon = icon
+            updated++
+          }
+        }
+      }
+
+      if (updated > 0) {
+        this.browser.changed()
+      }
+      return updated
+    } finally {
+      this.inFlight.delete(profileId)
+    }
+  }
+
+  private collectFaviconTargets(profileId: ID, force: boolean): { node: { favicon?: string }; url: string; origin: string }[] {
+    const profile = this.browser.store.profile(profileId)
+    if (!profile) return []
+    const targets: { node: { favicon?: string }; url: string; origin: string }[] = []
+
+    const maybeAdd = (node: { favicon?: string }, rawUrl: string | undefined): void => {
+      if (!force && node.favicon) return
+      if (!rawUrl) return
+      const url = normalizeBookmarkUrl(rawUrl)
+      if (!url || !isAllowedRemoteUrl(url)) return
+      const origin = originOf(url)
+      if (!origin || !isAllowedRemoteUrl(origin)) return
+      targets.push({ node, url, origin })
+    }
+
+    const walkBookmarks = (nodes: BookmarkNode[] | undefined): void => {
+      if (!nodes) return
+      for (const node of nodes) {
+        if (node.kind === 'link') maybeAdd(node, node.url)
+        else walkBookmarks(node.children)
+      }
+    }
+
+    walkBookmarks(profile.bookmarks)
+    walkBookmarks(profile.otherBookmarks)
+    for (const fav of profile.favorites) {
+      maybeAdd(fav, fav.url || fav.savedUrl)
+    }
+    for (const space of this.browser.state.spaces) {
+      if (space.profileId !== profileId) continue
+      for (const node of walkPinned(space.pinned)) {
+        if (node.kind === 'tab') maybeAdd(node, node.url || node.savedUrl)
+      }
+    }
+    return targets
+  }
+
+  private async fetchOriginFavicon(session: Session, origin: string, pageUrl: string): Promise<string | undefined> {
+    if (!isAllowedRemoteUrl(origin) || !isAllowedRemoteUrl(pageUrl)) return undefined
+    const allowLoopback = isLoopbackHost(pageUrl)
+    const direct = await this.fetchFaviconWithTimeout(session, `${origin}/favicon.ico`, allowLoopback)
+    if (direct) return direct
+
+    const htmlHead = await this.fetchHtmlHead(session, pageUrl)
+    if (!htmlHead) return undefined
+    const candidates = extractIconLinks(htmlHead.html, htmlHead.finalUrl).filter(
+      (candidateUrl) => isAllowedRemoteUrl(candidateUrl) && (allowLoopback || !isLoopbackHost(candidateUrl))
+    )
+    for (const candidateUrl of candidates.slice(0, 3)) {
+      const icon = await this.fetchFaviconWithTimeout(session, candidateUrl, allowLoopback)
+      if (icon) return icon
+    }
+    return undefined
+  }
+
+  private async fetchFaviconWithTimeout(session: Session, iconUrl: string, allowLoopback: boolean): Promise<string | undefined> {
+    if (!isAllowedRemoteUrl(iconUrl)) return undefined
+    if (!allowLoopback && isLoopbackHost(iconUrl)) return undefined
+    return await faviconData(session, iconUrl, AbortSignal.timeout(FAVICON_FETCH_TIMEOUT_MS))
+  }
+
+  private async fetchHtmlHead(session: Session, pageUrl: string): Promise<{ html: string; finalUrl: string } | undefined> {
+    if (!isAllowedRemoteUrl(pageUrl)) return undefined
+    try {
+      const res = await liveSource(session, pageUrl, 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.1', FAVICON_FETCH_TIMEOUT_MS)
+      if (!res.ok) {
+        await res.body?.cancel().catch(() => {})
+        return undefined
+      }
+      const finalUrl = res.url || pageUrl
+      if (!isAllowedRemoteUrl(finalUrl) || (!isLoopbackHost(pageUrl) && isLoopbackHost(finalUrl))) {
+        await res.body?.cancel().catch(() => {})
+        return undefined
+      }
+      const contentType = (res.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase()
+      if (contentType && !contentType.includes('html') && !contentType.includes('xml') && contentType !== 'text/plain') {
+        await res.body?.cancel().catch(() => {})
+        return undefined
+      }
+      if (!res.body) return undefined
+      const reader = res.body.getReader()
+      const chunks: Buffer[] = []
+      let total = 0
+      try {
+        while (total < FAVICON_HTML_MAX_BYTES) {
+          const { done, value } = await reader.read()
+          if (done || !value) break
+          const remaining = FAVICON_HTML_MAX_BYTES - total
+          if (value.byteLength > remaining) {
+            chunks.push(Buffer.from(value.buffer, value.byteOffset, remaining))
+            total += remaining
+            break
+          }
+          chunks.push(Buffer.from(value.buffer, value.byteOffset, value.byteLength))
+          total += value.byteLength
+        }
+      } finally {
+        await reader.cancel().catch(() => {})
+      }
+      return { html: Buffer.concat(chunks).toString('utf8'), finalUrl }
+    } catch {
+      return undefined
+    }
+  }
+
+  private list(profileId: ID, section: BookmarkSection = 'bar', create = false): BookmarkNode[] | undefined {
+    const profile = this.browser.store.profile(profileId)
+    if (!profile) return undefined
+    const key = section === 'other' ? 'otherBookmarks' : 'bookmarks'
+    if (create && !profile[key]) profile[key] = []
+    return profile[key]
+  }
+
+  private currentPage(): { url: string; title: string; favicon?: string; profileId: ID } | undefined {
+    const space = this.browser.space
+    const tab = this.browser.activeTab()
+    const itemId = tab?.itemId ?? space.activeItemId
+    const item = itemId ? findItem(this.browser.state, itemId)?.item : undefined
+    const url = normalizeBookmarkUrl((tab ? tab.wc.getURL() : item?.url) ?? '')
+    if (!url) return undefined
+    const title = (tab?.wc.getTitle() || item?.title || '').trim() || url
+    const favicon = tab?.favicon || item?.favicon
+    const profileId = tab?.profileId ?? (itemId ? profileOfItem(this.browser.state, itemId) : undefined) ?? space.profileId
+    return { url, title, favicon, profileId }
+  }
+
+  add(profileId: ID, title: string, url: string, favicon?: string, section: BookmarkSection = 'bar', folderId?: ID): void {
+    const cleanUrl = normalizeBookmarkUrl(url)
+    if (!cleanUrl) {
+      this.browser.toast('Open a web page to bookmark it')
+      return
+    }
+    const nodes = this.list(profileId, section, true)
+    if (!nodes) return
+    const item: BookmarkLink = {
+      kind: 'link',
+      id: newId(),
+      title: title.trim() || cleanUrl,
+      url: cleanUrl,
+      ...(favicon ? { favicon } : {})
+    }
+    if (!insertBookmark(nodes, item, folderId)) return
+    this.browser.changed()
+    this.browser.toast('Bookmarked')
+  }
+
+  addFolder(profileId: ID, title: string, section: BookmarkSection = 'bar', folderId?: ID): void {
+    const nodes = this.list(profileId, section, true)
+    if (!nodes) return
+    const folder: BookmarkFolder = {
+      kind: 'folder',
+      id: newId(),
+      title: title.trim() || 'New Folder',
+      children: []
+    }
+    if (!insertBookmark(nodes, folder, folderId)) return
+    this.browser.changed()
+  }
+
+  update(profileId: ID, id: ID, patch: { title?: string; url?: string }): void {
+    const profile = this.browser.store.profile(profileId)
+    if (!profile) return
+    const updated =
+      (profile.bookmarks && updateBookmark(profile.bookmarks, id, patch)) ||
+      (profile.otherBookmarks && updateBookmark(profile.otherBookmarks, id, patch))
+    if (updated) this.browser.changed()
+  }
+
+  delete(profileId: ID, id: ID): void {
+    const profile = this.browser.store.profile(profileId)
+    if (!profile) return
+    const removed =
+      (profile.bookmarks && removeBookmark(profile.bookmarks, id)) ||
+      (profile.otherBookmarks && removeBookmark(profile.otherBookmarks, id))
+    if (removed) this.browser.changed()
+  }
+
+  move(profileId: ID, id: ID, toIndex: number, section: BookmarkSection = 'bar'): void {
+    const nodes = this.list(profileId, section, true)
+    if (!nodes) return
+    if (moveBookmark(nodes, id, toIndex)) {
+      this.browser.changed()
+      return
+    }
+    const hit = findBookmark(nodes, id)
+    if (hit && moveBookmark(hit.parent, id, toIndex)) {
+      this.browser.changed()
+      return
+    }
+    const otherNodes = this.list(profileId, section === 'other' ? 'bar' : 'other')
+    const moved = otherNodes && removeBookmark(otherNodes, id)
+    if (moved) {
+      const clamped = Math.max(0, Math.min(toIndex, nodes.length))
+      nodes.splice(clamped, 0, moved)
+      this.browser.changed()
+    }
+  }
+
+  toggleCurrent(): void {
+    const page = this.currentPage()
+    if (!page) {
+      this.browser.toast('Open a web page to bookmark it')
+      return
+    }
+    const profile = this.browser.store.profile(page.profileId)
+    if (!profile) return
+    const inBar = profile.bookmarks ? findBookmarkByUrl(profile.bookmarks, page.url) : undefined
+    const inOther = !inBar && profile.otherBookmarks ? findBookmarkByUrl(profile.otherBookmarks, page.url) : undefined
+    const existing = inBar ?? inOther
+    if (existing) {
+      if (inBar && profile.bookmarks) removeBookmark(profile.bookmarks, existing.id)
+      else if (inOther && profile.otherBookmarks) removeBookmark(profile.otherBookmarks, existing.id)
+      this.browser.changed()
+      this.browser.toast('Removed from bookmarks')
+      return
+    }
+    this.add(page.profileId, page.title, page.url, page.favicon, 'bar')
+  }
+
+  openPopover(profileId: ID, section: BookmarkSection | 'overflow', anchor: Rect, folderId?: ID, overflowFrom?: number): void {
+    this.browser.setOverlay({ kind: 'bookmarks-popover', profileId, section, folderId, overflowFrom, anchor })
+  }
+
+  itemMenu(profileId: ID, id: ID, section: BookmarkSection): void {
+    const profile = this.browser.store.profile(profileId)
+    if (!profile) return
+    const primary = section === 'other' ? profile.otherBookmarks : profile.bookmarks
+    const secondary = section === 'other' ? profile.bookmarks : profile.otherBookmarks
+    const inPrimary = primary ? findBookmark(primary, id) : undefined
+    const inSecondary = !inPrimary && secondary ? findBookmark(secondary, id) : undefined
+    const hit = inPrimary ?? inSecondary
+    if (!hit) return
+    const actualSection: BookmarkSection = inPrimary ? section : section === 'other' ? 'bar' : 'other'
+    const { node } = hit
+    const items: MenuItemConstructorOptions[] = []
+    if (node.kind === 'link') {
+      const targetSection: BookmarkSection = actualSection === 'other' ? 'bar' : 'other'
+      items.push(
+        { label: 'Open', click: () => this.browser.tabs.open(node.url, 'current') },
+        { label: 'Open in New Tab', click: () => this.browser.tabs.open(node.url, 'tab') },
+        { label: 'Open in Split View', click: () => this.browser.tabs.open(node.url, 'split') },
+        { label: 'Open in Peek', click: () => this.browser.openPeek(profileId, node.url) },
+        { label: 'Open in Little Window', click: () => this.browser.openLittle(node.url, profileId) },
+        { type: 'separator' },
+        { label: 'Copy URL', click: () => clipboard.writeText(node.url) },
+        {
+          label: targetSection === 'bar' ? 'Move to Bookmark Bar' : 'Move to Other Bookmarks',
+          click: () => {
+            const dest = this.list(profileId, targetSection, true)
+            this.move(profileId, id, dest?.length ?? 0, targetSection)
+          }
+        },
+        { type: 'separator' }
+      )
+    } else {
+      const links = collectFolderLinks(node.children)
+      items.push(
+        {
+          label: 'Open All in New Tabs',
+          enabled: links.length > 0,
+          click: () => {
+            links.forEach((link, idx) => this.browser.tabs.open(link.url, idx === 0 ? 'tab' : 'background'))
+          }
+        },
+        { type: 'separator' }
+      )
+    }
+    items.push(
+      { label: 'Edit', click: () => this.openEditor(profileId, node, actualSection) },
+      { label: 'Delete', click: () => this.delete(profileId, id) }
+    )
+    Menu.buildFromTemplate(items).popup({ window: this.browser.window.win })
+  }
+
+  barMenu(profileId: ID): void {
+    Menu.buildFromTemplate([
+      {
+        label: 'Bookmark Current Page',
+        click: () => {
+          const page = this.currentPage()
+          if (!page) {
+            this.browser.toast('Open a web page to bookmark it')
+            return
+          }
+          this.add(profileId, page.title, page.url, page.favicon, 'bar')
+        }
+      },
+      { label: 'New Folder', click: () => this.addFolder(profileId, 'New Folder', 'bar') },
+      { label: 'Refresh Bookmark Icons', click: () => void this.backfillFavicons(profileId, true) },
+      { type: 'separator' },
+      { label: 'Hide Bookmark Bar', click: () => void this.browser.dispatch({ type: 'settings', patch: { bookmarkBar: false } }) }
+    ]).popup({ window: this.browser.window.win })
+  }
+
+  private openEditor(profileId: ID, node: BookmarkNode, section: BookmarkSection): void {
+    const top = topChromeHeight(this.browser.state.settings, this.browser.window.captionHeight()) || TOP_TOOLBAR_HEIGHT
+    const width = this.browser.window.size().width
+    const anchor: Rect = { x: Math.max(16, Math.round(width / 2) - 80), y: top, width: 160, height: 4 }
+    this.browser.setOverlay({
+      kind: 'bookmark-editor',
+      profileId,
+      bookmarkId: node.id,
+      section,
+      initialTitle: node.title,
+      initialUrl: node.kind === 'link' ? node.url : undefined,
+      anchor
+    })
+  }
+}

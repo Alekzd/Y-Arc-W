@@ -6,6 +6,10 @@ import type { ImportSummary, OnboardingScreen } from './onboarding'
 import type { TourProgress } from './tour'
 import type { HistorySyncStatus, SyncLocation } from './sync'
 import type { BendEditorTab, BendsPanel } from './bend-views'
+import type { BookmarkNode, BookmarkSection, ChromeStyle } from './bookmarks'
+import type { ChromeGradientKind, ResolvedChromeTheme, SeaPhase, SpaceChromeTheme } from './chrome-theme'
+import type { ClusterActivitySnapshot } from './cli-presets'
+import type { WorkCanvasMeta } from './work'
 
 export type ID = string
 
@@ -65,6 +69,26 @@ export interface Profile {
   syncKey?: string
   /** Whether this profile's history syncs while sync is on; unset means it does. */
   syncHistory?: boolean
+  /** Horizontal bookmark bar items for this profile. */
+  bookmarks?: BookmarkNode[]
+  /** Secondary "Other Bookmarks" folder items shown at the right edge of the bookmark bar. */
+  otherBookmarks?: BookmarkNode[]
+  /** Per-profile auto-archive override in hours; undefined inherits global setting, 0 = never. */
+  archiveAfterHours?: number
+}
+
+export interface CustomSiteSearch {
+  keyword: string
+  name: string
+  urlTemplate: string
+}
+
+export interface ThemePackSummary {
+  id: string
+  version: string
+  name: string
+  defaultMods?: string[]
+  preview?: { kind: ChromeGradientKind; angle: number; stops: string[] }
 }
 
 export interface SplitPane {
@@ -97,6 +121,10 @@ export interface Space {
   appearance?: 'light' | 'dark'
   /** Unset is the colour; the Sea draws its own light look. */
   background?: 'sea'
+  /** Multi-stop gradient, grain, glass, and backdrop overrides; unset uses legacy `color`/`color2`. */
+  chromeTheme?: SpaceChromeTheme
+  /** Time-of-day phase when `background === 'sea'`; unset defaults to `'sunrise'`. */
+  seaPhase?: SeaPhase
   profileId: ID
   pinned: PinnedNode[]
   /** Newest first. */
@@ -157,7 +185,25 @@ export interface Settings {
   agentPort: number
   /** A window without a tab shows only the search field, not the good parts and links. */
   startSurfaceHidden: boolean
+  /** Unified horizontal top toolbar above the web viewport (navigation, URL pill, zoom, bookmarks star, extensions). */
+  topToolbar?: boolean
+  /** Horizontal bookmark bar directly below the top toolbar. */
+  bookmarkBar?: boolean
+  /** Compact mode hide target when chrome is collapsed: sidebar, top toolbar, or both. */
+  compactModePolicy?: CompactModePolicy
+  /** Enabled built-in Chrome micro-mod IDs (compact-sidebar, superpins-grid, ghost-tabs, floating-findbar). */
+  enabledChromeMods?: string[]
+  /** Opt-in site hostnames/patterns receiving Space-tinted Ambient Web CSS before user Bends. */
+  ambientWebSites?: string[]
+  /** User-defined Command Bar site search shortcuts (keyword + http(s) URL template with %s). */
+  customSiteSearches?: CustomSiteSearch[]
+  /** Apply Traffic Control link routes when opening/promoting Peek links. */
+  routePeekLinks?: boolean
+  /** Window frame theme surface: neutral dark charcoal or space-tinted gradient. */
+  chromeStyle?: ChromeStyle
 }
+
+export type CompactModePolicy = 'sidebar' | 'top' | 'both'
 
 export interface PersistedState {
   version: 1
@@ -316,8 +362,21 @@ export interface AppState extends PersistedState {
   agentClients: string[]
   /** The user paused AI apps: their next call waits. */
   agentPaused: boolean
+  agentBarVisible: boolean
+  /** True while the top toolbar is temporarily revealed over content in Compact Mode. */
+  topToolbarRevealed?: boolean
   /** Only while Settings is open. */
   agentConnect?: AgentConnect
+  /** Work Canvases belonging to the active space (backed by work.sqlite). */
+  workCanvases?: WorkCanvasMeta[]
+  /** Work Canvas IDs that currently have an active CLI run. */
+  runningWorkCanvasIds?: ID[]
+  /** Live cluster-bus and CLI-runner AGY presence snapshot. */
+  clusterActivity?: ClusterActivitySnapshot
+  /** Optional pre-resolved chrome theme for the active space. */
+  resolvedChromeTheme?: ResolvedChromeTheme
+  /** Installed Chrome Theme Packs available in this app data directory. */
+  themePacks?: ThemePackSummary[]
 }
 
 /** The token stays in main: Copy Command puts it on the clipboard from there. */
@@ -381,12 +440,19 @@ export type OverlayMode =
   | { kind: 'bend-import' }
   | { kind: 'bend-review' }
   | { kind: 'space-editor'; spaceId?: ID }
+  | { kind: 'theme-picker'; spaceId?: ID }
+  | { kind: 'canvas-create' }
   /** No `folderId` = a new one. */
   | { kind: 'live-folder'; folderId?: ID }
   | { kind: 'sidebar' }
   /** `anchor`: the puzzle button, in window coordinates. */
   | { kind: 'extensions'; profileId: ID; anchor: Rect }
+  /** `anchor`: the shield button, in window coordinates. */
   | { kind: 'adblock'; itemId: ID; anchor: Rect }
+  /** `anchor`: a bookmark folder, overflow chevron, or Other Bookmarks button in window coordinates. */
+  | { kind: 'bookmarks-popover'; profileId: ID; section: BookmarkSection | 'overflow'; folderId?: ID; overflowFrom?: number; anchor: Rect }
+  /** Inline add/edit bookmark popover anchored to the bookmark bar or star button. */
+  | { kind: 'bookmark-editor'; profileId: ID; bookmarkId?: ID; section: BookmarkSection; folderId?: ID; initialTitle?: string; initialUrl?: string; anchor: Rect }
   | { kind: 'switcher'; order: ID[]; index: number }
   /** The overlay draws the dimmed backdrop and Peek's buttons beside `card`. */
   | { kind: 'peek'; card: Rect }
@@ -404,7 +470,7 @@ export type OverlayMode =
 
 export interface SearchResult {
   /** `pastSearch`: something searched for before, found in history; its `url` is the query. */
-  kind: 'tab' | 'favorite' | 'pinned' | 'history' | 'pastSearch' | 'suggestion' | 'url' | 'command' | 'archive' | 'canvas'
+  kind: 'tab' | 'favorite' | 'pinned' | 'history' | 'pastSearch' | 'suggestion' | 'url' | 'command' | 'archive' | 'canvas' | 'work'
   id: string
   title: string
   subtitle?: string

@@ -1,17 +1,17 @@
 {
-  "name": "yarc",
-  "productName": "YARC",
-  "version": "0.0.0-dev",
-  "description": "Yarrr! An open-source browser for people who liked Arc: vertical sidebar, spaces with separate profiles, command bar, split view and Little Window. Not affiliated with The Browser Company.",
+  "name": "yarc-work",
+  "productName": "YARC Work",
+  "version": "0.1.0",
+  "description": "YARC Work: open-source desktop browser with Work Canvas, MCP Worker Pool, and Local CLI Bridge, forked from yenebeb/yarc. Not affiliated with The Browser Company or Zen Browser.",
   "license": "GPL-3.0-or-later",
   "author": "YARC contributors",
-  "homepage": "https://github.com/yenebeb/yarc",
+  "homepage": "https://github.com/Alekzd/Y-Arc-W",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/yenebeb/yarc.git"
+    "url": "git+https://github.com/Alekzd/Y-Arc-W.git"
   },
   "bugs": {
-    "url": "https://github.com/yenebeb/yarc/issues"
+    "url": "https://github.com/Alekzd/Y-Arc-W/issues"
   },
   "main": "./out/main/index.js",
   "engines": {
@@ -28,17 +28,21 @@
     "dist:dir": "pnpm build && electron-builder --dir --publish never",
     "dist": "pnpm build && electron-builder --publish never",
     "dist:win": "pnpm build && electron-builder --win --publish never",
+    "dist:win:universal": "pnpm build && electron-builder --win nsis --x64 --arm64 --publish never",
+    "dist:win:portable": "pnpm build && electron-builder --win portable --x64 --publish never",
     "dist:mac": "pnpm build && electron-builder --mac --publish never",
-    "dist:linux": "pnpm build && electron-builder --linux --publish never"
+    "dist:mac:universal": "pnpm build && electron-builder --mac --universal --publish never",
+    "dist:linux": "pnpm build && electron-builder --linux --publish never",
+    "dist:linux:all": "pnpm build && electron-builder --linux AppImage deb --x64 --arm64 --publish never"
   },
   "dependencies": {
     "@ghostery/adblocker-electron-preload": "2.20.3",
+    "@xyflow/react": "^13.0.3",
     "electron-chrome-extensions": "4.10.0",
     "electron-chrome-web-store": "0.13.0",
-    "electron-updater": "6.8.11"
+    "koffi": "^3.4.1"
   },
   "devDependencies": {
-    "@anthropic-ai/sdk": "1.16.0",
     "@electron/fuses": "2.1.3",
     "@electron/osx-sign": "2.7.2",
     "@ghostery/adblocker-electron": "2.20.3",

@@ -1,7 +1,6 @@
 import { useLayoutEffect, useRef, type CSSProperties, type ReactNode } from 'react'
 import { arrowEnds, arrowHead, smoothPath, type ArrowItem, type BoardItem, type CanvasImage, type CaptureSource, type CardItem, type Color, type DrawItem, type ImageItem, type TextItem, type TextSize } from '../../shared/canvas'
 import { isListed, linkParts, noteLine, type NoteLine } from '../../shared/canvas-notes'
-import { spotlightOfFile } from '../../shared/whats-new-board'
 import { arc, cx } from './api'
 import { keepTypingOrFinish } from './canvas-text-keys'
 import { Icon } from './icons'
@@ -184,7 +183,7 @@ export function ItemView({
     )
   }
   if (item.kind === 'image') {
-    const spotlight = spotlightOfFile(item.fileId)
+    const spotlight = item.fileId.startsWith('spotlight-') ? item.fileId.slice('spotlight-'.length) : undefined
     return (
       <div className={classes} data-id={item.id} style={place}>
         {spotlight ? <SpotlightPicture id={spotlight} /> : <img src={files.get(item.fileId)?.dataURL} alt="" draggable={false} />}

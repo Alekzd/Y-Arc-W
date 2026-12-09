@@ -4,6 +4,9 @@ export type CommandId =
   | 'newTab'
   | 'editUrl'
   | 'toggleSidebar'
+  | 'toggleTopToolbar'
+  | 'toggleBookmarkBar'
+  | 'bookmarkCurrent'
   | 'copyUrl'
   | 'copyUrlMarkdown'
   | 'littleArc'
@@ -12,7 +15,11 @@ export type CommandId =
   | 'closeTab'
   | 'reopenClosed'
   | 'togglePin'
+  | 'muteTab'
+  | 'unloadTab'
   | 'clearToday'
+  | 'tidyToday'
+  | 'undoTidyToday'
   | 'showStart'
   | 'nextTab'
   | 'prevTab'
@@ -24,6 +31,7 @@ export type CommandId =
   | `tab${1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9}`
   | 'splitAdd'
   | 'splitClose'
+  | 'flipSplit'
   | 'find'
   | 'findNext'
   | 'findPrev'
@@ -40,11 +48,13 @@ export type CommandId =
   | 'back'
   | 'forward'
   | 'settings'
+  | 'shortcutsSettings'
   | 'trafficControl'
   | 'historySync'
   | 'agentSettings'
   | 'newSpace'
   | 'editSpace'
+  | 'themePicker'
   | 'newFolder'
   | 'newLiveFolder'
   | 'duplicate'
@@ -55,6 +65,7 @@ export type CommandId =
   | 'exportBookmarks'
   | 'exportEverything'
   | 'extensions'
+  | 'openExtensionsManager'
   | 'focusPage'
   | 'setDefaultBrowser'
   | 'checkForUpdates'
@@ -63,6 +74,7 @@ export type CommandId =
   | 'tour'
   | 'floatingPlayerDemo'
   | 'newCanvas'
+  | 'newWorkCanvas'
   | 'capture'
   | 'bendSite'
   | 'zapSomething'
@@ -92,7 +104,10 @@ const numbered = (prefix: 'space' | 'tab', title: string, mac: string, other: st
 export const BINDINGS: Binding[] = [
   { id: 'newTab', title: 'New Tab', ...both('Mod+T'), palette: false },
   { id: 'editUrl', title: 'Edit URL', mac: ['Cmd+L'], other: ['Ctrl+L', 'Alt+D'] },
-  { id: 'toggleSidebar', title: 'Toggle Sidebar', ...both('Mod+S'), palette: true },
+  { id: 'toggleSidebar', title: 'Toggle Sidebar', ...both('Mod+S'), palette: true, alias: 'Compact Mode' },
+  { id: 'toggleTopToolbar', title: 'Toggle Top Toolbar', mac: [], other: [], palette: true },
+  { id: 'toggleBookmarkBar', title: 'Toggle Bookmark Bar', ...both('Mod+Shift+B'), palette: true },
+  { id: 'bookmarkCurrent', title: 'Bookmark Current Page', ...both('Mod+Alt+D'), palette: true },
   { id: 'copyUrl', title: 'Copy URL', ...both('Mod+Shift+C'), palette: true },
   { id: 'copyUrlMarkdown', title: 'Copy URL as Markdown', ...both('Mod+Shift+Alt+C'), palette: true },
   { id: 'littleArc', title: 'New Little Window', ...both('Mod+Alt+N'), palette: true },
@@ -101,7 +116,11 @@ export const BINDINGS: Binding[] = [
   { id: 'closeTab', title: 'Close Tab', mac: ['Cmd+W'], other: ['Ctrl+W', 'Ctrl+F4'], palette: true },
   { id: 'reopenClosed', title: 'Reopen Closed Tab', ...both('Mod+Shift+T'), palette: true },
   { id: 'togglePin', title: 'Pin / Unpin Tab', ...both('Mod+D'), palette: true },
+  { id: 'muteTab', title: 'Mute / Unmute Tab', ...both('Mod+Shift+M'), palette: true },
+  { id: 'unloadTab', title: 'Unload Tab', mac: [], other: [], palette: true },
   { id: 'clearToday', title: 'Clear Unpinned Tabs', ...both('Mod+Shift+K'), palette: true },
+  { id: 'tidyToday', title: 'Tidy Today Tabs', mac: [], other: [], palette: true, alias: 'Sort Today Tabs by Domain' },
+  { id: 'undoTidyToday', title: 'Undo Tidy Today Tabs', mac: [], other: [], palette: true },
   { id: 'showStart', title: 'Go to Start Page', mac: ['Cmd+Shift+H'], other: ['Alt+Home'], palette: true },
   { id: 'nextTab', title: 'Next Tab', ...both('Mod+Alt+Down', 'Ctrl+PageDown') },
   { id: 'prevTab', title: 'Previous Tab', ...both('Mod+Alt+Up', 'Ctrl+PageUp') },
@@ -113,12 +132,13 @@ export const BINDINGS: Binding[] = [
   ...numbered('tab', 'Go to Tab', 'Cmd', 'Ctrl'),
   { id: 'splitAdd', title: 'Add Split View', mac: ['Ctrl+Shift+Equal'], other: ['Ctrl+Shift+Equal'], palette: true },
   { id: 'splitClose', title: 'Close Split View', mac: ['Ctrl+Shift+Minus'], other: ['Ctrl+Shift+Minus'], palette: true },
+  { id: 'flipSplit', title: 'Flip Split Orientation', mac: [], other: [], palette: true },
   { id: 'find', title: 'Find in Page', ...both('Mod+F'), palette: true },
   { id: 'findNext', title: 'Find Next', ...both('Mod+G', 'F3') },
   { id: 'findPrev', title: 'Find Previous', ...both('Mod+Shift+G', 'Shift+F3') },
   { id: 'history', title: 'Show History', ...both('Mod+Y'), palette: true },
   { id: 'downloads', title: 'Show Downloads', mac: ['Cmd+Shift+J'], other: ['Ctrl+J'], palette: true },
-  { id: 'library', title: 'Open Library', mac: ['Cmd+Shift+L'], other: ['Ctrl+Shift+L'], palette: true },
+  { id: 'library', title: 'Open Library', mac: ['Cmd+Shift+L'], other: ['Ctrl+Shift+L'], palette: true, alias: 'Archive' },
   { id: 'devtools', title: 'Developer Tools', mac: ['Cmd+Alt+I', 'F12'], other: ['Ctrl+Shift+I', 'F12'], palette: true },
   { id: 'reload', title: 'Reload Page', ...both('Mod+R', 'F5'), palette: true },
   { id: 'hardReload', title: 'Hard Reload', ...both('Mod+Shift+R', 'Ctrl+F5'), palette: true },
@@ -129,11 +149,20 @@ export const BINDINGS: Binding[] = [
   { id: 'back', title: 'Back', mac: ['Cmd+BracketLeft'], other: ['Alt+Left', 'Ctrl+BracketLeft'] },
   { id: 'forward', title: 'Forward', mac: ['Cmd+BracketRight'], other: ['Alt+Right', 'Ctrl+BracketRight'] },
   { id: 'settings', title: 'Settings', ...both('Mod+Comma'), palette: true },
+  { id: 'shortcutsSettings', title: 'Keyboard Shortcuts', mac: [], other: [], palette: true, alias: 'Shortcuts, Keybindings' },
   { id: 'trafficControl', title: 'Traffic Control Settings', mac: [], other: [], palette: true },
   { id: 'historySync', title: 'History Sync Settings', mac: [], other: [], palette: true },
   { id: 'agentSettings', title: 'AI Apps Settings', mac: [], other: [], palette: true },
   { id: 'newSpace', title: 'New Space', mac: [], other: [], palette: true },
   { id: 'editSpace', title: 'Edit Space', mac: [], other: [], palette: true },
+  {
+    id: 'themePicker',
+    title: 'Theme Colors',
+    mac: [],
+    other: [],
+    palette: true,
+    alias: 'Colors, Gradient, Appearance'
+  },
   { id: 'newFolder', title: 'New Folder', ...both('Mod+Alt+Shift+N'), palette: true },
   { id: 'newLiveFolder', title: 'New Live Folder (GitHub Pull Requests or a Feed)', mac: [], other: [], palette: true },
   { id: 'duplicate', title: 'Duplicate Tab', ...both('Mod+Shift+D'), palette: true },
@@ -144,15 +173,17 @@ export const BINDINGS: Binding[] = [
   { id: 'exportBookmarks', title: 'Export Spaces as Bookmarks', mac: [], other: [], palette: true },
   { id: 'exportEverything', title: 'Export Everything', mac: [], other: [], palette: true },
   { id: 'extensions', title: 'Get Extensions (Chrome Web Store)', mac: [], other: [], palette: true },
+  { id: 'openExtensionsManager', title: 'Extensions Manager', ...both('Mod+Shift+A'), palette: true, alias: 'Manage Extensions' },
   { id: 'focusPage', title: 'Focus Page', mac: [], other: [] },
   { id: 'setDefaultBrowser', title: 'Make YARC the Default Browser', mac: [], other: [], palette: true },
-  { id: 'checkForUpdates', title: 'Check for Updates…', mac: [], other: [], palette: true },
+  { id: 'checkForUpdates', title: 'Check for Updates…', mac: [], other: [] },
   // Listed only while an update is waiting, under the title Updater.actionTitle() gives it.
-  { id: 'installUpdate', title: 'Install Update', mac: [], other: [], palette: true },
+  { id: 'installUpdate', title: 'Install Update', mac: [], other: [] },
   { id: 'whatsNew', title: "What's New in YARC", mac: [], other: [], palette: true },
   { id: 'tour', title: 'Take the YARC Tour', mac: [], other: [], palette: true },
   { id: 'floatingPlayerDemo', title: 'Try the Floating Player', mac: [], other: [], palette: true },
-  { id: 'newCanvas', title: 'New Canvas', mac: [], other: [], palette: true },
+  { id: 'newCanvas', title: 'New Canvas', ...both('Mod+Alt+Shift+C'), palette: true },
+  { id: 'newWorkCanvas', title: 'New Work Canvas', ...both('Mod+Alt+Shift+W'), palette: true },
   { id: 'capture', title: 'Capture to Canvas', ...both('Mod+Shift+2'), palette: true },
   { id: 'bendSite', title: 'Bend This Site', mac: [], other: [], palette: true, alias: 'Boost This Site' },
   { id: 'zapSomething', title: 'Zap Something', mac: [], other: [], palette: true, alias: 'Boost: Zap an Element' },
@@ -271,7 +302,7 @@ export function matches(input: KeyInput, accel: string): boolean {
 }
 
 /** On Windows/Linux, AltGr arrives as Ctrl+Alt; when it types a character (ñ, €) it's text, not a shortcut. */
-export function isAltGrCharacter(input: KeyInput): boolean {
+function isAltGrCharacter(input: KeyInput): boolean {
   if (!input.control || !input.alt || [...input.key].length !== 1) return false
   const base = /^Key([A-Z])$/.exec(input.code)?.[1] ?? /^Digit(\d)$/.exec(input.code)?.[1]
   return input.key.toUpperCase() !== base

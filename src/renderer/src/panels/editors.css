@@ -8,6 +8,31 @@
   display: flex;
   flex-direction: column;
   gap: 14px;
+  scrollbar-gutter: stable;
+}
+
+.space-editor .body::-webkit-scrollbar,
+.live-folder-editor .body::-webkit-scrollbar {
+  width: 10px;
+}
+
+.space-editor .body::-webkit-scrollbar-thumb,
+.live-folder-editor .body::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--text) 30%, transparent) content-box;
+}
+
+.space-editor .body::-webkit-scrollbar-thumb:hover,
+.live-folder-editor .body::-webkit-scrollbar-thumb:hover {
+  background-color: color-mix(in oklab, var(--text) 48%, transparent);
+}
+
+.space-editor .actions {
+  flex: none;
+  padding: 12px 20px 16px;
+  border-top: 1px solid var(--panel-line);
+  background: var(--panel);
 }
 
 .space-editor .field,
@@ -78,6 +103,7 @@
 .emoji-custom {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
   margin-top: 6px;
   color: var(--text-3);
@@ -114,10 +140,21 @@
   box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--accent);
 }
 
-.color-row .hex {
-  color: var(--text-3);
-  font-size: var(--type-sm);
-  font-variant-numeric: tabular-nums;
+.theme-colors-btn {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+}
+
+.theme-colors-swatch {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  flex: none;
+  border: 1px solid rgb(255 255 255 / 0.22);
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.14);
 }
 
 .segmented {
@@ -152,8 +189,13 @@
   box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--accent) 60%, transparent);
 }
 
+.segmented.compact {
+  flex-wrap: wrap;
+}
+
 .segmented.compact button {
-  flex-basis: 0;
+  flex: 1 1 auto;
+  min-width: fit-content;
   align-items: center;
   white-space: nowrap;
 }
@@ -169,21 +211,4 @@
 
 .contents {
   display: contents;
-}
-
-.space-editor .second-color {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-top: 6px;
-  font-size: var(--type-sm);
-  color: var(--text-2);
-}
-
-.space-editor .add-color {
-  align-self: flex-start;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  margin-top: 4px;
 }

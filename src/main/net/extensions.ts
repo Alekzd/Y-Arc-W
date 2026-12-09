@@ -1,8 +1,9 @@
-import { MenuItem, session, type BaseWindow, type ContextMenuParams, type Menu, type Point, type Rectangle, type Session, type WebContents } from 'electron'
+import { MenuItem, screen, session, type BaseWindow, type BrowserWindow, type ContextMenuParams, type Menu, type Point, type Rectangle, type Session, type WebContents } from 'electron'
 import { ElectronChromeExtensions } from 'electron-chrome-extensions'
 import { installChromeWebStore, uninstallExtension, updateExtensions } from 'electron-chrome-web-store'
 import { readdirSync } from 'node:fs'
 import { join } from 'node:path'
+import { clampPopupPosition, isPointInAnchorRect, placeExtensionPopup, resolvePopupResize, type PopupSize } from '../../shared/popup-geometry'
 import type { ID } from '../../shared/types'
 import type { Browser } from '../browser'
 import { NetRules } from './declarative-net-request'
@@ -15,7 +16,16 @@ const UPDATE_EVERY = 5 * 3600_000
 /** electron-chrome-extensions 4.10 keeps runtime grants in a private map; reaching it is the only way to restore them. */
 type LibraryInternals = { api?: { permissions?: { permissionMap?: Map<string, Grant> } } }
 /** The library's PopupView, which it doesn't export. */
-type Popup = { parent?: BaseWindow; on(event: 'will-move', listener: (position: Point) => void): void }
+type Popup = {
+  parent?: BaseWindow
+  browserWindow?: BrowserWindow
+  anchorRect?: Rectangle
+  alignment?: string
+  blurredOnAnchor?: boolean
+  on(event: 'will-move', listener: (position: Point) => void): void
+  on(event: 'will-resize', listener: (size: PopupSize) => void): void
+  on(event: 'will-blur-close', listener: () => void): void
+}
 type ActionMenu = { menu: Menu; extensionId: string; anchorRect: Rectangle; sender?: WebContents }
 
 interface ProfileExtensions {
@@ -91,16 +101,49 @@ export class Extensions {
     const granted = (ext as unknown as LibraryInternals).api?.permissions?.permissionMap
     rt.session.extensions.on('extension-loaded', (_e, extension) => grants.restore(granted?.get(extension.id), extension.id))
     ext.on('browser-action-popup-created', (popup: Popup) => {
-      const origin = popup.parent && b.sidebarOrigin(popup.parent)
-      // The library places the popup from the anchor plus the window's origin; the position it emits is the one it then applies.
-      if (origin) popup.on('will-move', (position: Point) => Object.assign(position, { x: position.x + origin.x, y: position.y + origin.y }))
+      let lastGoodSize: PopupSize | undefined
+      popup.on('will-blur-close', () => {
+        const parent = popup.parent
+        if (!parent || parent.isDestroyed() || !popup.anchorRect) return
+        const origin = b.sidebarOrigin(parent) ?? { x: 0, y: 0 }
+        const cursor = screen.getCursorScreenPoint()
+        popup.blurredOnAnchor = isPointInAnchorRect(cursor, parent.getContentBounds(), popup.anchorRect, origin)
+      })
+      popup.on('will-resize', (size: PopupSize) => {
+        const resolved = resolvePopupResize(size, lastGoodSize)
+        lastGoodSize = resolved.nextLastGood
+        size.width = resolved.width
+        size.height = resolved.height
+      })
+      popup.on('will-move', (position: Point) => {
+        const parent = popup.parent
+        if (!parent || parent.isDestroyed()) return
+        const origin = b.sidebarOrigin(parent) ?? { x: 0, y: 0 }
+        const contentBounds = parent.getContentBounds()
+        const viewBounds = popup.browserWindow && !popup.browserWindow.isDestroyed() ? popup.browserWindow.getBounds() : undefined
+        const popupSize = lastGoodSize ?? (viewBounds ? { width: viewBounds.width, height: viewBounds.height } : { width: 360, height: 480 })
+        const workArea = screen.getDisplayMatching(contentBounds).workArea
+        const placed = popup.anchorRect
+          ? placeExtensionPopup({
+              contentBounds,
+              anchorRect: popup.anchorRect,
+              origin,
+              popupSize,
+              alignment: popup.alignment,
+              workArea
+            })
+          : clampPopupPosition({ x: position.x + origin.x, y: position.y + origin.y }, popupSize, workArea)
+        position.x = placed.x
+        position.y = placed.y
+      })
     })
     ext.on('browser-action-context-menu', ({ menu, extensionId, anchorRect, sender }: ActionMenu) => {
       const clickedWindow = (sender && b.windowOf(sender)) ?? b.window
       const pinned = b.store.profile(rt.id)?.pinnedExtensions?.includes(extensionId) ?? false
       menu.append(new MenuItem({ type: 'separator' }))
       menu.append(new MenuItem({ label: pinned ? 'Unpin' : 'Pin', click: () => b.setExtensionPin(rt.id, extensionId, !pinned) }))
-      const origin = b.sidebarOrigin(clickedWindow.win) ?? { x: 0, y: 0 }
+      const fromOverlay = sender === clickedWindow.overlay.webContents
+      const origin = fromOverlay ? (b.sidebarOrigin(clickedWindow.win) ?? { x: 0, y: 0 }) : { x: 0, y: 0 }
       menu.popup({ window: clickedWindow.win, x: Math.floor(anchorRect.x + origin.x), y: Math.floor(anchorRect.y + anchorRect.height + origin.y) })
     })
     this.byProfile.set(rt.id, { library: ext, session: rt.session, folder, grants, rules })

@@ -1,14 +1,13 @@
-# electron-builder 26.18 configuration for YARC.
-# Docs: https://www.electron.build/configuration  ·  background: docs/electron-notes.md section 5
+# electron-builder 26.18 configuration for YARC Work.
+# Docs: https://www.electron.build/configuration  -  background: docs/electron-notes.md section 5
 #
-#   npm run dist:win   -> release/YARC-Setup-<version>-x64.exe and -arm64.exe
-#   npm run dist:mac   -> release/YARC-<version>-arm64.dmg and -x64.dmg, plus the -mac.zip
-#                         self-updates (see src/main/update/mac-update.ts)                (must run on macOS)
-#   npm run dist:linux -> release/YARC-<version>-<arch>.AppImage    (run on Linux)
-# The app was called Arc Shell. The appId stays, so Windows updates it in place and macOS keeps
-# its permissions and default-browser choice.
-appId: org.arcshell.browser
-productName: YARC
+#   pnpm dist:win:universal -> release/YARC-Work-Setup-<version>.exe (x64 + arm64)
+#   pnpm dist:win:portable  -> release/YARC-Work-Portable-<version>-x64.exe
+#   pnpm dist:mac:universal -> release/YARC-Work-<version>-universal.dmg + .zip (run on macOS)
+#   pnpm dist:linux:all     -> release/YARC-Work-<version>-<arch>.AppImage + .deb (run on Linux)
+# The appId stays local.yarc.work so updates preserve permissions and default-browser choice.
+appId: local.yarc.work
+productName: YARC Work
 copyright: Copyright © 2026 YARC contributors. Licensed under GPL-3.0-or-later.
 
 directories:
@@ -29,7 +28,9 @@ files:
   - package.json
   - "!**/node_modules/**/*.{map,d.ts,d.mts,d.cts,tsbuildinfo}"
 asar: true
-npmRebuild: false # nothing native to rebuild; skips @electron/rebuild (and the need for build tools)
+asarUnpack:
+  - "**/node_modules/koffi/**"
+npmRebuild: false # koffi ships prebuilt N-API binaries; nothing native to rebuild (no build tools needed)
 compression: normal
 
 # Turns on cookie encryption (Electron's EnableCookieEncryption fuse) on Windows and Linux, not
@@ -51,23 +52,28 @@ win:
   target:
     - target: nsis
       arch: [x64, arm64]
-  # .html/.htm are registered by build/installer.nsh (ProgID ArcShellHTML + OpenWithProgids +
+    - target: portable
+      arch: [x64]
+  # .html/.htm are registered by build/installer.nsh (ProgID YarcWorkHTML + OpenWithProgids +
   # Capabilities\FileAssociations), not via `fileAssociations` here: electron-builder's NSIS
   # associate macro overwrites HKCU\Software\Classes\.html's default value and never restores it
-  # on uninstall. The .nsh route lists YARC in "Open with"/Default apps without hijacking.
+  # on uninstall. The .nsh route lists YARC Work in "Open with"/Default apps without hijacking.
 
 nsis:
   oneClick: true # no wizard: double-click, it installs and launches
-  perMachine: false # per-user: %LOCALAPPDATA%\Programs\YARC, no UAC prompt
+  perMachine: false # per-user: %LOCALAPPDATA%\Programs\YARC Work, no UAC prompt
   allowElevation: false # never ask for admin
-  buildUniversalInstaller: false # one small installer per arch instead of one 2x-size exe
-  artifactName: YARC-Setup-${version}-${arch}.${ext}
-  shortcutName: YARC
+  buildUniversalInstaller: true # single universal installer embedding x64 + arm64 payloads
+  artifactName: YARC-Work-Setup-${version}.${ext}
+  shortcutName: YARC Work
   createDesktopShortcut: true
   createStartMenuShortcut: true
   runAfterFinish: true
   deleteAppDataOnUninstall: false # keep profiles/history if someone reinstalls
   include: build/installer.nsh # StartMenuInternet + Capabilities + RegisteredApplications (HKCU)
+
+portable:
+  artifactName: YARC-Work-Portable-${version}-${arch}.${ext}
 
 # ---------------------------------------------------------------- macOS
 mac:
@@ -75,11 +81,10 @@ mac:
   category: public.app-category.productivity
   target:
     - target: dmg
-      arch: [arm64, x64]
-    # What installed copies update themselves from (src/main/update/mac-update.ts); CI signs each one.
+      arch: [universal]
     - target: zip
-      arch: [arm64, x64]
-  artifactName: YARC-${version}-${arch}-mac.${ext} # the zips; dmg.artifactName names the DMGs
+      arch: [universal]
+  artifactName: YARC-Work-${version}-${arch}.${ext} # the zips; dmg.artifactName names the DMGs
   # No Apple Developer ID: sign ad-hoc. In 26.x an unset identity with no certificate means
   # "not signed at all", and an unsigned arm64 app is reported as "damaged". "-" = ad-hoc.
   identity: "-"
@@ -113,23 +118,30 @@ mac:
     NSMicrophoneUsageDescription: Websites you visit in YARC can ask to use your microphone.
 
 dmg:
-  artifactName: YARC-${version}-${arch}.${ext}
+  artifactName: YARC-Work-${version}-${arch}.${ext}
 
 # ---------------------------------------------------------------- Linux (best effort)
 linux:
   icon: build/icon.png
   category: Network
   synopsis: Open-source web browser
+  maintainer: YARC Work contributors <maintainers@yarc.work>
   target:
     - target: AppImage
-      arch: [x64]
+      arch: [x64, arm64]
+    - target: deb
+      arch: [x64, arm64]
+  artifactName: YARC-Work-${version}-${arch}.${ext}
   fileAssociations:
     - ext: [html, htm]
       name: HTML Document
       mimeType: text/html
 
 appImage:
-  artifactName: YARC-${version}-${arch}.${ext}
+  artifactName: YARC-Work-${version}-${arch}.${ext}
+
+deb:
+  artifactName: YARC-Work-${version}-${arch}.${ext}
 
 # ---------------------------------------------------------------- Publishing
 # Owner/repo come from package.json "repository" or, if absent, the git "origin" remote

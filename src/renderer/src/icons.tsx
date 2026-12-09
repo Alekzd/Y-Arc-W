@@ -21,6 +21,14 @@ const paths: Record<string, ReactNode> = {
   x: <path d="M6 6l12 12M18 6L6 18" />,
   chevron: <path d="M9 6l6 6-6 6" />,
   folder: <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />,
+  folderActive: (
+    <>
+      <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+      <circle cx="8.5" cy="13.5" r="1.15" fill="currentColor" stroke="none" />
+      <circle cx="12" cy="13.5" r="1.15" fill="currentColor" stroke="none" />
+      <circle cx="15.5" cy="13.5" r="1.15" fill="currentColor" stroke="none" />
+    </>
+  ),
   liveFolder: (
     <>
       <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
@@ -32,6 +40,29 @@ const paths: Record<string, ReactNode> = {
       <rect x="3" y="4" width="18" height="16" rx="3" />
       <rect x="6.5" y="7.5" width="6" height="5" rx="1" />
       <path d="M14.5 15.5c1-1.5 2-1.5 3 0M7 16.5h5" />
+    </>
+  ),
+  work: (
+    <>
+      <rect x="3" y="9" width="6" height="6" rx="1.5" />
+      <rect x="15" y="4" width="6" height="6" rx="1.5" />
+      <rect x="15" y="14" width="6" height="6" rx="1.5" />
+      <path d="M9 12h3m0 0V7h3m-3 5v5h3" />
+    </>
+  ),
+  boardChat: (
+    <>
+      <rect x="3" y="4" width="14" height="14" rx="2.5" />
+      <path d="M6.5 9h7M6.5 12.5h4.5" />
+      <path d="M18 11.5c.35 2.45 1.3 3.4 3.75 3.75-2.45.35-3.4 1.3-3.75 3.75-.35-2.45-1.3-3.4-3.75-3.75 2.45-.35 3.4-1.3 3.75-3.75z" />
+    </>
+  ),
+  agentFlow: (
+    <>
+      <circle cx="6" cy="12" r="2.75" />
+      <circle cx="18" cy="6.5" r="2.75" />
+      <circle cx="18" cy="17.5" r="2.75" />
+      <path d="M8.75 12H12m0 0c0-3.5 1.2-5.5 3.25-5.5M12 12c0 3.5 1.2 5.5 3.25 5.5" />
     </>
   ),
   capture: <path d="M4 9V5a1 1 0 0 1 1-1h4M15 4h4a1 1 0 0 1 1 1v4M20 15v4a1 1 0 0 1-1 1h-4M9 20H5a1 1 0 0 1-1-1v-4" />,
@@ -64,7 +95,16 @@ const paths: Record<string, ReactNode> = {
       <path d="M20.5 15.5l-5-4.5-8 8" />
     </>
   ),
-  more: <path d="M5.5 12h.01M12 12h.01M18.5 12h.01" />,
+  more: (
+    <>
+      <circle cx="5.5" cy="12" r="1.5" fill="currentColor" stroke="none" />
+      <circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none" />
+      <circle cx="18.5" cy="12" r="1.5" fill="currentColor" stroke="none" />
+    </>
+  ),
+  star: <polygon points="12 2.5 14.9 8.4 21.4 9.3 16.7 13.9 17.8 20.4 12 17.3 6.2 20.4 7.3 13.9 2.6 9.3 9.1 8.4 12 2.5" />,
+  starFilled: <polygon points="12 2.5 14.9 8.4 21.4 9.3 16.7 13.9 17.8 20.4 12 17.3 6.2 20.4 7.3 13.9 2.6 9.3 9.1 8.4 12 2.5" fill="currentColor" />,
+  sliders: <path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6" />,
   menu: <path d="M4 7h16M4 12h16M4 17h16" />,
   home: <path d="M4 11l8-7 8 7M6 9.5V20h4.5v-5h3v5H18V9.5" />,
   speaker: (

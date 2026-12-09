@@ -74,5 +74,3 @@ export function useTextEditing(board: Board, style: Style) {
 
   return { editing, editingRef, startText, editText, typeText, finishEdit }
 }
-
-export type TextEditing = ReturnType<typeof useTextEditing>

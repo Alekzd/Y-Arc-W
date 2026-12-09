@@ -1,4 +1,4 @@
-import type { MouseEvent } from 'react'
+import { useRef, type MouseEvent } from 'react'
 import type { AppState, ID, Rect } from '../../../shared/types'
 import { activeSpace, cx, dispatch } from '../api'
 import { actionAlignment, browserAction, ExtensionButton, partitionOf, useBrowserActions } from '../ExtensionBar'
@@ -13,23 +13,35 @@ export function ExtensionsPopover({ state, profileId, anchor, close }: { state: 
   const pins = state.profiles.find((profile) => profile.id === profileId)?.pinnedExtensions ?? []
   const space = activeSpace(state)
   const tab = space?.activeItemId ? state.live[space.activeItemId]?.wcId : undefined
-  const alignment = actionAlignment(state)
+  const alignRight = !!state.settings.topToolbar || !!state.settings.sidebarRight || anchor.x > window.innerWidth / 2
+  const alignment = alignRight ? 'bottom left' : actionAlignment(state)
+  const mouseDownAtRef = useRef(-1)
 
   const open = (event: MouseEvent, extensionId: string) => {
     event.stopPropagation()
     event.preventDefault()
-    close()
-    void browserAction().activate(partitionOf(profileId), { eventType: 'click', extensionId, tabId: tab ?? -1, alignment, anchorRect: anchor })
+    const mouseDownAt = mouseDownAtRef.current > 0 ? mouseDownAtRef.current : Date.now()
+    mouseDownAtRef.current = -1
+    dispatch({ type: 'overlay', mode: { kind: 'none' }, refocus: false })
+    void browserAction().activate(partitionOf(profileId), { eventType: 'click', extensionId, tabId: tab ?? -1, alignment, anchorRect: anchor, mouseDownAt })
   }
 
   return (
-    <Popover anchor={anchor} width={WIDTH} sidebarRight={state.settings.sidebarRight} close={close}>
+    <Popover anchor={anchor} width={WIDTH} sidebarRight={alignRight} close={close}>
       <div className="popover-title">Extensions</div>
       {installed.length ? (
         installed.map((extension) => {
           const pinned = pins.includes(extension.id)
           return (
-            <div key={extension.id} className="popover-row" data-id={extension.id} onClickCapture={(event) => !(event.target as Element).closest('.pin') && open(event, extension.id)}>
+            <div
+              key={extension.id}
+              className="popover-row"
+              data-id={extension.id}
+              onMouseDown={() => {
+                mouseDownAtRef.current = Date.now()
+              }}
+              onClickCapture={(event) => !(event.target as Element).closest('.pin') && open(event, extension.id)}
+            >
               {ready.has(extension.id) ? <ExtensionButton id={extension.id} profileId={profileId} tab={tab} alignment={alignment} /> : <span className="extension-action" />}
               <span className="popover-label">{extension.name}</span>
               <button

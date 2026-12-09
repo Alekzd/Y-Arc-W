@@ -2,6 +2,7 @@ import { GET_STARTED_SECTION, stillToStart } from '../../shared/get-started'
 import { BINDINGS, commandTitle } from '../../shared/keymap'
 import { spaceCanvases, spaceItems, tabTitle } from '../../shared/tree'
 import type { ArchivedTab, SearchResult } from '../../shared/types'
+import { matchCustomSiteQuery } from '../../shared/site-search'
 import { SEARCH_ENGINES, toUrl } from '../../shared/url'
 import type { Browser } from '../browser'
 import { searchSuggestions } from '../net/outbound'
@@ -37,21 +38,30 @@ export function search(browser: Browser, raw: string): SearchResult[] {
   }
 
   const url = toUrl(query)
+  const customHit = !url ? matchCustomSiteQuery(query, state.settings.customSiteSearches) : undefined
   const typed: SearchResult = url
     ? { kind: 'url', id: `url:${url}`, title: url, subtitle: 'Open URL', url }
-    : {
-        kind: 'suggestion',
-        id: `search:${query}`,
-        title: query,
-        subtitle: `Search ${SEARCH_ENGINES[state.settings.searchEngine].name}`,
-        url: query
-      }
+    : customHit
+      ? {
+          kind: 'suggestion',
+          id: `site-search:${customHit.site.keyword}`,
+          title: customHit.query,
+          subtitle: `Search ${customHit.site.name}`,
+          url: customHit.url,
+          favicon: customHit.site.favicon
+        }
+      : {
+          kind: 'suggestion',
+          id: `search:${query}`,
+          title: query,
+          subtitle: `Search ${SEARCH_ENGINES[state.settings.searchEngine].name}`,
+          url: query
+        }
 
   const commands: Candidate[] = []
   for (const b of BINDINGS) {
     if (!b.palette) continue
-    const title = b.id === 'installUpdate' ? browser.updater.actionTitle() : b.title
-    if (title) commands.push({ source: 'command', alias: b.alias, result: { kind: 'command', id: `cmd:${b.id}`, title, target: b.id } })
+    if (b.title) commands.push({ source: 'command', alias: b.alias, result: { kind: 'command', id: `cmd:${b.id}`, title: b.title, target: b.id } })
   }
   for (const space of state.spaces) {
     const title = `Switch to ${space.emoji ?? ''} ${space.name}`.replace(/\s+/g, ' ')
@@ -61,6 +71,11 @@ export function search(browser: Browser, raw: string): SearchResult[] {
   const canvases: Candidate[] = spaceCanvases(active).map((canvas) => ({
     source: 'canvas',
     result: { kind: 'canvas', id: `canvas:${canvas.id}`, title: canvas.name, subtitle: 'Canvas', target: canvas.id, spaceId: active.id }
+  }))
+
+  const workCanvases: Candidate[] = browser.work.listCanvases(active.profileId, active.id).map((canvas) => ({
+    source: 'canvas',
+    result: { kind: 'work', id: `work:${canvas.id}`, title: canvas.title, subtitle: 'Work Canvas', target: canvas.id, spaceId: active.id }
   }))
 
   const history = historyCandidates(browser.profiles.get(active.profileId).history.search(query), query)
@@ -75,12 +90,12 @@ export function search(browser: Browser, raw: string): SearchResult[] {
 
   const openUrls = new Set([typed.url, ...tabs.map((t) => t.result.url)])
   const elsewhere = [...history, ...archive].filter((c) => !c.result.url || !openUrls.has(c.result.url))
-  return arrange(query, typed, [...commands, ...tabs, ...canvases, ...elsewhere])
+  return arrange(query, typed, [...commands, ...tabs, ...canvases, ...workCanvases, ...elsewhere])
 }
 
 export async function suggest(browser: Browser, query: string): Promise<string[]> {
   const q = query.trim()
-  if (!q || toUrl(q)) return []
+  if (!q || toUrl(q) || matchCustomSiteQuery(q, browser.store.state.settings.customSiteSearches)) return []
   // Incognito asks through its own in-memory session, never the default one.
   return searchSuggestions(browser.store.state.settings.searchEngine, q, browser.incognito ? browser.profiles.get(browser.space.profileId).session : undefined)
 }

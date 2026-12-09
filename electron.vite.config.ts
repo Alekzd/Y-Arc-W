@@ -38,6 +38,7 @@ export default defineConfig({
           prompt: resolve('src/renderer/prompt.html'),
           float: resolve('src/renderer/float.html'),
           canvas: resolve('src/renderer/canvas.html'),
+          work: resolve('src/renderer/work.html'),
           'agent-bar': resolve('src/renderer/agent-bar.html'),
           practice: resolve('src/renderer/practice.html')
         }

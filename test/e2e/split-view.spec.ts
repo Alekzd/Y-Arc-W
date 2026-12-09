@@ -116,25 +116,41 @@ const newCanvas = (name: string): Promise<string> =>
     return id
   }, name)
 
-test('a canvas row is highlighted while its canvas is selected, and a tab dragged over it shows whether it will land before or after it', async () => {
+test('a canvas row lives in the unified Work section, highlights while active, ignores web-tab drag hints, and reorders on canvas drag', async () => {
   await openTabsInSidebar(['canvas-drag'])
   const ui = await sidebar()
-  const canvasRow = ui.locator('.row.canvas', { hasText: 'Drop target' })
+  const canvasSection = ui.locator('.work-section')
+  const canvasRow = canvasSection.locator('.row.canvas', { hasText: 'Drop target' })
   const canvasId = await newCanvas('Drop target')
+  const secondId = await newCanvas('Second canvas')
   await expect(canvasRow).toBeVisible()
   await expect(canvasRow).toHaveClass('row canvas')
 
   await dispatch({ type: 'activate', id: canvasId })
   await expect(canvasRow).toContainClass('active')
 
+  // Dragging a web tab over a pure Canvas row must not show canvas drop indicators
   await dragRow(ui, 'Page canvas-drag', 'dragstart')
+  await dragRow(ui, 'Drop target', 'dragover', 0.5, 0.2)
+  await expect(canvasRow).not.toContainClass('drop-before')
+  await dragRow(ui, 'Page canvas-drag', 'dragend')
+
+  // Dragging another pure Canvas over Drop target shows before/after indicators and reorders
+  await dragRow(ui, 'Second canvas', 'dragstart')
   await dragRow(ui, 'Drop target', 'dragover', 0.5, 0.2)
   await expect(canvasRow).toContainClass('drop-before')
   await dragRow(ui, 'Drop target', 'dragover', 0.5, 0.8)
   await expect(canvasRow).toContainClass('drop-after')
+  await dragRow(ui, 'Drop target', 'dragover', 0.5, 0.2)
+  await dragRow(ui, 'Drop target', 'drop', 0.5, 0.2)
+  await dragRow(ui, 'Second canvas', 'dragend')
+  await expect(canvasRow).not.toContainClass('drop-before')
 
-  await dragRow(ui, 'Page canvas-drag', 'dragend')
-  await expect(canvasRow).not.toContainClass('drop-after')
+  await expect.poll(async () => {
+    const titles = await canvasSection.locator('.row.canvas .title').allTextContents()
+    return titles
+  }).toEqual(['Second canvas', 'Drop target'])
+  expect(secondId).not.toBe(canvasId)
 })
 
 /** Opens /bar-a and /bar-b in a split, bar-a on the left. */

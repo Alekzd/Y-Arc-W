@@ -2,18 +2,18 @@ import { useEffect, useRef, type DragEvent, type MouseEvent, type ReactNode } fr
 import type { DropTarget } from '../../shared/actions'
 import type { EditRequest } from '../../shared/ipc'
 import { MAX_PANES, paneIds, splitRows } from '../../shared/split'
-import { isAwayFromSaved, spaceItems, tabTitle } from '../../shared/tree'
+import { activeVisibleTabIds, hasActiveTabInNodes, isAwayFromSaved, spaceItems, tabTitle } from '../../shared/tree'
 import type { AppState, ID, PinnedCanvas, PinnedNode, Space, TabItem } from '../../shared/types'
-import { arc, cx, dispatch, displayHost, openMenu } from './api'
+import { arc, cx, dispatch, displayHost, isMac, openMenu } from './api'
 import { Favicon, Icon } from './icons'
 
-const DRAG_TYPE = 'application/x-arc-item'
+export const DRAG_TYPE = 'application/x-arc-item'
 
 type RowDrop = 'before' | 'after' | 'into' | 'split-left' | 'split-right'
 
 const DROP_CLASS: Record<RowDrop, string> = { before: 'drop-before', after: 'drop-after', into: 'drop-into', 'split-left': 'drop-split', 'split-right': 'drop-split' }
 
-export type DropHint = { id: string; pos: RowDrop; beside?: ID } | { section: 'favorites' | 'pinned' | 'today' | `space:${string}` }
+export type DropHint = { id: string; pos: RowDrop; beside?: ID } | { section: 'favorites' | 'pinned' | 'canvas' | 'today' | `space:${string}` }
 
 type OnDrop = (event: DragEvent, to: DropTarget) => void
 
@@ -26,6 +26,18 @@ export interface Ctx {
   setHint: (hint: DropHint | undefined) => void
   dragging: boolean
   dragTab: TabItem | undefined
+  dragCanvasId?: ID
+  selectedIds?: Set<ID>
+  onToggleSelect?: (id: ID) => void
+  onClearSelect?: () => void
+}
+
+function handleMultiSelectClick(event: MouseEvent, ctx: Ctx, id: ID): boolean {
+  if (!(isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey) || !ctx.onToggleSelect) return false
+  event.preventDefault()
+  event.stopPropagation()
+  ctx.onToggleSelect(id)
+  return true
 }
 
 function itemTitle(state: AppState, item: TabItem): string {
@@ -36,7 +48,7 @@ export function readDrag(event: DragEvent): string | undefined {
   return event.dataTransfer.getData(DRAG_TYPE) || undefined
 }
 
-function startDrag(event: DragEvent, id: string): void {
+export function startDrag(event: DragEvent, id: string): void {
   event.dataTransfer.setData(DRAG_TYPE, id)
   event.dataTransfer.effectAllowed = 'move'
 }
@@ -48,11 +60,12 @@ export function findTab(state: AppState, space: Space, id: ID): TabItem | undefi
 export function FavoriteTile({ item, index, ctx, onDrop }: { item: TabItem; index: number; ctx: Ctx; onDrop: OnDrop }) {
   const { state, space, hint, setHint } = ctx
   const active = space.activeItemId === item.id
+  const selected = !!ctx.selectedIds?.has(item.id)
   const live = state.live[item.id]
   const dropPos = hint && 'id' in hint && hint.id === item.id ? hint.pos : undefined
   return (
     <div
-      className={cx('favorite', active && 'active', live && 'live', dropPos && 'drop-into')}
+      className={cx('favorite', active && 'active', selected && 'selected', live && 'live', dropPos && 'drop-into')}
       title={itemTitle(state, item)}
       draggable
       onDragStart={(event) => startDrag(event, item.id)}
@@ -63,7 +76,11 @@ export function FavoriteTile({ item, index, ctx, onDrop }: { item: TabItem; inde
         setHint({ id: item.id, pos: event.clientX < rect.left + rect.width / 2 ? 'before' : 'after' })
       }}
       onDrop={(event) => onDrop(event, { section: 'favorites', index: dropPos === 'after' ? index + 1 : index })}
-      onClick={() => dispatch({ type: 'activate', id: item.id })}
+      onClick={(event: MouseEvent) => {
+        if (handleMultiSelectClick(event, ctx, item.id)) return
+        ctx.onClearSelect?.()
+        dispatch({ type: 'activate', id: item.id })
+      }}
       onAuxClick={(event) => event.button === 1 && dispatch({ type: 'close', id: item.id })}
       onContextMenu={openMenu({ type: 'itemMenu', id: item.id })}
     >
@@ -72,20 +89,54 @@ export function FavoriteTile({ item, index, ctx, onDrop }: { item: TabItem; inde
   )
 }
 
-export function PinnedList({ nodes, ctx, onDrop, folderId }: { nodes: PinnedNode[]; ctx: Ctx; onDrop: OnDrop; folderId?: ID }) {
-  return <SidebarList list={nodes} ctx={ctx} section="pinned" folderId={folderId} onDrop={onDrop} />
+export function PinnedList({
+  nodes,
+  ctx,
+  onDrop,
+  folderId,
+  activeOnly
+}: {
+  nodes: PinnedNode[]
+  ctx: Ctx
+  onDrop: OnDrop
+  folderId?: ID
+  activeOnly?: boolean
+}) {
+  return <SidebarList list={nodes} ctx={ctx} section="pinned" folderId={folderId} onDrop={onDrop} activeOnly={activeOnly} />
 }
 
-export function SidebarList({ list, ctx, section, folderId, onDrop }: { list: (PinnedNode | TabItem)[]; ctx: Ctx; section: 'pinned' | 'today'; folderId?: ID; onDrop: OnDrop }) {
+export function SidebarList({
+  list,
+  ctx,
+  section,
+  folderId,
+  onDrop,
+  activeOnly
+}: {
+  list: (PinnedNode | TabItem)[]
+  ctx: Ctx
+  section: 'pinned' | 'today'
+  folderId?: ID
+  onDrop: OnDrop
+  activeOnly?: boolean
+}) {
   const { rows, hidden } = splitRows(ctx.space.splits, list)
+  const activeIds = activeVisibleTabIds(ctx.space)
   return (
     <>
       {list.map((node, index) => {
-        if ('kind' in node && node.kind === 'folder') return <FolderRow key={node.id} node={node} ctx={ctx} index={index} parentId={folderId} onDrop={onDrop} />
-        if ('kind' in node && node.kind === 'canvas') return <CanvasRow key={node.id} node={node} ctx={ctx} index={index} folderId={folderId} onDrop={onDrop} />
+        if ('kind' in node && node.kind === 'folder') {
+          if (activeOnly && !hasActiveTabInNodes(node.children, activeIds)) return null
+          return <FolderRow key={node.id} node={node} ctx={ctx} index={index} parentId={folderId} onDrop={onDrop} activeOnly={activeOnly} activeIds={activeIds} />
+        }
+        if ('kind' in node && node.kind === 'canvas') return null
         if (hidden.has(node.id)) return null
         const ids = rows.get(node.id)
-        if (!ids) return <TabRow key={node.id} item={node} ctx={ctx} section={section} folderId={folderId} index={index} onDrop={onDrop} />
+        if (!ids) {
+          if (activeOnly && !activeIds.has(node.id)) return null
+          return <TabRow key={node.id} item={node} ctx={ctx} section={section} folderId={folderId} index={index} onDrop={onDrop} />
+        }
+        if (activeOnly && !ids.some((id) => activeIds.has(id))) return null
         const last = Math.max(...ids.map((id) => list.findIndex((listed) => listed.id === id)))
         return <SplitRow key={`split-${node.id}`} ids={ids} ctx={ctx} section={section} folderId={folderId} index={index} after={last + 1} onDrop={onDrop} />
       })}
@@ -186,15 +237,21 @@ function SplitRow({
     >
       {items.map((item, itemIndex) => {
         const live = state.live[item.id]
+        const selected = !!ctx.selectedIds?.has(item.id)
         return (
           <span key={item.id} className="half-wrap">
             {itemIndex > 0 ? <span className="split-divider" /> : null}
             <span
-              className={cx('half', space.activeItemId === item.id && 'focused', !live && 'unloaded')}
+              className={cx('half', space.activeItemId === item.id && 'focused', selected && 'selected', !live && 'unloaded')}
               draggable
-              title={live?.url ?? item.url}
+              title={live ? live.url : `${item.url} (Unloaded)`}
+              aria-label={!live ? `${itemTitle(state, item)} (Unloaded)` : undefined}
               onDragStart={(event) => startDrag(event, item.id)}
-              onClick={() => dispatch({ type: 'activate', id: item.id })}
+              onClick={(event: MouseEvent) => {
+                if (handleMultiSelectClick(event, ctx, item.id)) return
+                ctx.onClearSelect?.()
+                dispatch({ type: 'activate', id: item.id })
+              }}
               onAuxClick={(event) => event.button === 1 && dispatch({ type: 'close', id: item.id })}
               onContextMenu={openMenu({ type: 'itemMenu', id: item.id })}
             >
@@ -246,13 +303,34 @@ function RenameInput({ initial, onDone }: { initial: string; onDone: (value: str
   )
 }
 
-function FolderRow({ node, ctx, index, parentId, onDrop }: { node: Extract<PinnedNode, { kind: 'folder' }>; ctx: Ctx; index: number; parentId?: ID; onDrop: OnDrop }) {
-  const { pos, onDragOver, cls } = useRowDrop(ctx, node.id, 'into')
+function FolderRow({
+  node,
+  ctx,
+  index,
+  parentId,
+  onDrop,
+  activeOnly,
+  activeIds
+}: {
+  node: Extract<PinnedNode, { kind: 'folder' }>
+  ctx: Ctx
+  index: number
+  parentId?: ID
+  onDrop: OnDrop
+  activeOnly?: boolean
+  activeIds: ReadonlySet<ID>
+}) {
+  const { pos, onDragOver, cls } = useRowDrop(ctx, node.id, node.live ? undefined : 'into')
   const editing = ctx.edit?.kind === 'renameFolder' && ctx.edit.id === node.id
+  const hasActive = hasActiveTabInNodes(node.children, activeIds)
+  const peeking = hasActive && (!node.open || !!activeOnly)
+  const renderFull = node.open && !activeOnly && (node.children.length > 0 || node.live)
+  const renderPeek = !renderFull && peeking && node.children.length > 0
   return (
     <>
       <div
-        className={cx('row folder', node.open && 'open', cls)}
+        className={cx('row folder', node.open && 'open', peeking && 'has-active', cls)}
+        aria-expanded={node.open}
         draggable={!editing}
         onDragStart={(event) => startDrag(event, node.id)}
         onDragOver={onDragOver}
@@ -263,7 +341,7 @@ function FolderRow({ node, ctx, index, parentId, onDrop }: { node: Extract<Pinne
         onDoubleClick={() => ctx.setEdit({ kind: 'renameFolder', id: node.id })}
         onContextMenu={openMenu({ type: 'folderMenu', id: node.id })}
       >
-        <Icon name={node.live ? 'liveFolder' : 'folder'} size={16} />
+        <Icon name={node.live ? 'liveFolder' : peeking ? 'folderActive' : 'folder'} size={16} />
         {editing ? (
           <RenameInput
             initial={node.name}
@@ -276,7 +354,7 @@ function FolderRow({ node, ctx, index, parentId, onDrop }: { node: Extract<Pinne
           <span className="title">{node.name}</span>
         )}
       </div>
-      {node.open && (node.children.length > 0 || node.live) ? (
+      {renderFull ? (
         <div className="children">
           <PinnedList nodes={node.children} ctx={ctx} onDrop={onDrop} folderId={node.id} />
           {node.live && (node.liveError || !node.children.length) ? (
@@ -285,13 +363,20 @@ function FolderRow({ node, ctx, index, parentId, onDrop }: { node: Extract<Pinne
             </div>
           ) : null}
         </div>
+      ) : renderPeek ? (
+        <div className="children peeking">
+          <PinnedList nodes={node.children} ctx={ctx} onDrop={onDrop} folderId={node.id} activeOnly />
+        </div>
       ) : null}
     </>
   )
 }
 
-function CanvasRow({ node, ctx, index, folderId, onDrop }: { node: PinnedCanvas; ctx: Ctx; index: number; folderId?: ID; onDrop: OnDrop }) {
-  const { pos, onDragOver, cls } = useRowDrop(ctx, node.id, undefined)
+export function CanvasRow({ node, ctx, index, onDrop }: { node: PinnedCanvas; ctx: Ctx; index: number; onDrop: OnDrop }) {
+  const { hint, setHint, dragCanvasId } = ctx
+  const canReorder = !!dragCanvasId && dragCanvasId !== node.id
+  const pos = canReorder && hint && 'id' in hint && hint.id === node.id ? hint.pos : undefined
+  const cls = pos && DROP_CLASS[pos]
   const editing = ctx.edit?.kind === 'renameCanvas' && ctx.edit.id === node.id
   const active = ctx.space.activeItemId === node.id
   return (
@@ -299,8 +384,18 @@ function CanvasRow({ node, ctx, index, folderId, onDrop }: { node: PinnedCanvas;
       className={cx('row canvas', active && 'active', cls)}
       draggable={!editing}
       onDragStart={(event) => startDrag(event, node.id)}
-      onDragOver={onDragOver}
-      onDrop={(event) => onDrop(event, { section: 'pinned', folderId, index: pos === 'after' ? index + 1 : index })}
+      onDragOver={(event) => {
+        if (!canReorder) return
+        event.preventDefault()
+        event.stopPropagation()
+        const rect = event.currentTarget.getBoundingClientRect()
+        const next: RowDrop = event.clientY - rect.top < rect.height / 2 ? 'before' : 'after'
+        if (pos !== next) setHint({ id: node.id, pos: next })
+      }}
+      onDrop={(event) => {
+        if (!canReorder) return
+        onDrop(event, { section: 'canvas', index: pos === 'after' ? index + 1 : index })
+      }}
       onClick={(event: MouseEvent) => {
         if (event.detail > 1) return
         dispatch({ type: 'activate', id: node.id })
@@ -322,6 +417,19 @@ function CanvasRow({ node, ctx, index, folderId, onDrop }: { node: PinnedCanvas;
       ) : (
         <span className="title">{node.name}</span>
       )}
+      {!editing ? (
+        <button
+          type="button"
+          className="icon-btn close"
+          title="Delete Canvas"
+          onClick={(event) => {
+            event.stopPropagation()
+            dispatch({ type: 'deleteCanvas', id: node.id })
+          }}
+        >
+          <Icon name="x" size={14} />
+        </button>
+      ) : null}
     </div>
   )
 }
@@ -355,9 +463,10 @@ function TabRow({ item, ctx, section, folderId, index, onDrop }: { item: TabItem
       </button>
     )
 
+  const selected = !!ctx.selectedIds?.has(item.id)
   return (
     <div
-      className={cx('row', active && 'active', inSplit && 'in-split', !live && 'unloaded', cls)}
+      className={cx('row', active && 'active', selected && 'selected', inSplit && 'in-split', !live && 'unloaded', cls)}
       draggable={!editing}
       onDragStart={(event) => startDrag(event, item.id)}
       onDragOver={onDragOver}
@@ -373,14 +482,16 @@ function TabRow({ item, ctx, section, folderId, index, onDrop }: { item: TabItem
       }}
       onClick={(event: MouseEvent) => {
         // A double-click's second click starts a rename; activating again would give the page the keyboard.
-        if (event.detail > 1) return
+        if (event.detail > 1 || handleMultiSelectClick(event, ctx, item.id)) return
+        ctx.onClearSelect?.()
         if (event.shiftKey && !active) dispatch({ type: 'splitWith', id: item.id })
         else dispatch({ type: 'activate', id: item.id })
       }}
       onAuxClick={(event) => event.button === 1 && dispatch({ type: 'close', id: item.id })}
       onDoubleClick={() => ctx.setEdit({ kind: 'rename', id: item.id })}
       onContextMenu={openMenu({ type: 'itemMenu', id: item.id })}
-      title={live?.url ?? item.url}
+      title={live ? live.url : `${item.url} (Unloaded)`}
+      aria-label={!live ? `${title} (Unloaded)` : undefined}
     >
       <span className={cx('favicon-wrap', away && 'away')}>
         <Favicon url={item.url} favicon={live?.favicon ?? item.favicon} />
@@ -420,16 +531,48 @@ function TabRow({ item, ctx, section, folderId, index, onDrop }: { item: TabItem
       {(pos === 'split-left' || pos === 'split-right') && ctx.dragTab ? (
         <SplitPreview state={state} items={[item]} beside={item.id} dragged={ctx.dragTab} side={pos === 'split-left' ? 'left' : 'right'} />
       ) : null}
-      <button
-        className="icon-btn close"
-        title={section === 'today' ? 'Close tab' : 'Close (stays pinned)'}
-        onClick={(event) => {
-          event.stopPropagation()
-          dispatch({ type: 'close', id: item.id })
-        }}
-      >
-        <Icon name={section === 'today' ? 'x' : 'minus'} size={14} />
-      </button>
+      {section === 'today' ? (
+        <button
+          type="button"
+          className="icon-btn close"
+          title="Close tab"
+          aria-label="Close tab"
+          onClick={(event) => {
+            event.stopPropagation()
+            dispatch({ type: 'close', id: item.id })
+          }}
+        >
+          <Icon name="x" size={14} />
+        </button>
+      ) : live ? (
+        <button
+          type="button"
+          className="icon-btn close"
+          title="Close (stays pinned)"
+          aria-label="Close (stays pinned)"
+          data-testid="pinned-close-btn"
+          onClick={(event) => {
+            event.stopPropagation()
+            dispatch({ type: 'close', id: item.id })
+          }}
+        >
+          <Icon name="minus" size={14} />
+        </button>
+      ) : (
+        <button
+          type="button"
+          className="icon-btn close is-delete"
+          title="Remove pinned tab"
+          aria-label="Remove pinned tab"
+          data-testid="pinned-remove-btn"
+          onClick={(event) => {
+            event.stopPropagation()
+            dispatch({ type: 'removePinned', id: item.id })
+          }}
+        >
+          <Icon name="x" size={14} />
+        </button>
+      )}
     </div>
   )
 }

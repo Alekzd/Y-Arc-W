@@ -4,7 +4,7 @@ import type { DefaultBrowserState } from '../../shared/types'
 /** False where the user has to pick YARC themselves: Windows doesn't let apps claim the default. */
 export function becomeDefaultBrowser(): boolean {
   if (process.platform === 'win32') {
-    void shell.openExternal('ms-settings:defaultapps?registeredAppUser=YARC')
+    void shell.openExternal('ms-settings:defaultapps?registeredAppUser=YARC%20Work')
     return false
   }
   app.setAsDefaultProtocolClient('http')

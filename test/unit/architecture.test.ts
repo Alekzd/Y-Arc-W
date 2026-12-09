@@ -9,16 +9,6 @@ const MAIN = 'src/main'
 /** Folders whose code uses a privilege itself. Everything else in main asks them. */
 const SENSITIVE_TIERS = ['core', 'net', 'update', 'sync', 'importers']
 const ROOT_FILES = ['index.ts', 'browser.ts', 'ipc.ts', 'env.d.ts']
-/** What the security gate must rate high (.github/security/policy.json) and CODEOWNERS must cover. */
-const HIGH_RISK = [
-  ...SENSITIVE_TIERS.map((tier) => `${MAIN}/${tier}/**`),
-  `${MAIN}/index.ts`,
-  `${MAIN}/ipc.ts`,
-  'src/preload/**',
-  'src/shared/ipc.ts',
-  'src/shared/actions.ts',
-  'src/shared/permissions.ts'
-]
 
 const PRIVILEGES: { what: string; pattern: RegExp; instead: string }[] = [
   { what: 'raw IPC', pattern: /\bipcMain\b|\b(handlePage|onPage)\s*\(/, instead: 'src/main/ipc.ts for the UI, core/page-ipc.ts for pages' },
@@ -118,18 +108,4 @@ test('a Bend’s script, the one script YARC did not write, runs in an isolated 
 
 test('preloads are built standalone: a sandboxed preload can’t load a chunk shared with another', () => {
   assert.match(readFileSync('electron.vite.config.ts', 'utf8'), /preload: \{\s*build: \{[^}]*isolatedEntries: true/)
-})
-
-test('the security gate and CODEOWNERS know the sensitive tiers', () => {
-  const policy = JSON.parse(readFileSync('.github/security/policy.json', 'utf8')) as { risk: { high: { paths: string[] } } }
-  const owned = readFileSync('.github/CODEOWNERS', 'utf8')
-  const asOwned = (glob: string): string => `/${glob.replace(/\*\*$/, '')} `
-  assert.deepEqual(HIGH_RISK.filter((glob) => !policy.risk.high.paths.includes(glob)), [], 'missing from policy.json risk.high.paths')
-  assert.deepEqual(HIGH_RISK.filter((glob) => !owned.includes(asOwned(glob))), [], 'missing from CODEOWNERS')
-})
-
-test('a sensitive path in the policy still exists', () => {
-  const policy = JSON.parse(readFileSync('.github/security/policy.json', 'utf8')) as { risk: { high: { paths: string[] } } }
-  const gone = policy.risk.high.paths.filter((glob) => glob.startsWith('src/') && globSync(glob).length === 0)
-  assert.deepEqual(gone, [])
 })

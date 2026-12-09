@@ -1,8 +1,8 @@
-import { appendPaneIn, flipSplit, gatherSplit, movePane, paneIds, placePaneIn, removeFromSplits, splitOf, type Side } from '../../shared/split'
-import { findItem, spaceItems } from '../../shared/tree'
+import { MAX_PANES, appendPaneIn, buildSplitPreset, flipSplit, gatherSplit, movePane, paneIds, placePaneIn, removeFromSplits, splitOf, type Side, type SplitPreset } from '../../shared/split.ts'
+import { findItem, spaceItems } from '../../shared/tree.ts'
 import type { ID, Space, Split, SplitAt } from '../../shared/types'
 import type { Browser } from '../browser'
-import { newId } from '../core/store'
+import { newId } from '../core/store.ts'
 
 export class Splits {
   private readonly browser: Browser
@@ -19,6 +19,11 @@ export class Splits {
     if (found.loc.kind !== 'favorite' && found.loc.spaceId !== space.id) this.browser.tabs.moveToSpace(id, space.id)
     if (at && findItem(this.browser.state, at.target) && at.target !== id) return this.placeInSplit(id, at.target, at.side)
     if (!active || active === id || !findItem(this.browser.state, active)) return this.browser.activate(id)
+    const activeSplit = splitOf(space.splits, active)
+    if (activeSplit && !paneIds(activeSplit.root).includes(id) && paneIds(activeSplit.root).length >= MAX_PANES) {
+      this.browser.toast(`Split View holds up to ${MAX_PANES} tabs`)
+      return
+    }
     this.showSplit(space, appendPaneIn(space.splits, active, id, newId()), id)
   }
 
@@ -27,8 +32,30 @@ export class Splits {
     const space = this.browser.space
     const visible = new Set(spaceItems(this.browser.state, space).map((item) => item.id))
     if (id === target || !visible.has(id) || !visible.has(target)) return
+    const targetSplit = splitOf(space.splits, target)
+    if (targetSplit && !paneIds(targetSplit.root).includes(id) && paneIds(targetSplit.root).length >= MAX_PANES) {
+      this.browser.toast(`Split View holds up to ${MAX_PANES} tabs`)
+      return
+    }
     const splits = placePaneIn(space.splits, target, id, side, newId())
     if (splits) this.showSplit(space, splits, id)
+  }
+
+  /** Atomically arranges 2-4 tabs from the active Space/Profile into a split preset. */
+  applySplitPreset(itemIds: ID[], preset: SplitPreset): void {
+    const root = buildSplitPreset(itemIds, preset)
+    if (!root) return
+    const space = this.browser.space
+    const visible = new Set(spaceItems(this.browser.state, space).map((item) => item.id))
+    const ids = paneIds(root)
+    if (ids.some((id) => !visible.has(id))) return
+    let nextSplits = space.splits
+    for (const id of ids) {
+      nextSplits = removeFromSplits(nextSplits, id)
+      this.browser.workPages.clearSplitForTab(id)
+    }
+    nextSplits = [...nextSplits, { id: newId(), root }]
+    this.showSplit(space, nextSplits, ids[0])
   }
 
   showSplit(space: Space, splits: Split[], id: ID): void {
@@ -63,7 +90,10 @@ export class Splits {
   unsplit(id?: ID): void {
     const space = this.browser.space
     const target = id ?? space.activeItemId
-    space.splits = space.splits.filter((split) => !target || !paneIds(split.root).includes(target))
+    if (!target) return
+    this.browser.workPages.clearSplit(target)
+    this.browser.workPages.clearSplitForTab(target)
+    space.splits = space.splits.filter((split) => !paneIds(split.root).includes(target))
     this.browser.relayout()
   }
 }

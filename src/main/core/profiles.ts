@@ -14,6 +14,10 @@ import { PERMISSION_KEYS, permissionOrigin } from '../../shared/permissions'
 import type { ID } from '../../shared/types'
 import { originOf } from '../../shared/url'
 
+export function credentialStorage() {
+  return safeStorage
+}
+
 export interface ProfileRuntime {
   id: ID
   session: Session

@@ -113,7 +113,7 @@ export const SPOTLIGHTS: Spotlight[] = [
   }
 ]
 
-export const RECENT_SPOTLIGHTS = 3
+const RECENT_SPOTLIGHTS = 3
 
 export function unseenSpotlights(catalogue: Spotlight[], seen: readonly string[] | undefined): string[] {
   return catalogue.filter((s) => !seen?.includes(s.id)).map((s) => s.id)

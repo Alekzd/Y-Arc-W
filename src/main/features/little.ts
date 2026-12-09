@@ -53,7 +53,7 @@ export class LittleWindow implements TabHost {
       titleBarStyle: isMac ? 'hiddenInset' : 'hidden',
       trafficLightPosition: { x: 11, y: 17 },
       titleBarOverlay: isMac ? undefined : { color: '#00000000', symbolColor: '#f1eff6', height: TOOLBAR_HEIGHT },
-      backgroundColor: littleBarColor(browser.store.activeSpace.color),
+      backgroundColor: littleBarColor(this.targetSpace.color),
       show: false
     })
     this.win.setMenuBarVisibility(false)
@@ -154,7 +154,7 @@ export class LittleWindow implements TabHost {
       title,
       favicon,
       loading,
-      barColor: littleBarColor(this.browser.store.activeSpace.color),
+      barColor: littleBarColor(this.targetSpace.color),
       profileName: this.browser.store.profile(this.profile.id)?.name ?? '',
       spaceName: this.targetSpace.name,
       moreSpaces: spaces.length > 1

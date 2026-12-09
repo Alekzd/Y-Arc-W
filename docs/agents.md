@@ -82,7 +82,7 @@ MCP lets only the app start a call, so YARC can't speak first: a note rides back
 
 ## What keeps it contained
 
-- Nothing listens while the switch is off, and it is off at every launch: quitting YARC stops the server and it never comes back on by itself. The spaces' levels and the token are kept, so turning it on again is one switch. On, the server listens on `127.0.0.1` only.
+- Nothing listens while the switch is off (default on a fresh install). Once enabled, the switch stays on across restarts until you turn it off in Settings or press Stop; the spaces' levels and the token are kept. On, the server listens on `127.0.0.1` only.
 - A request needs the token. A request with an `Origin` header is refused, so no web page, in YARC or any other browser, can reach the server; `Host` must be `127.0.0.1` or `localhost` (DNS rebinding).
 - The level is checked on every call: setting a space back to Nothing cuts the next call off.
 - What a page says reaches the AI app, and a page can tell it what to do next (prompt injection). No one has solved this; YARC limits it:

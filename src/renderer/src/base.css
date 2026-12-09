@@ -27,13 +27,45 @@ body,
 }
 
 body.page-index {
-  background: linear-gradient(160deg, var(--bg) 0%, var(--bg-2) 100%);
-  transition: background 0.35s ease;
+  background: var(--space-gradient-smooth);
+  transition:
+    --sg-c0 var(--duration-theme) var(--ease-smooth),
+    --sg-c1 var(--duration-theme) var(--ease-smooth),
+    --sg-c2 var(--duration-theme) var(--ease-smooth),
+    --sg-p0 var(--duration-theme) var(--ease-smooth),
+    --sg-p1 var(--duration-theme) var(--ease-smooth),
+    --sg-p2 var(--duration-theme) var(--ease-smooth),
+    --sg-angle var(--duration-theme) var(--ease-smooth),
+    color 0.32s var(--ease-smooth);
   isolation: isolate;
 }
 
-body.page-index.vibrant {
+body.page-index.has-radial-theme {
+  background: var(--space-gradient-radial-smooth);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body.page-index,
+  body.page-index::before {
+    transition: none !important;
+  }
+}
+
+body.page-index.vibrant:not(.has-custom-theme) {
   background: linear-gradient(170deg, var(--vibrant-1) 0%, var(--vibrant-2) 100%);
+}
+
+html[data-backdrop='mica'],
+html[data-backdrop='acrylic'] {
+  background: transparent;
+}
+
+html[data-backdrop='mica'] body.page-index:not(.sea-space):not(.has-custom-theme) {
+  background: linear-gradient(170deg, color-mix(in srgb, var(--bg) 68%, transparent) 0%, color-mix(in srgb, var(--bg-2) 58%, transparent) 100%);
+}
+
+html[data-backdrop='acrylic'] body.page-index:not(.sea-space):not(.has-custom-theme) {
+  background: linear-gradient(170deg, color-mix(in srgb, var(--bg) 52%, transparent) 0%, color-mix(in srgb, var(--bg-2) 42%, transparent) 100%);
 }
 
 body.page-index::before,
@@ -43,9 +75,16 @@ body.page-index::before,
   inset: 0;
   z-index: -1;
   pointer-events: none;
-  opacity: 0.22;
+  opacity: calc(var(--space-grain-opacity, 0.22) * 0.55);
   mix-blend-mode: overlay;
+  transition: opacity var(--duration-theme) var(--ease-smooth);
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0.5 0 0 0 0 0.5 0 0 0 0 0.5 0 0 0 1.4 -0.2'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+.sidebar.floating::before {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
 }
 
 body.page-overlay,
@@ -117,6 +156,67 @@ input {
 :where(button, a, [role='button']):focus-visible {
   outline: 2px solid color-mix(in oklab, var(--accent) 60%, transparent);
   outline-offset: -2px;
+}
+
+.theme-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px;
+  border-radius: var(--radius-lg);
+  background: var(--field);
+  border: 1px solid var(--panel-line);
+}
+
+.theme-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.theme-preview-bar {
+  height: 18px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--panel-line);
+}
+
+.theme-stop-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.theme-stop-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.theme-stop-row input[type='range'] {
+  flex: 1;
+  accent-color: var(--accent);
+}
+
+.theme-slider-row {
+  display: grid;
+  grid-template-columns: 88px 1fr 44px auto;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--type-sm);
+  color: var(--text-2);
+}
+
+.theme-slider-row input[type='range'] {
+  width: 100%;
+  accent-color: var(--accent);
+}
+
+.theme-slider-val {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  color: var(--text-3);
+  font-size: var(--type-xs);
 }
 
 /* The welcome's ending still fades (onboarding.css): without it the window jumps from the sea to the browser. */

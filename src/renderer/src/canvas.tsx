@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react'
 import { createRoot } from 'react-dom/client'
-import { boundsOf, IMAGE_TYPES, intersects, resized, smoothPath, snapMove, withBox, type BoardItem, type Box, type CanvasLoad, type DrawItem, type Guide, type Handle } from '../../shared/canvas'
+import { boundsOf, freeSpot, IMAGE_TYPES, intersects, resized, smoothPath, snapMove, withBox, type BoardItem, type Box, type CanvasLoad, type DrawItem, type Guide, type Handle, type TextItem } from '../../shared/canvas'
 import { MIN_WRAP_WIDTH, NOTE_WIDTH, rewrapped, toggledCheckbox } from '../../shared/canvas-notes'
-import { arc, cx, isMac } from './api'
+import type { AppState } from '../../shared/types'
+import { arc, cx, isMac, useChromeTheme } from './api'
 import { boardActions, useStyle } from './canvas-actions'
+import { CanvasAiDrawer, sanitizeSvg } from './canvas-ai'
 import { StyleBar, Toolbar, TOOLS, ZoomBar } from './canvas-bars'
 import { isBlankText, isTyping, keepsShape, newId, titleOf, useBoard, type Tool } from './canvas-board'
 import { FindBar, useCanvasFind } from './canvas-find'
@@ -13,6 +15,7 @@ import { useInbox, useSidebarRename } from './canvas-inbox'
 import { DRAW_STROKE, ItemView, paint } from './canvas-item'
 import { Menu, menuEntries } from './canvas-menu'
 import { SelectionOverlay } from './canvas-overlay'
+import { loadImage } from './canvas-png'
 import { useTextEditing } from './canvas-text-editing'
 import { boxBetween, gridBackground, toScreen, toWorld, type Point, type View } from './canvas-view'
 import { Icon } from './icons'
@@ -28,6 +31,37 @@ type Gesture =
   | { kind: 'create'; start: Point; before: BoardItem[]; id: string }
   | { kind: 'textbox'; start: Point; startOnScreen: Point; left: number; width: number }
   | { kind: 'draw'; points: number[] }
+
+const AI_PROMPT_MARKERS = new Set(['yarc://ai-prompt', 'arc://ai-prompt'])
+
+function encodeUtf8Base64(text: string): string {
+  const bytes = new TextEncoder().encode(text)
+  let binary = ''
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+  }
+  return btoa(binary)
+}
+
+function readInitialPrompt(loaded: CanvasLoad): string | undefined {
+  const urlPrompt = new URLSearchParams(window.location.search).get('prompt')?.trim()
+  if (urlPrompt) return urlPrompt
+  if ('initialPrompt' in loaded && typeof loaded.initialPrompt === 'string' && loaded.initialPrompt.trim()) {
+    return loaded.initialPrompt.trim()
+  }
+  if ('inbox' in loaded && Array.isArray(loaded.inbox)) {
+    for (const entry of loaded.inbox) {
+      if (entry && typeof entry === 'object') {
+        const record = entry as { prompt?: unknown; quote?: unknown; source?: { url?: unknown } }
+        if (typeof record.prompt === 'string' && record.prompt.trim()) return record.prompt.trim()
+        if (typeof record.quote === 'string' && record.quote.trim() && typeof record.source?.url === 'string' && AI_PROMPT_MARKERS.has(record.source.url)) {
+          return record.quote.trim()
+        }
+      }
+    }
+  }
+  return undefined
+}
 
 function BoardView({ loaded }: { loaded: CanvasLoad }) {
   const spaceIsDark = useDarkAppearance()
@@ -54,6 +88,8 @@ function BoardView({ loaded }: { loaded: CanvasLoad }) {
   const [draft, setDraft] = useState<number[]>()
   const [menu, setMenu] = useState<{ at: Point; board: boolean }>()
   const [panning, setPanning] = useState(false)
+  const [initialPrompt, setInitialPrompt] = useState<string | undefined>(() => readInitialPrompt(loaded))
+  const [aiOpen, setAiOpen] = useState(() => Boolean(readInitialPrompt(loaded)))
   const snappingRef = useRef(snapping)
   snappingRef.current = snapping
   const gestureRef = useRef<Gesture>(undefined)
@@ -61,7 +97,92 @@ function BoardView({ loaded }: { loaded: CanvasLoad }) {
   const spaceDown = useRef(false)
 
   useSceneSave(() => ({ items: itemsRef.current.filter((item) => !isBlankText(item)), view: viewRef.current, snapping: snappingRef.current, appearance, background }), board.files, Object.keys(loaded.files))
-  useLiveCards(boardRef, items, view, !!menu)
+  useLiveCards(boardRef, items, view, !!menu || aiOpen)
+
+  useEffect(() => {
+    const markerItem = items.find(
+      (item): item is TextItem =>
+        item.kind === 'text' &&
+        ((item.source?.url !== undefined && AI_PROMPT_MARKERS.has(item.source.url)) || item.source?.title === '__ai_prompt__')
+    )
+    if (!markerItem) return
+    const prompt = markerItem.text.trim()
+    setItems(itemsRef.current.filter((item) => item.id !== markerItem.id))
+    if (prompt) {
+      setInitialPrompt(prompt)
+      setAiOpen(true)
+    }
+  }, [items])
+
+  const visibleBoardCenter = () => {
+    const mid = middle()
+    return aiOpen && mid.x > 260 ? { x: Math.max(120, mid.x - 196), y: mid.y } : mid
+  }
+
+  const pinTextToBoard = (content: string, title?: string) => {
+    const trimmed = content.trim()
+    if (!trimmed) return
+    const wrapWidth = Math.max(NOTE_WIDTH, 320)
+    const center = toWorld(visibleBoardCenter(), viewRef.current)
+    const spot = freeSpot(itemsRef.current, {
+      x: Math.round(center.x - wrapWidth / 2),
+      y: Math.round(center.y - 80)
+    })
+    const text = title?.trim() ? `# ${title.trim()}\n${trimmed}` : trimmed
+    const note: TextItem = {
+      id: newId(),
+      kind: 'text',
+      x: spot.x,
+      y: spot.y,
+      width: 0,
+      height: 0,
+      text,
+      size: 'body',
+      color: 'ink',
+      wrapWidth,
+      card: true
+    }
+    const before = itemsRef.current
+    setItems([...before, note])
+    record(before)
+    setSelected([note.id])
+  }
+
+  const pinSvgToBoard = async (svgMarkup: string, title?: string) => {
+    const cleanSvg = sanitizeSvg(svgMarkup)
+    if (!cleanSvg) return
+    const svgDataUrl = `data:image/svg+xml;base64,${encodeUtf8Base64(cleanSvg)}`
+    const viewportCenter = toWorld(visibleBoardCenter(), viewRef.current)
+    const decoded = await loadImage(svgDataUrl).catch(() => undefined)
+    const natW = Math.max(1, decoded?.naturalWidth || 480)
+    const natH = Math.max(1, decoded?.naturalHeight || 320)
+
+    const rasterizedFile = await new Promise<File | null>((resolve) => {
+      if (!decoded) return resolve(null)
+      const scale = Math.min(2, 2400 / Math.max(natW, natH))
+      const canvas = document.createElement('canvas')
+      canvas.width = Math.max(1, Math.round(natW * scale))
+      canvas.height = Math.max(1, Math.round(natH * scale))
+      const ctx = canvas.getContext('2d')
+      if (!ctx) return resolve(null)
+      ctx.drawImage(decoded, 0, 0, canvas.width, canvas.height)
+      canvas.toBlob(
+        (blob) => {
+          if (!blob) return resolve(null)
+          const baseName = (title ?? 'ai-illustration').replace(/[^a-zA-Z0-9_-]+/g, '-').toLowerCase() || 'ai-illustration'
+          resolve(new File([blob], `${baseName}.png`, { type: 'image/png' }))
+        },
+        'image/png'
+      )
+    })
+
+    if (rasterizedFile) {
+      await addImageFiles([rasterizedFile], viewportCenter)
+      return
+    }
+
+    pinTextToBoard(cleanSvg, title)
+  }
 
   const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     setMenu(undefined)
@@ -391,6 +512,15 @@ function BoardView({ loaded }: { loaded: CanvasLoad }) {
       <ZoomBar zoom={view.zoom} onZoomBy={zoomBy} onActualSize={() => zoomAt(middle(), 1)} />
 
       <button
+        className={cx('board-menu-button', 'ai-chat-button', aiOpen && 'on')}
+        title="AI Chat"
+        onPointerDown={(event) => event.stopPropagation()}
+        onClick={() => setAiOpen((prev) => !prev)}
+      >
+        <Icon name="sparkle" size={16} />
+        <span>AI</span>
+      </button>
+      <button
         className="board-menu-button appearance-button"
         title={dark ? 'Light board' : 'Dark board'}
         onPointerDown={(event) => event.stopPropagation()}
@@ -409,6 +539,16 @@ function BoardView({ loaded }: { loaded: CanvasLoad }) {
       >
         <Icon name="more" size={18} />
       </button>
+
+      <CanvasAiDrawer
+        open={aiOpen}
+        onClose={() => setAiOpen(false)}
+        items={items}
+        selectedIds={selected}
+        initialPrompt={initialPrompt}
+        onPinToBoard={pinTextToBoard}
+        onPinSvgToBoard={(svgMarkup, svgTitle) => void pinSvgToBoard(svgMarkup, svgTitle)}
+      />
 
       {menu ? (
         <Menu at={menu.at} entries={menuEntries(menu.board ? [] : board.selectedItems(), actions, { on: snapping, toggle: () => setSnapping(!snapping) })} onClose={() => setMenu(undefined)} />
@@ -430,7 +570,26 @@ function BoardView({ loaded }: { loaded: CanvasLoad }) {
   )
 }
 
+function useCanvasAppState(): AppState | undefined {
+  const [state, setState] = useState<AppState>()
+  useEffect(() => {
+    let alive = true
+    const take = (next: AppState) => {
+      if (alive) setState(next)
+    }
+    void arc.getState().then(take, () => {})
+    const off = arc.onState(take)
+    return () => {
+      alive = false
+      off()
+    }
+  }, [])
+  return state
+}
+
 function App() {
+  const appState = useCanvasAppState()
+  useChromeTheme(appState)
   const [loaded, setLoaded] = useState<CanvasLoad>()
   const [failed, setFailed] = useState(false)
   useEffect(() => {
