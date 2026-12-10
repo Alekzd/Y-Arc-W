@@ -13,6 +13,7 @@ import {
 import { ApiRunner, assertApiProviderInput, assertApiRunRequest, assertProviderIdArg, type ApiRunnerOutput } from './core/api-runner'
 import { CliRunner } from './core/cli-runner'
 import { T3Bridge, type T3ThreadMessage } from './core/t3-bridge'
+import { formatClearedSummary, validateClearBrowsingDataRequest } from '../shared/browsing-data'
 import type { CanvasImage, CanvasScene, LiveCard } from '../shared/canvas'
 import { CLI_MAX_PROMPT_CHARS, defaultCliPresetsConfig, type CliPresetsConfig, type CliRunRequest } from '../shared/cli-presets'
 import { IPC, type CanvasAiChatRequest, type CanvasAiChatResponse, type CanvasAiSource, type FloatOp, type HistoryRow, type LittleAnchor, type LittleOp } from '../shared/ipc'
@@ -853,5 +854,18 @@ export function registerIpc(browsers: Iterable<Browser>): void {
       browser.dispatch({ type: 'settings', patch: { enabledChromeMods: pack.defaultMods } })
     }
     return { ok: true as const, pack }
+  })
+  handleUi(IPC.clearBrowsingData, async (event, raw: unknown) => {
+    const browser = browserOf(event)
+    const validIds = new Set(browser.state.profiles.map((profile) => profile.id))
+    const checked = validateClearBrowsingDataRequest(raw, validIds)
+    if (!checked.ok) return { ok: false, cleared: [], error: checked.error }
+    const result = await browser.profiles.clearBrowsingData(checked.value)
+    if (result.ok && result.cleared.length > 0) {
+      const profileName = browser.state.profiles.find((p) => p.id === checked.value.profileId)?.name ?? 'profile'
+      const label = checked.value.origin ? URL.parse(checked.value.origin)?.host ?? checked.value.origin : profileName
+      browser.toast(formatClearedSummary(result.cleared, label))
+    }
+    return result
   })
 }

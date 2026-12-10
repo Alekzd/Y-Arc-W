@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
 import logo from '../../../../build/icon.svg'
 import { cleanAmbientSite, matchesAmbientSite } from '../../../shared/bends'
+import { formatClearedSummary, normalizeClearOrigin } from '../../../shared/browsing-data'
 import { resolveSpaceChromeTheme } from '../../../shared/chrome-theme'
 import { sanitizeChromeMods, type ChromeModId } from '../../../shared/ipc-types'
 import { cleanMatch, matchingRoute } from '../../../shared/link-routes'
@@ -672,7 +673,139 @@ function Profiles({ state }: { state: AppState }) {
           <ProfileRow key={profile.id} profile={profile} state={state} />
         ))}
       </Group>
+      <ClearBrowsingDataGroup state={state} />
     </>
+  )
+}
+
+function ClearBrowsingDataGroup({ state }: { state: AppState }) {
+  const space = activeSpace(state)
+  const currentTab = activeTab(state, space)
+  const activeOrigin = useMemo(() => {
+    const normalized = normalizeClearOrigin(currentTab.url)
+    return typeof normalized === 'string' ? normalized : undefined
+  }, [currentTab.url])
+  const [profileId, setProfileId] = useState(space.profileId)
+  const [scope, setScope] = useState<'profile' | 'origin'>('profile')
+  const [cache, setCache] = useState(true)
+  const [cookies, setCookies] = useState(true)
+  const [siteData, setSiteData] = useState(false)
+  const [history, setHistory] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [status, setStatus] = useState<{ kind: 'ok' | 'error'; text: string }>()
+
+  const resolvedProfileId = state.profiles.some((p) => p.id === profileId) ? profileId : space.profileId
+  const canScopeToActiveOrigin = !!activeOrigin && resolvedProfileId === space.profileId
+  const effectiveScope: 'profile' | 'origin' = scope === 'origin' && canScopeToActiveOrigin ? 'origin' : 'profile'
+  const effectiveHistory = effectiveScope === 'profile' && history
+  const selectedProfile = state.profiles.find((p) => p.id === resolvedProfileId)
+  const targetLabel =
+    effectiveScope === 'origin' && activeOrigin ? URL.parse(activeOrigin)?.host ?? activeOrigin : (selectedProfile?.name ?? 'this profile')
+  const hasSelection = cache || cookies || siteData || effectiveHistory
+  const destructive = cookies || siteData || effectiveHistory
+
+  const runClear = async () => {
+    if (busy || !hasSelection) return
+    if (destructive) {
+      const parts = [cache && 'cache', cookies && 'cookies', siteData && 'site storage', effectiveHistory && 'browsing history'].filter(Boolean).join(', ')
+      if (!window.confirm(`Clear ${parts} for ${targetLabel}? This cannot be undone.`)) return
+    }
+    setBusy(true)
+    setStatus(undefined)
+    try {
+      const res = await arc.clearBrowsingData({
+        profileId: resolvedProfileId,
+        cache,
+        cookies,
+        siteData,
+        history: effectiveHistory,
+        ...(effectiveScope === 'origin' && activeOrigin ? { origin: activeOrigin } : undefined)
+      })
+      if (res.ok) {
+        setStatus({ kind: 'ok', text: formatClearedSummary(res.cleared, targetLabel) })
+      } else {
+        setStatus({ kind: 'error', text: res.error ?? 'Could not clear browsing data.' })
+      }
+    } catch (err) {
+      setStatus({ kind: 'error', text: err instanceof Error ? err.message : 'Could not clear browsing data.' })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Group title="Clear Browsing Data">
+      {state.profiles.length > 1 ? (
+        <Row title="Profile" hint="Only data inside this profile's isolated session is affected.">
+          <Select
+            label="Profile to clear"
+            value={resolvedProfileId}
+            onChange={(next) => {
+              setProfileId(next)
+              if (next !== space.profileId) setScope('profile')
+              setStatus(undefined)
+            }}
+          >
+            {state.profiles.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </Select>
+        </Row>
+      ) : null}
+      <Row
+        title="Scope"
+        hint={canScopeToActiveOrigin ? `Clear the whole profile or only ${targetLabel}.` : 'Open a website to clear data for a single site.'}
+      >
+        <Select
+          label="Clear scope"
+          value={effectiveScope}
+          onChange={(next) => {
+            setScope(next === 'origin' ? 'origin' : 'profile')
+            setStatus(undefined)
+          }}
+        >
+          <option value="profile">Entire profile ({selectedProfile?.name ?? 'Default'})</option>
+          {canScopeToActiveOrigin && activeOrigin ? (
+            <option value="origin">Current site ({URL.parse(activeOrigin)?.host ?? activeOrigin})</option>
+          ) : null}
+        </Select>
+      </Row>
+      <ToggleRow title="Cache" hint="Cached images, scripts, and HTTP responses." checked={cache} onChange={(v) => { setCache(v); setStatus(undefined) }} />
+      <ToggleRow
+        title="Cookies"
+        hint="Signs you out of sites in the selected scope, including persisted session cookies."
+        checked={cookies}
+        onChange={(v) => { setCookies(v); setStatus(undefined) }}
+      />
+      <ToggleRow
+        title="Site storage"
+        hint="LocalStorage, IndexedDB, and service workers. Installed extension data is preserved."
+        checked={siteData}
+        onChange={(v) => { setSiteData(v); setStatus(undefined) }}
+      />
+      <ToggleRow
+        title="Browsing history"
+        hint={effectiveScope === 'origin' ? 'Switch scope to Entire profile to clear browsing history.' : 'Clears saved visits for this profile.'}
+        checked={effectiveHistory}
+        disabled={effectiveScope === 'origin'}
+        onChange={(v) => { setHistory(v); setStatus(undefined) }}
+      />
+      <Row
+        title="Action"
+        hint={status ? status.text : `Target: ${targetLabel}. No keyboard shortcut is bound.`}
+      >
+        <button
+          type="button"
+          className={cx('btn', destructive ? 'danger' : 'primary')}
+          disabled={busy || !hasSelection}
+          onClick={() => void runClear()}
+        >
+          {busy ? 'Clearing…' : 'Clear Data'}
+        </button>
+      </Row>
+    </Group>
   )
 }
 

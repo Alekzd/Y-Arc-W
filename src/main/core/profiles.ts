@@ -10,6 +10,7 @@ import { SiteDecisions } from './site-permissions'
 import { swipeToNavigate } from './swipe-nav'
 import { servePractice } from './ui-origin'
 import { CHROME_IDENTITY_URLS, clientHintsFor, userAgentFor } from './useragent'
+import { buildClearDataTypes, type ClearBrowsingDataKind, type ClearBrowsingDataRequest, type ClearBrowsingDataResult } from '../../shared/browsing-data'
 import { PERMISSION_KEYS, permissionOrigin } from '../../shared/permissions'
 import type { ID } from '../../shared/types'
 import { originOf } from '../../shared/url'
@@ -160,6 +161,47 @@ export class Profiles {
 
   all(): ProfileRuntime[] {
     return [...this.runtimes.values()]
+  }
+
+  async clearBrowsingData(req: ClearBrowsingDataRequest): Promise<ClearBrowsingDataResult> {
+    const cleared: ClearBrowsingDataKind[] = []
+    try {
+      const ses = this.runtimes.get(req.profileId)?.session ?? this.sessionOf(req.profileId)
+      const dataTypes = buildClearDataTypes(req)
+      if (dataTypes.length > 0) {
+        if (req.origin) {
+          await ses.clearData({
+            dataTypes,
+            origins: [req.origin],
+            originMatchingMode: 'origin-in-all-contexts'
+          })
+        } else {
+          // Keep installed Chrome extensions' own storage intact when clearing web browsing data.
+          const excludeOrigins = ses.extensions.getAllExtensions().map((ext) => `chrome-extension://${ext.id}`)
+          await ses.clearData(excludeOrigins.length > 0 ? { dataTypes, excludeOrigins } : { dataTypes })
+          if (req.cache) await ses.clearCodeCaches({}).catch(() => {})
+        }
+        if (req.cache) cleared.push('cache')
+        if (req.cookies) {
+          if (!this.incognito) {
+            this.keepSessionCookies(req.profileId).clear(req.origin ? new URL(req.origin).hostname : undefined)
+          }
+          cleared.push('cookies')
+        }
+        if (req.siteData) cleared.push('siteData')
+      }
+      if (req.history && !req.origin) {
+        this.history(req.profileId).clear()
+        cleared.push('history')
+      }
+      return { ok: true, cleared }
+    } catch (err) {
+      return {
+        ok: false,
+        cleared,
+        error: err instanceof Error ? err.message : 'Failed to clear browsing data.'
+      }
+    }
   }
 
   /** Its folders go at the next launch (purgeDeleted), when no session has them open. */

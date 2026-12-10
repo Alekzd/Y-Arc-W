@@ -28,15 +28,15 @@ export function Row({ title, hint, children }: { title: string; hint?: ReactNode
   )
 }
 
-export function ToggleRow({ title, hint, checked, onChange }: { title: string; hint?: ReactNode; checked: boolean; onChange: (checked: boolean) => void }) {
+export function ToggleRow({ title, hint, checked, disabled, onChange }: { title: string; hint?: ReactNode; checked: boolean; disabled?: boolean; onChange: (checked: boolean) => void }) {
   return (
-    <label className="set-row click">
+    <label className={disabled ? 'set-row' : 'set-row click'}>
       <div className="set-row-text">
         <span className="set-row-title">{title}</span>
         {hint && <small>{hint}</small>}
       </div>
       <div className="set-control">
-        <input type="checkbox" role="switch" aria-label={title} className="switch" checked={checked} onChange={(event) => onChange(event.target.checked)} />
+        <input type="checkbox" role="switch" aria-label={title} className="switch" checked={checked} disabled={disabled} onChange={(event) => onChange(event.target.checked)} />
       </div>
     </label>
   )

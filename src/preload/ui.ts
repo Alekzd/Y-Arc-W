@@ -96,7 +96,8 @@ const api: ArcApi & { themePacksGet(id: string): Promise<{ pack: ThemePackV1 } |
   themePacksImport: (rawJson) => ipcRenderer.invoke(IPC.themePacksImport, rawJson),
   themePacksExport: (id, spaceId) => ipcRenderer.invoke(IPC.themePacksExport, id, spaceId),
   themePacksDelete: (id) => ipcRenderer.invoke(IPC.themePacksDelete, id),
-  themePacksApply: (id, spaceId) => ipcRenderer.invoke(IPC.themePacksApply, id, spaceId)
+  themePacksApply: (id, spaceId) => ipcRenderer.invoke(IPC.themePacksApply, id, spaceId),
+  clearBrowsingData: (req) => ipcRenderer.invoke(IPC.clearBrowsingData, req)
 }
 
 // Never for a web page that ends up in a UI view somehow (main refuses its IPC too: ui-origin.ts).

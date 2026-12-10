@@ -1,6 +1,7 @@
 import type { Action } from './actions'
 import type { AgentBarOp, AgentBarState, AgentPick } from './agent'
 import type { ZapPick } from './bend-views'
+import type { ClearBrowsingDataRequest, ClearBrowsingDataResult } from './browsing-data'
 import type { CanvasFindOp } from './canvas-find'
 import type { CanvasImage, CanvasLoad, CanvasScene, InboxItem, LiveCard } from './canvas'
 import type { ThemePackV1 } from './chrome-theme'
@@ -112,7 +113,8 @@ export const IPC = {
   themePacksImport: 'arc:theme-packs-import',
   themePacksExport: 'arc:theme-packs-export',
   themePacksDelete: 'arc:theme-packs-delete',
-  themePacksApply: 'arc:theme-packs-apply'
+  themePacksApply: 'arc:theme-packs-apply',
+  clearBrowsingData: 'arc:clear-browsing-data'
 } as const
 
 /** What web pages and extensions can send on (src/main/core/page-ipc.ts); Ghostery's preload fixes the names of its two. */
@@ -308,4 +310,5 @@ export interface ArcApi {
   themePacksExport(id?: string, spaceId?: ID): Promise<string | undefined>
   themePacksDelete(id: string): Promise<boolean>
   themePacksApply(id: string, spaceId?: ID): Promise<ThemePackApplyResult>
+  clearBrowsingData(req: ClearBrowsingDataRequest): Promise<ClearBrowsingDataResult>
 }

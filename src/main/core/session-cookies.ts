@@ -2,6 +2,7 @@
 import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { dirname } from 'node:path'
 import type { Cookie, CookiesSetDetails, Session } from 'electron'
+import { cookieMatchesHost } from '../../shared/browsing-data.ts'
 import { writeFileAtomic } from './atomic-file.ts'
 
 export interface Cipher {
@@ -46,6 +47,23 @@ export class SessionCookieJar {
 
   list(): Cookie[] {
     return [...this.cookies.values()]
+  }
+
+  /** Removes all kept session cookies, or only those matching `hostname`. Returns whether the jar changed. */
+  clear(hostname?: string): boolean {
+    if (!hostname) {
+      if (this.cookies.size === 0) return false
+      this.cookies.clear()
+      return true
+    }
+    let changed = false
+    for (const [key, cookie] of this.cookies) {
+      if (cookieMatchesHost(cookie.domain, hostname)) {
+        this.cookies.delete(key)
+        changed = true
+      }
+    }
+    return changed
   }
 }
 
@@ -128,6 +146,23 @@ export class SessionCookies {
       writeFileAtomic(this.file, encodeCookies(this.jar.list(), this.cipher))
     } catch (err) {
       console.error('Could not save session cookies', err)
+    }
+  }
+
+  /** Clears persisted session cookies (all or for one host) while keeping the listener active for future logins. */
+  clear(hostname?: string): void {
+    if (this.stopped) return
+    clearTimeout(this.timer)
+    this.timer = undefined
+    if (!hostname) {
+      this.jar.clear()
+      this.dirty = false
+      rmSync(this.file, { force: true })
+      return
+    }
+    if (this.jar.clear(hostname)) {
+      this.dirty = true
+      this.save()
     }
   }
 
