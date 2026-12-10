@@ -23,8 +23,7 @@ export class LogFile {
         this.dirEnsured = true
       }
       if (sizeOf(this.file) > MAX_BYTES) renameSync(this.file, `${this.file}.old`)
-      const line = `${this.now().toISOString()} ${level.toUpperCase()} ${text}\n`
-      appendFileSync(this.file, line, { mode: 0o600 })
+      appendFileSync(this.file, `${this.now().toISOString()} ${level.toUpperCase()} ${shortenAddresses(text)}\n`, { mode: 0o600 })
     } catch {}
   }
 }
@@ -91,6 +90,25 @@ function contextLine(): string {
     return `\n  context: ${describeContext()}`
   } catch (err) {
     return `\n  context unavailable: ${describeError(err)}`
+  }
+}
+
+const ADDRESS = /\b[a-z][a-z0-9+.-]{0,31}:\/\/\S+/gi
+
+export function shortenAddresses(text: string): string {
+  return text.replace(ADDRESS, (address: string, start: number) => {
+    const quote = text[start - 1]
+    const closingQuote = (quote === "'" || quote === '"') && address.length > 1 && address.endsWith(quote) ? quote : ''
+    return cutToOrigin(closingQuote ? address.slice(0, -1) : address) + closingQuote
+  })
+}
+
+function cutToOrigin(address: string): string {
+  try {
+    const url = new URL(address)
+    return `${url.protocol}//${url.host}`
+  } catch {
+    return `${address.slice(0, address.indexOf(':'))}://…`
   }
 }
 
