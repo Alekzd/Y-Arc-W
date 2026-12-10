@@ -339,7 +339,7 @@ function PeekFrame({ card, peekUrl }: { card: Rect; peekUrl?: string }) {
         <button title={`Open as a tab (${isMac ? '⌘O' : 'Ctrl+O'})`} onClick={peek('expand')}>
           <Icon name="expand" />
         </button>
-        <button title="Open in split view" onClick={peek('split')}>
+        <button title={`Open in split view (${isMac ? '⌘⇧O' : 'Ctrl+Shift+O'})`} onClick={peek('split')}>
           <Icon name="split" />
         </button>
         <button title="Copy URL" aria-label="Copy URL" onClick={() => dispatch({ type: 'copyUrl' })}>

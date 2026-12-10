@@ -135,6 +135,20 @@ export function hasActiveTabInNodes(nodes: PinnedNode[], activeIds: ReadonlySet<
   return false
 }
 
+/** Tab IDs kept visible in collapsed folders: active/split tabs plus every live tab. */
+export function folderPeekVisibleIds(
+  space: Pick<Space, 'activeItemId' | 'splits'>,
+  live: Readonly<Record<ID, unknown>> | ReadonlySet<ID>
+): Set<ID> {
+  const ids = activeVisibleTabIds(space)
+  if (live instanceof Set) {
+    for (const id of live) ids.add(id)
+  } else {
+    for (const id of Object.keys(live)) ids.add(id)
+  }
+  return ids
+}
+
 export function isAwayFromSaved(item: TabItem, currentUrl?: string): boolean {
   if (!item.savedUrl) return false
   const url = currentUrl ?? item.url

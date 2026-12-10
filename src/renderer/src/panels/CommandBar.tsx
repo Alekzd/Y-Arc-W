@@ -187,6 +187,9 @@ export function CommandBar({ state, mode, close }: { state: AppState; mode: Extr
             } else if (event.key === 'Enter') {
               event.preventDefault()
               run(results[activeSel], event.shiftKey)
+            } else if (event.key === 'Escape') {
+              event.preventDefault()
+              close()
             }
           }}
         />

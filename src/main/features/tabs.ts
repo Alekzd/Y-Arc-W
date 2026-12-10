@@ -2,8 +2,8 @@ import { getDomain } from 'tldts-experimental'
 import type { DropTarget } from '../../shared/actions'
 import { effectiveArchiveHours } from '../../shared/settings.ts'
 import { paneIds, planTidyToday, removeFromSplits, restoreTodayOrder, splitOf } from '../../shared/split.ts'
-import { containsNode, findCanvas, findFolder, findInPinned, findItem, profileOfItem, reorderSpaceCanvas, spaceItems, stripKind, walkPinned } from '../../shared/tree.ts'
-import type { ID, PinnedNode, PinnedTab, Space, SplitAt, TabItem } from '../../shared/types'
+import { containsNode, findCanvas, findFolder, findInPinned, findItem, profileOfItem, reorderSpaceCanvas, spaceItems, stripKind, walkPinned, type FoundItem } from '../../shared/tree.ts'
+import type { ID, PinnedFolder, PinnedNode, PinnedTab, Space, SplitAt, TabItem } from '../../shared/types'
 import { hostOf, resolveInput } from '../../shared/url.ts'
 import type { Browser } from '../browser'
 import { MAX_ARCHIVE, newId } from '../core/store.ts'
@@ -253,13 +253,15 @@ export class Tabs {
     const space = found.loc.kind === 'favorite' ? this.browser.space : this.browser.store.space(found.loc.spaceId)!
     found.loc.list.splice(found.loc.index, 1)
     if (found.loc.kind === 'today') {
-      const pinned: PinnedTab = { ...stripKind(item), kind: 'tab', savedUrl: item.url, savedTitle: item.savedTitle }
+      const currentUrl = this.browser.live.get(id)?.wc.getURL() || item.url
+      const pinned: PinnedTab = { ...stripKind(item), kind: 'tab', url: currentUrl, savedUrl: currentUrl, savedTitle: item.savedTitle }
       space.pinned.push(pinned)
       this.browser.toast('Pinned tab')
     } else {
       const unpinned = stripKind(item)
       delete unpinned.savedUrl
       space.today.unshift(unpinned)
+      this.browser.toast('Unpinned tab')
     }
     this.browser.changed()
   }
@@ -387,12 +389,78 @@ export class Tabs {
     this.browser.activate(id)
   }
 
+  private spaceOfFound(found: FoundItem): Space | undefined {
+    if (found.loc.kind !== 'favorite') return this.browser.store.space(found.loc.spaceId)
+    const { profileId } = found.loc
+    if (this.browser.space.profileId === profileId) return this.browser.space
+    return this.browser.state.spaces.find((s) => s.profileId === profileId) ?? this.browser.space
+  }
+
+  private findFolderAcrossSpaces(folderId: ID): { space: Space; folder: PinnedFolder } | undefined {
+    for (const space of this.browser.state.spaces) {
+      const folder = findFolder(space, folderId)
+      if (folder) return { space, folder }
+    }
+    return undefined
+  }
+
   unload(id: ID): void {
-    const item = findItem(this.browser.state, id)?.item
+    const found = findItem(this.browser.state, id)
+    if (!found) {
+      this.browser.dropLive(id)
+      return
+    }
+    const space = this.spaceOfFound(found)
+    if (!space) return
+    const split = splitOf(space.splits, id)
+    const splitPartner = split && paneIds(split.root).find((paneId) => paneId !== id)
+    space.splits = removeFromSplits(space.splits, id)
+    this.browser.workPages.clearSplitForTab(id)
     this.browser.dropLive(id)
-    if (item?.savedUrl) item.url = item.savedUrl
-    if (this.browser.space.activeItemId === id) this.browser.space.activeItemId = this.nextActiveAfter(this.browser.space, id)
-    this.browser.relayout()
+    if (found.item.savedUrl) found.item.url = found.item.savedUrl
+    if (space.activeItemId === id) {
+      space.activeItemId = this.nextActiveAfter(space, id, splitPartner)
+      if (space.activeItemId) this.browser.activate(space.activeItemId)
+      else this.browser.relayout()
+    }
+    this.browser.changed()
+  }
+
+  unloadFolder(folderId: ID): void {
+    const hit = this.findFolderAcrossSpaces(folderId)
+    if (!hit) return
+    const { space, folder } = hit
+    const liveTabs: PinnedTab[] = []
+    for (const node of walkPinned(folder.children)) {
+      if (node.kind === 'tab' && this.browser.live.has(node.id)) liveTabs.push(node)
+    }
+    if (liveTabs.length === 0) return
+    const unloadedIds = new Set(liveTabs.map((node) => node.id))
+    const wasActive = !!space.activeItemId && unloadedIds.has(space.activeItemId)
+    for (const node of liveTabs) {
+      space.splits = removeFromSplits(space.splits, node.id)
+      this.browser.workPages.clearSplitForTab(node.id)
+      this.browser.dropLive(node.id)
+      if (node.savedUrl) node.url = node.savedUrl
+    }
+    if (wasActive) {
+      space.activeItemId = this.nextActiveAfter(space, space.activeItemId!)
+      if (space.activeItemId) this.browser.activate(space.activeItemId)
+      else this.browser.relayout()
+    }
+    this.browser.changed()
+    const count = liveTabs.length
+    this.browser.toast(count === 1 ? 'Unloaded 1 tab' : `Unloaded ${count} tabs`)
+  }
+
+  newTabInFolder(folderId: ID): void {
+    const hit = this.findFolderAcrossSpaces(folderId)
+    if (!hit || hit.folder.live) return
+    hit.folder.open = true
+    const url = 'about:blank'
+    const item: PinnedTab = { kind: 'tab', id: newId(), url, savedUrl: url, title: 'New Tab', lastActive: Date.now() }
+    hit.folder.children.unshift(item)
+    this.browser.activate(item.id)
   }
 
   restoreArchived(id: ID): void {

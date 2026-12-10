@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { devtoolsWidthWithin } from '../../shared/devtools-layout'
-import { dividers, dragBorder, SPLIT_GAP, type Divider } from '../../shared/split'
+import { dividers, dragBorder, SPLIT_GAP, type Divider, type Side } from '../../shared/split'
 import { findItem } from '../../shared/tree'
 import { applyChromeMods } from '../../shared/ipc-types'
 import type { SwipeHint } from '../../shared/ipc'
@@ -128,7 +128,23 @@ function isDarkRgb(color: string | undefined): boolean {
 
 type PaneView = AppState['layout']['views'][number] & { bar: Rect }
 
-function PaneBar({ state, view, active }: { state: AppState; view: PaneView; active: boolean }) {
+const PANE_DRAG_MIME = 'application/x-yarc-pane'
+
+interface PaneBarProps {
+  state: AppState
+  view: PaneView
+  active: boolean
+  canDrag: boolean
+  dragging: boolean
+  dropTarget: boolean
+  onDragStart: (e: React.DragEvent<HTMLDivElement>) => void
+  onDragOver: (e: React.DragEvent<HTMLDivElement>) => void
+  onDragLeave: (e: React.DragEvent<HTMLDivElement>) => void
+  onDrop: (e: React.DragEvent<HTMLDivElement>) => void
+  onDragEnd: () => void
+}
+
+function PaneBar({ state, view, active, canDrag, dragging, dropTarget, onDragStart, onDragOver, onDragLeave, onDrop, onDragEnd }: PaneBarProps) {
   const live = state.live[view.id]
   const item = findItem(state, view.id)?.item
   const url = live?.url || item?.url || ''
@@ -142,9 +158,15 @@ function PaneBar({ state, view, active }: { state: AppState; view: PaneView; act
       {/* Shows in the page's rounded corners, so bar and page read as one card. */}
       <div className="pane-card" style={{ left: bar.x, top: bar.y, width: bar.width, height: bar.height + view.rect.height, background: color }} />
       <div
-        className={cx('pane-bar', active && 'active', color && (isDarkRgb(color) ? 'dark' : 'sampled-light'))}
+        className={cx('pane-bar', active && 'active', dragging && 'dragging', dropTarget && 'drop-target', color && (isDarkRgb(color) ? 'dark' : 'sampled-light'))}
         style={{ left: bar.x, top: bar.y, width: bar.width, height: bar.height, background: color }}
+        draggable={canDrag}
         onMouseDown={focus}
+        onDragStart={onDragStart}
+        onDragOver={onDragOver}
+        onDragLeave={onDragLeave}
+        onDrop={onDrop}
+        onDragEnd={onDragEnd}
       >
         <div className="pane-nav">
           <button className="icon-btn" title="Back" disabled={!live?.canGoBack} onClick={() => dispatch({ type: 'back', id: view.id })}>
@@ -216,6 +238,8 @@ function ContentDecor({ state }: { state: AppState }) {
   const space = activeSpace(state)
   const drag = useRef<{ splitId: string; divider: Divider; start: number } | undefined>(undefined)
   const workDrag = useRef<{ canvasId: string } | undefined>(undefined)
+  const [dragPaneId, setDragPaneId] = useState<string | undefined>(undefined)
+  const [dropOverPaneId, setDropOverPaneId] = useState<string | undefined>(undefined)
   const stills = useStills()
 
   if (views.length === 0) return <StartSurface state={state} rect={content} />
@@ -251,7 +275,53 @@ function ContentDecor({ state }: { state: AppState }) {
     <>
       {blanks}
       {panes.map((v) => (
-        <PaneBar key={`bar-${v.id}`} state={state} view={v} active={v === active} />
+        <PaneBar
+          key={`bar-${v.id}`}
+          state={state}
+          view={v}
+          active={v === active}
+          canDrag={!!split}
+          dragging={dragPaneId === v.id}
+          dropTarget={dropOverPaneId === v.id}
+          onDragStart={(e) => {
+            if (!split || (e.target as HTMLElement).closest('button')) {
+              e.preventDefault()
+              return
+            }
+            e.dataTransfer.effectAllowed = 'move'
+            e.dataTransfer.setData(PANE_DRAG_MIME, v.id)
+            setDragPaneId(v.id)
+            setDropOverPaneId(undefined)
+          }}
+          onDragOver={(e) => {
+            if (!split || !dragPaneId || dragPaneId === v.id) return
+            e.preventDefault()
+            e.dataTransfer.dropEffect = 'move'
+            if (dropOverPaneId !== v.id) setDropOverPaneId(v.id)
+          }}
+          onDragLeave={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+              setDropOverPaneId((cur) => (cur === v.id ? undefined : cur))
+            }
+          }}
+          onDrop={(e) => {
+            e.preventDefault()
+            const sourceId = dragPaneId || e.dataTransfer.getData(PANE_DRAG_MIME)
+            setDragPaneId(undefined)
+            setDropOverPaneId(undefined)
+            if (!split || !sourceId || sourceId === v.id) return
+            const sourcePane = panes.find((p) => p.id === sourceId)
+            if (!sourcePane) return
+            const dx = v.rect.x - sourcePane.rect.x
+            const dy = v.rect.y - sourcePane.rect.y
+            const side: Side = Math.abs(dx) >= Math.abs(dy) ? (dx >= 0 ? 'right' : 'left') : dy >= 0 ? 'bottom' : 'top'
+            dispatch({ type: 'placeInSplit', id: sourceId, target: v.id, side })
+          }}
+          onDragEnd={() => {
+            setDragPaneId(undefined)
+            setDropOverPaneId(undefined)
+          }}
+        />
       ))}
       {elsewhere}
       {active ? (

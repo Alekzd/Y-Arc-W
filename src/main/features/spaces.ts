@@ -25,8 +25,21 @@ export class Spaces {
     this.browser.state.activeSpaceId = id
     if (space.activeItemId && this.browser.hasItem(space.activeItemId)) this.browser.activate(space.activeItemId)
     else {
-      space.activeItemId = undefined
-      this.browser.relayout()
+      const items = spaceItems(this.browser.state, space)
+      const itemIds = new Set(items.map((item) => item.id))
+      const mru = this.browser.tabs.mru
+      const fallback =
+        mru.find((itemId) => itemIds.has(itemId) && this.browser.live.has(itemId)) ??
+        mru.find((itemId) => itemIds.has(itemId)) ??
+        space.today[0]?.id ??
+        items[0]?.id
+      if (fallback) {
+        space.activeItemId = fallback
+        this.browser.activate(fallback)
+      } else {
+        space.activeItemId = undefined
+        this.browser.relayout()
+      }
     }
     this.browser.bends.refresh()
   }

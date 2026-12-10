@@ -33,6 +33,7 @@ export type Action =
   | { type: 'undoTidyToday' }
   | { type: 'showStart' }
   | { type: 'unload'; id: ID }
+  | { type: 'unloadFolder'; id: ID }
   | { type: 'mute'; id: ID }
   | { type: 'media'; id: ID; op: 'back' | 'toggle' | 'float' | 'dismiss' }
   /** Navigation acts on tab `id` (a split pane's bar), else the active tab. */
@@ -45,6 +46,7 @@ export type Action =
   | { type: 'devtools'; id?: ID }
   | { type: 'devtoolsPopOut'; id?: ID }
   | { type: 'newFolder'; name?: string; parentId?: ID }
+  | { type: 'newTabInFolder'; folderId: ID }
   | { type: 'toggleFolder'; id: ID }
   | { type: 'renameFolder'; id: ID; name: string }
   /** A live folder goes with its tabs; any other folder leaves them in its place. */
@@ -66,6 +68,7 @@ export type Action =
   /** `at`: next to a given pane instead of at the right of the split. */
   | { type: 'splitWith'; id: ID; at?: SplitAt }
   | { type: 'applySplitPreset'; itemIds: ID[]; preset: SplitPreset }
+  | { type: 'splitSelected'; ids: ID[] }
   | { type: 'unsplit'; id?: ID }
   /** `path`: child indexes from the split's root to the group. */
   | { type: 'resizeSplit'; splitId: ID; path: number[]; sizes: number[] }
@@ -81,6 +84,8 @@ export type Action =
   | { type: 'tabDrag'; id?: ID }
   | { type: 'toggleSidebar' }
   | { type: 'sidebarReveal'; show: boolean }
+  | { type: 'sidebarPin' }
+  | { type: 'sidebarUnpin' }
   | { type: 'overlay'; mode: OverlayMode; refocus?: boolean }
   /** After the welcome's waves sank. `tour`: Show Me Around. */
   | { type: 'finishOnboarding'; tour: boolean }
@@ -128,7 +133,7 @@ export type Action =
   /** What this computer is called in the other computers' history. */
   | { type: 'syncDeviceName'; name: string }
   | { type: 'syncOff' }
-  | { type: 'itemMenu'; id: ID }
+  | { type: 'itemMenu'; id: ID; selectedIds?: ID[] }
   | { type: 'folderMenu'; id: ID }
   | { type: 'spaceMenu'; id: ID }
   | { type: 'sidebarMenu' }

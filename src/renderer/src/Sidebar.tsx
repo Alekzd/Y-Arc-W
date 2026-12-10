@@ -56,6 +56,7 @@ export function Sidebar({ state, floating }: { state: AppState; floating?: boole
   const [tidyUndoBySpace, setTidyUndoBySpace] = useState<Record<ID, boolean>>({})
   const swipe = useRef({ distance: 0, at: 0 })
   const newTabRow = useRef<HTMLDivElement>(null)
+  const scrollRef = useRef<HTMLDivElement>(null)
   const right = !!state.settings.sidebarRight
   const blankDrag = useBlankWindowDrag({
     disabled: !!floating || state.fullscreen || dragging,
@@ -67,6 +68,13 @@ export function Sidebar({ state, floating }: { state: AppState; floating?: boole
   useEffect(() => {
     if (state.newTabOpen) newTabRow.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
   }, [state.newTabOpen])
+  useEffect(() => {
+    if (!space.activeItemId) return
+    const el = scrollRef.current?.querySelector('.row.active, .split-row.active')
+    if (el && typeof el.scrollIntoView === 'function') {
+      el.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+    }
+  }, [space.id, space.activeItemId])
   useEffect(() => setSelectedIds([]), [space.id])
   useEffect(() => {
     if (!selectedIds.length) return
@@ -183,7 +191,20 @@ export function Sidebar({ state, floating }: { state: AppState; floating?: boole
         <>
           <TopBar state={state} />
 
-          <div className="urlbar" onClick={() => void arc.dispatch({ type: 'command', id: 'editUrl' })} title={url}>
+          <div
+            className="urlbar"
+            role="button"
+            tabIndex={0}
+            onClick={() => void arc.dispatch({ type: 'command', id: 'editUrl' })}
+            onKeyDown={(event) => {
+              if (event.target !== event.currentTarget) return
+              if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault()
+                void arc.dispatch({ type: 'command', id: 'editUrl' })
+              }
+            }}
+            title={url}
+          >
             <Icon name={!url ? 'search' : url.startsWith('https:') ? 'lock' : 'globe'} size={13} />
             <span className={cx('host', !url && 'placeholder')}>{url ? displayHost(url) : 'Search or Enter URL…'}</span>
             {live && state.adblockOn && /^https?:/.test(live.url) ? (
@@ -241,6 +262,7 @@ export function Sidebar({ state, floating }: { state: AppState; floating?: boole
       ) : null}
 
       <div
+        ref={scrollRef}
         className="scroll"
         onDragOver={(event) => {
           const target = event.target as Element | null
@@ -1167,6 +1189,7 @@ function BottomBar({ ctx }: { ctx: Ctx }) {
   const { state, space: currentSpace, hint, setHint, dragging } = ctx
   const [draggingSpaceId, setDraggingSpaceId] = useState<ID>()
   const [spaceDrop, setSpaceDrop] = useState<{ id: ID; pos: 'before' | 'after' }>()
+  const lastWheelSwitchRef = useRef(0)
   const downloading = state.downloads.some((download) => download.state === 'progressing')
   return (
     <div className="bottombar">
@@ -1177,7 +1200,20 @@ function BottomBar({ ctx }: { ctx: Ctx }) {
         className="spaces"
         onWheel={(event) => {
           const el = event.currentTarget
-          if (el.scrollWidth > el.clientWidth) event.stopPropagation()
+          if (el.scrollWidth > el.clientWidth && Math.abs(event.deltaX) > Math.abs(event.deltaY)) {
+            event.stopPropagation()
+            return
+          }
+          event.stopPropagation()
+          event.preventDefault()
+          if (state.spaces.length <= 1) return
+          const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+          if (delta === 0) return
+          const now = Date.now()
+          if (now - lastWheelSwitchRef.current >= 140) {
+            lastWheelSwitchRef.current = now
+            dispatch({ type: 'switchSpaceRelative', delta: delta > 0 ? 1 : -1 })
+          }
         }}
         onDragOver={(event) => {
           const isSpaceDrag = !!draggingSpaceId || event.dataTransfer.types.includes(SPACE_DRAG_TYPE)

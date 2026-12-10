@@ -37,10 +37,18 @@ export class Peek implements TabHost {
   onTabFocus(): void {}
 
   onTabInput(_tab: LiveTab, e: Event, input: Input): void {
-    if (input.type === 'keyDown' && matches(input, process.platform === 'darwin' ? 'Cmd+O' : 'Ctrl+O')) {
-      e.preventDefault()
-      this.browser.expandPeek()
-      return
+    if (input.type === 'keyDown') {
+      const mod = process.platform === 'darwin' ? 'Cmd' : 'Ctrl'
+      if (matches(input, `${mod}+O`)) {
+        e.preventDefault()
+        this.browser.expandPeek()
+        return
+      }
+      if (matches(input, `${mod}+Shift+O`)) {
+        e.preventDefault()
+        this.browser.expandPeek(true)
+        return
+      }
     }
     this.browser.handleInput(e, input)
   }

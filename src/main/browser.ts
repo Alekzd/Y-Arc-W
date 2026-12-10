@@ -100,6 +100,7 @@ import { MainWindow, PAD, type ViewSlot } from './core/window'
 import { applyCompactPolicy, applyView, captureView, cascade, isViewCompact, newView, setViewCompact, stateForView, viewFromState } from './features/window-state'
 
 const HOUSEKEEPING_EVERY = 5 * 60_000
+const SIDEBAR_REVEAL_TRIGGER_PX = 8
 // Slack past the revealed sidebar's edge: room to grab it to resize, and no enter/leave flicker at the screen's edge.
 const SIDEBAR_REVEAL_GRACE_PX = 32
 const SIDEBAR_REVEAL_HIDE_DELAY_MS = 300
@@ -109,6 +110,8 @@ const TOP_TOOLBAR_PINNING_OVERLAYS = new Set<OverlayMode['kind']>(['extensions',
 class WindowSession {
   peek: Peek | undefined
   sidebarReveal = false
+  sidebarPinned = false
+  sidebarMenuOpen = false
   topToolbarRevealed = false
   compactActive = false
   topToolbarPinned = false
@@ -528,8 +531,11 @@ export class Browser implements TabHost {
     // The reveal hides when the pointer leaves it, but a pointer over another app sends this window no moves.
     win.on('blur', () =>
       this.inWin(window, () => {
-        if (window.sidebarReveal && !window.tabDrag && window.main.overlayMode.kind === 'sidebar') {
+        if (window.sidebarReveal && !window.tabDrag && window.main.overlayMode.kind === 'sidebar' && !window.sidebarMenuOpen) {
           window.sidebarReveal = false
+          window.sidebarPinned = false
+          clearTimeout(window.sidebarRevealHide)
+          window.sidebarRevealHide = undefined
           if (window.topToolbarRevealed && !window.topToolbarMenuOpen) this.setOverlay({ kind: 'sidebar' }, false)
           else if (!window.topToolbarRevealed) this.setOverlay({ kind: 'none' }, false)
         }
@@ -979,6 +985,9 @@ export class Browser implements TabHost {
     if (!this.state.settings.sidebarVisible) {
       const mode = this.window.overlayMode
       if (mode.kind === 'none' || mode.kind === 'notice') return this.showNotice(text, TOAST_MS)
+      if (mode.kind === 'sidebar') {
+        return this.cur.sidebarReveal ? this.toasts.send(this.window.overlay.webContents, text) : this.showNotice(text, TOAST_MS)
+      }
       const overlay = overlayRect(mode, this.frame(), !!this.cur.tabDrag)
       if (overlay && overlay.height >= this.frame().content.height) return this.toasts.send(this.window.overlay.webContents, text)
     }
@@ -1164,11 +1173,12 @@ export class Browser implements TabHost {
     const session = this.wins.find((candidate) => candidate.main.win === win)
     if (session && !session.open) return
     if (session) this.use(session)
-    if (this.cur.sidebarReveal) {
-      clearTimeout(this.cur.sidebarRevealHide)
-      this.cur.sidebarRevealHide = undefined
-    }
-    buildSidebarMenu(this).popup({ window: win })
+    const activeSession = this.cur
+    if (activeSession.sidebarReveal) this.setSidebarMenuOpen(true)
+    buildSidebarMenu(this).popup({
+      window: win,
+      callback: () => this.inWin(activeSession, () => this.setSidebarMenuOpen(false))
+    })
   }
 
   private wireSystemContextMenu(window: WindowSession): void {
@@ -1493,7 +1503,13 @@ export class Browser implements TabHost {
     if (mode.kind !== 'peek') this.dropPeek()
     this.bends.screenLeft(this, current, mode)
     if (current.kind === 'find' && mode.kind !== 'find') this.activeTab()?.wc.stopFindInPage('keepSelection')
-    if (mode.kind !== 'sidebar') this.cur.sidebarReveal = false
+    if (mode.kind !== 'sidebar') {
+      this.cur.sidebarReveal = false
+      this.cur.sidebarPinned = false
+      this.cur.sidebarMenuOpen = false
+      clearTimeout(this.cur.sidebarRevealHide)
+      this.cur.sidebarRevealHide = undefined
+    }
     if (mode.kind !== 'sidebar' && !TOP_TOOLBAR_PINNING_OVERLAYS.has(mode.kind)) {
       this.cur.topToolbarRevealed = false
       this.cur.topToolbarPinned = false
@@ -1577,6 +1593,86 @@ export class Browser implements TabHost {
     if (!this.window.prompt?.visible && this.window.overlayMode.kind === 'none') this.activeTab()?.wc.focus()
   }
 
+  private isSidebarAutoHidden(window: WindowSession = this.cur): boolean {
+    return !window.fullscreenTab && isSidebarAutoHidden(this.state.settings, window.compactActive)
+  }
+
+  private scheduleSidebarHide(window: WindowSession): void {
+    window.sidebarRevealHide ??= setTimeout(() => {
+      this.inWin(window, () => {
+        if (window.sidebarPinned || window.sidebarMenuOpen) return
+        this.setSidebarReveal(false)
+      })
+    }, SIDEBAR_REVEAL_HIDE_DELAY_MS)
+  }
+
+  private isPointerInSidebarReach(window: WindowSession): boolean {
+    if (!window.open) return false
+    try {
+      const cursor = screen.getCursorScreenPoint()
+      const bounds = window.main.win.getContentBounds()
+      const px = cursor.x - bounds.x
+      const py = cursor.y - bounds.y
+      if (px < 0 || px >= bounds.width || py < 0 || py >= bounds.height) return false
+      const settings = this.state.settings
+      const reach = settings.sidebarWidth + PAD + SIDEBAR_REVEAL_GRACE_PX
+      return settings.sidebarRight ? px >= bounds.width - reach : px <= reach
+    } catch {
+      return false
+    }
+  }
+
+  setSidebarReveal(show: boolean): void {
+    const window = this.cur
+    if (show) {
+      if (!this.isSidebarAutoHidden(window) || this.panelInFront()) return
+      const kind = window.main.overlayMode.kind
+      if (kind !== 'none' && kind !== 'sidebar' && kind !== 'notice' && kind !== 'tour') return
+      clearTimeout(window.sidebarRevealHide)
+      window.sidebarRevealHide = undefined
+      if (window.sidebarReveal) return
+      window.sidebarReveal = true
+      this.setOverlay({ kind: 'sidebar' }, false)
+      return
+    }
+    clearTimeout(window.sidebarRevealHide)
+    window.sidebarRevealHide = undefined
+    window.sidebarPinned = false
+    window.sidebarMenuOpen = false
+    if (!window.sidebarReveal) return
+    window.sidebarReveal = false
+    if (window.main.overlayMode.kind === 'sidebar') {
+      this.setOverlay(window.topToolbarRevealed ? { kind: 'sidebar' } : { kind: 'none' }, false)
+    } else {
+      this.syncPointerWatch(window)
+      this.syncTrafficLights()
+      this.emitSoon()
+    }
+  }
+
+  private setSidebarHold(field: 'sidebarPinned' | 'sidebarMenuOpen', active: boolean): void {
+    const window = this.cur
+    window[field] = active
+    if (active) {
+      clearTimeout(window.sidebarRevealHide)
+      window.sidebarRevealHide = undefined
+      this.syncPointerWatch(window)
+      return
+    }
+    if (window.sidebarReveal && !window.sidebarPinned && !window.sidebarMenuOpen && !window.tabDrag && window.main.overlayMode.kind === 'sidebar') {
+      if (!this.isPointerInSidebarReach(window)) this.scheduleSidebarHide(window)
+    }
+    this.syncPointerWatch(window)
+  }
+
+  setSidebarPinned(pinned: boolean): void {
+    this.setSidebarHold('sidebarPinned', pinned)
+  }
+
+  setSidebarMenuOpen(open: boolean): void {
+    this.setSidebarHold('sidebarMenuOpen', open)
+  }
+
   private isTopAutoHidden(window: WindowSession = this.cur): boolean {
     return !window.fullscreenTab && isTopToolbarAutoHidden(this.state.settings, window.compactActive)
   }
@@ -1649,6 +1745,8 @@ export class Browser implements TabHost {
       if (sidebarVisible) {
         clearTimeout(window.sidebarRevealHide)
         window.sidebarRevealHide = undefined
+        window.sidebarPinned = false
+        window.sidebarMenuOpen = false
         window.sidebarReveal = false
       }
       if (window.main.overlayMode.kind === 'sidebar' && !window.sidebarReveal && !window.topToolbarRevealed) {
@@ -1663,9 +1761,11 @@ export class Browser implements TabHost {
   }
 
   syncPointerWatch(window: WindowSession = this.cur): void {
-    const watchSidebar = window.sidebarReveal && !window.tabDrag && window.main.overlayMode.kind === 'sidebar'
+    const sidebarAutoHidden = this.isSidebarAutoHidden(window)
+    const watchSidebarReveal = window.sidebarReveal && !window.tabDrag && window.main.overlayMode.kind === 'sidebar'
+    const watchSidebarTrigger = sidebarAutoHidden && !window.sidebarReveal && !window.tabDrag && window.main.overlayMode.kind === 'none'
     const watchTop = this.isTopAutoHidden(window)
-    if (!watchSidebar) {
+    if (!watchSidebarReveal) {
       clearTimeout(window.sidebarRevealHide)
       window.sidebarRevealHide = undefined
     }
@@ -1673,23 +1773,39 @@ export class Browser implements TabHost {
       clearTimeout(window.topToolbarRevealHide)
       window.topToolbarRevealHide = undefined
     }
-    if (!watchSidebar && !watchTop) return window.main.watchPointer(undefined)
+    if (!watchSidebarReveal && !watchSidebarTrigger && !watchTop) return window.main.watchPointer(undefined)
     window.main.watchPointer((pointer) => {
       const settings = this.state.settings
       const size = window.main.size()
       const inWindow = pointer.x >= 0 && pointer.x < size.width && pointer.y >= 0 && pointer.y < size.height
-      if (watchSidebar) {
+      if (watchSidebarTrigger) {
+        const content = window.layout.content
+        const inVerticalBounds = pointer.y >= content.y && pointer.y < content.y + content.height
+        const inEdgeStrip = settings.sidebarRight
+          ? pointer.x >= size.width - SIDEBAR_REVEAL_TRIGGER_PX
+          : pointer.x <= SIDEBAR_REVEAL_TRIGGER_PX
+        if (
+          !window.sidebarReveal &&
+          window.main.overlayMode.kind === 'none' &&
+          window.main.win.isFocused() &&
+          inWindow &&
+          inVerticalBounds &&
+          inEdgeStrip
+        ) {
+          this.inWin(window, () => this.setSidebarReveal(true))
+        }
+      }
+      if (watchSidebarReveal) {
         const reach = settings.sidebarWidth + PAD + SIDEBAR_REVEAL_GRACE_PX
-        if (inWindow && (settings.sidebarRight ? pointer.x >= size.width - reach : pointer.x <= reach)) {
+        if (
+          window.sidebarPinned ||
+          window.sidebarMenuOpen ||
+          (inWindow && (settings.sidebarRight ? pointer.x >= size.width - reach : pointer.x <= reach))
+        ) {
           clearTimeout(window.sidebarRevealHide)
           window.sidebarRevealHide = undefined
         } else {
-          window.sidebarRevealHide ??= setTimeout(() => {
-            this.inWin(window, () => {
-              window.sidebarReveal = false
-              this.setOverlay(window.topToolbarRevealed ? { kind: 'sidebar' } : { kind: 'none' }, false)
-            })
-          }, SIDEBAR_REVEAL_HIDE_DELAY_MS)
+          this.scheduleSidebarHide(window)
         }
       }
       if (watchTop) {
@@ -1824,8 +1940,19 @@ export class Browser implements TabHost {
 
   peekLink(tab: LiveTab, url: string): boolean {
     if (!/^https?:/i.test(url) || tab.host !== this) return false
+    this.use(this.winOf(tab))
     this.openPeek(tab.profileId, url)
     return true
+  }
+
+  onPageMouseDown(tab: LiveTab): void {
+    const window = this.winOf(tab)
+    if (!window?.open) return
+    this.inWin(window, () => {
+      if (this.cur.sidebarReveal && !this.cur.sidebarPinned && !this.cur.sidebarMenuOpen) {
+        this.setSidebarReveal(false)
+      }
+    })
   }
 
   setTabDrag(id: ID | undefined): void {
@@ -1946,6 +2073,10 @@ export class Browser implements TabHost {
     this.cur.fullscreenTab = on ? tab : undefined
     if (on) {
       this.cur.sidebarReveal = false
+      this.cur.sidebarPinned = false
+      this.cur.sidebarMenuOpen = false
+      clearTimeout(this.cur.sidebarRevealHide)
+      this.cur.sidebarRevealHide = undefined
       this.setTopToolbarRevealed(false)
       if (this.window.overlayMode.kind === 'sidebar') this.setOverlay({ kind: 'none' }, false)
     }

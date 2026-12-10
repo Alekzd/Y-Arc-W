@@ -2,7 +2,7 @@ import { useEffect, useRef, type DragEvent, type MouseEvent, type ReactNode } fr
 import type { DropTarget } from '../../shared/actions'
 import type { EditRequest } from '../../shared/ipc'
 import { MAX_PANES, paneIds, splitRows } from '../../shared/split'
-import { activeVisibleTabIds, hasActiveTabInNodes, isAwayFromSaved, spaceItems, tabTitle } from '../../shared/tree'
+import { folderPeekVisibleIds, hasActiveTabInNodes, isAwayFromSaved, spaceItems, tabTitle } from '../../shared/tree'
 import type { AppState, ID, PinnedCanvas, PinnedNode, Space, TabItem } from '../../shared/types'
 import { arc, cx, dispatch, displayHost, isMac, openMenu } from './api'
 import { Favicon, Icon } from './icons'
@@ -62,11 +62,13 @@ export function FavoriteTile({ item, index, ctx, onDrop }: { item: TabItem; inde
   const active = space.activeItemId === item.id
   const selected = !!ctx.selectedIds?.has(item.id)
   const live = state.live[item.id]
+  const away = isAwayFromSaved(item, live?.url)
   const dropPos = hint && 'id' in hint && hint.id === item.id ? hint.pos : undefined
+  const title = away && item.savedUrl ? `${itemTitle(state, item)} (Pinned: ${item.savedUrl})` : itemTitle(state, item)
   return (
     <div
-      className={cx('favorite', active && 'active', selected && 'selected', live && 'live', dropPos && 'drop-into')}
-      title={itemTitle(state, item)}
+      className={cx('favorite', active && 'active', selected && 'selected', live && 'live', away && 'away', dropPos && 'drop-into')}
+      title={title}
       draggable
       onDragStart={(event) => startDrag(event, item.id)}
       onDragOver={(event) => {
@@ -82,7 +84,7 @@ export function FavoriteTile({ item, index, ctx, onDrop }: { item: TabItem; inde
         dispatch({ type: 'activate', id: item.id })
       }}
       onAuxClick={(event) => event.button === 1 && dispatch({ type: 'close', id: item.id })}
-      onContextMenu={openMenu({ type: 'itemMenu', id: item.id })}
+      onContextMenu={openMenu({ type: 'itemMenu', id: item.id, selectedIds: selected && ctx.selectedIds && ctx.selectedIds.size > 1 ? [...ctx.selectedIds] : undefined })}
     >
       <Favicon url={item.url} favicon={live?.favicon ?? item.favicon} />
     </div>
@@ -121,22 +123,22 @@ export function SidebarList({
   activeOnly?: boolean
 }) {
   const { rows, hidden } = splitRows(ctx.space.splits, list)
-  const activeIds = activeVisibleTabIds(ctx.space)
+  const peekIds = folderPeekVisibleIds(ctx.space, ctx.state.live)
   return (
     <>
       {list.map((node, index) => {
         if ('kind' in node && node.kind === 'folder') {
-          if (activeOnly && !hasActiveTabInNodes(node.children, activeIds)) return null
-          return <FolderRow key={node.id} node={node} ctx={ctx} index={index} parentId={folderId} onDrop={onDrop} activeOnly={activeOnly} activeIds={activeIds} />
+          if (activeOnly && !hasActiveTabInNodes(node.children, peekIds)) return null
+          return <FolderRow key={node.id} node={node} ctx={ctx} index={index} parentId={folderId} onDrop={onDrop} activeOnly={activeOnly} peekIds={peekIds} />
         }
         if ('kind' in node && node.kind === 'canvas') return null
         if (hidden.has(node.id)) return null
         const ids = rows.get(node.id)
         if (!ids) {
-          if (activeOnly && !activeIds.has(node.id)) return null
+          if (activeOnly && !peekIds.has(node.id)) return null
           return <TabRow key={node.id} item={node} ctx={ctx} section={section} folderId={folderId} index={index} onDrop={onDrop} />
         }
-        if (activeOnly && !ids.some((id) => activeIds.has(id))) return null
+        if (activeOnly && !ids.some((id) => peekIds.has(id))) return null
         const last = Math.max(...ids.map((id) => list.findIndex((listed) => listed.id === id)))
         return <SplitRow key={`split-${node.id}`} ids={ids} ctx={ctx} section={section} folderId={folderId} index={index} after={last + 1} onDrop={onDrop} />
       })}
@@ -253,7 +255,7 @@ function SplitRow({
                 dispatch({ type: 'activate', id: item.id })
               }}
               onAuxClick={(event) => event.button === 1 && dispatch({ type: 'close', id: item.id })}
-              onContextMenu={openMenu({ type: 'itemMenu', id: item.id })}
+              onContextMenu={openMenu({ type: 'itemMenu', id: item.id, selectedIds: selected && ctx.selectedIds && ctx.selectedIds.size > 1 ? [...ctx.selectedIds] : undefined })}
             >
               <Favicon url={item.url} favicon={live?.favicon ?? item.favicon} />
               <span className="title">{itemTitle(state, item)}</span>
@@ -283,9 +285,14 @@ function takeKeyboardFromPage(onLost: () => void): () => void {
 function RenameInput({ initial, onDone }: { initial: string; onDone: (value: string | undefined) => void }) {
   const ref = useRef<HTMLInputElement>(null)
   useEffect(() => {
+    dispatch({ type: 'sidebarPin' })
     ref.current?.focus()
     ref.current?.select()
-    return takeKeyboardFromPage(() => ref.current?.blur())
+    const releaseKeyboard = takeKeyboardFromPage(() => ref.current?.blur())
+    return () => {
+      releaseKeyboard()
+      dispatch({ type: 'sidebarUnpin' })
+    }
   }, [])
   const finish = (value: string | undefined) => onDone(value === initial ? undefined : value)
   return (
@@ -310,7 +317,7 @@ function FolderRow({
   parentId,
   onDrop,
   activeOnly,
-  activeIds
+  peekIds
 }: {
   node: Extract<PinnedNode, { kind: 'folder' }>
   ctx: Ctx
@@ -318,19 +325,20 @@ function FolderRow({
   parentId?: ID
   onDrop: OnDrop
   activeOnly?: boolean
-  activeIds: ReadonlySet<ID>
+  peekIds: ReadonlySet<ID>
 }) {
   const { pos, onDragOver, cls } = useRowDrop(ctx, node.id, node.live ? undefined : 'into')
   const editing = ctx.edit?.kind === 'renameFolder' && ctx.edit.id === node.id
-  const hasActive = hasActiveTabInNodes(node.children, activeIds)
-  const peeking = hasActive && (!node.open || !!activeOnly)
+  const hasLiveOrActive = hasActiveTabInNodes(node.children, peekIds)
+  const peeking = hasLiveOrActive && (!node.open || !!activeOnly)
   const renderFull = node.open && !activeOnly && (node.children.length > 0 || node.live)
   const renderPeek = !renderFull && peeking && node.children.length > 0
   return (
     <>
       <div
-        className={cx('row folder', node.open && 'open', peeking && 'has-active', cls)}
+        className={cx('row folder', node.open && 'open', hasLiveOrActive && 'has-active', cls)}
         aria-expanded={node.open}
+        data-peeking={peeking || undefined}
         draggable={!editing}
         onDragStart={(event) => startDrag(event, node.id)}
         onDragOver={onDragOver}
@@ -341,7 +349,7 @@ function FolderRow({
         onDoubleClick={() => ctx.setEdit({ kind: 'renameFolder', id: node.id })}
         onContextMenu={openMenu({ type: 'folderMenu', id: node.id })}
       >
-        <Icon name={node.live ? 'liveFolder' : peeking ? 'folderActive' : 'folder'} size={16} />
+        <Icon name={node.live ? 'liveFolder' : peeking ? 'folderActive' : node.open ? 'folderOpen' : 'folder'} size={16} />
         {editing ? (
           <RenameInput
             initial={node.name}
@@ -487,9 +495,12 @@ function TabRow({ item, ctx, section, folderId, index, onDrop }: { item: TabItem
         if (event.shiftKey && !active) dispatch({ type: 'splitWith', id: item.id })
         else dispatch({ type: 'activate', id: item.id })
       }}
-      onAuxClick={(event) => event.button === 1 && dispatch({ type: 'close', id: item.id })}
+      onAuxClick={(event) => {
+        if (event.button !== 1) return
+        dispatch({ type: section === 'pinned' && !live ? 'removePinned' : 'close', id: item.id })
+      }}
       onDoubleClick={() => ctx.setEdit({ kind: 'rename', id: item.id })}
-      onContextMenu={openMenu({ type: 'itemMenu', id: item.id })}
+      onContextMenu={openMenu({ type: 'itemMenu', id: item.id, selectedIds: selected && ctx.selectedIds && ctx.selectedIds.size > 1 ? [...ctx.selectedIds] : undefined })}
       title={live ? live.url : `${item.url} (Unloaded)`}
       aria-label={!live ? `${title} (Unloaded)` : undefined}
     >

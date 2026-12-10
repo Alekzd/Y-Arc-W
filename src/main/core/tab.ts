@@ -11,6 +11,7 @@ import {
   type Session,
   type WebContents
 } from 'electron'
+import { PAGE_IPC } from '../../shared/ipc'
 import type { ID, LiveInfo } from '../../shared/types'
 import { originOf } from '../../shared/url'
 import { normalizeZoomFactor } from '../../shared/zoom'
@@ -35,6 +36,7 @@ export interface TabHost {
   interceptLink?(tab: LiveTab, url: string): boolean
   /** A link the user shift-clicked; return true if it opened in Peek instead of a new window. */
   peekLink?(tab: LiveTab, url: string): boolean
+  onPageMouseDown?(tab: LiveTab): void
   onPopupBlocked?(tab: LiveTab, url: string): void
 }
 
@@ -244,8 +246,20 @@ export class LiveTab {
       this.host.onTabChanged(this, {})
     })
     wc.on('input-event', (_e, input) => {
+      if (input.type === 'mouseDown') this.host.onPageMouseDown?.(this)
       if (input.type === 'mouseUp') this.lastClick = Date.now()
       if (input.type === 'mouseDown' || input.type === 'mouseUp' || input.type === 'keyDown' || input.type === 'rawKeyDown' || input.type === 'touchEnd') this.lastActivation = Date.now()
+    })
+    wc.ipc.on(PAGE_IPC.peekLink, (_event, rawUrl: unknown) => {
+      if (typeof rawUrl !== 'string' || rawUrl.length > 8192) return
+      let parsed: URL
+      try {
+        parsed = new URL(rawUrl)
+      } catch {
+        return
+      }
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return
+      this.host.peekLink?.(this, parsed.href)
     })
     wc.on('will-navigate', (e, url) => {
       if (!WEB_SCHEMES.test(url)) {

@@ -101,3 +101,12 @@ test('saved shortcuts keep only known, changeable commands and valid keys', () =
   assert.equal(validShortcuts(['Cmd+K'], mac), undefined)
   assert.equal(validShortcuts(null, mac), undefined)
 })
+
+test('toggleSidebar accepts Mod+Alt+C and new commands default unbound', () => {
+  assert.equal(commandForInput(press('KeyC', { meta: true, alt: true }), mac), 'toggleSidebar')
+  assert.equal(commandForInput(press('KeyC', { control: true, alt: true }), windows), 'toggleSidebar')
+  assert.deepEqual(effectiveKeymap(mac).get('resetToSaved'), [])
+  assert.deepEqual(effectiveKeymap(mac).get('splitSeparate'), [])
+  assert.equal(canRemap('resetToSaved'), true)
+  assert.equal(canRemap('splitSeparate'), true)
+})

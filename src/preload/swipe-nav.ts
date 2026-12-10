@@ -44,6 +44,48 @@ if (window === window.top) {
   })
 }
 
+window.addEventListener('click', onAltClick, { capture: true })
+
+function isEditableElement(el: EventTarget | null): boolean {
+  if (!(el instanceof Element)) return false
+  if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement) return true
+  if (el instanceof HTMLElement && el.isContentEditable) return true
+  return !!el.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"], [contenteditable="plaintext-only"]')
+}
+
+function isEditableTarget(target: EventTarget | null, path: EventTarget[]): boolean {
+  const direct = target instanceof Node && !(target instanceof Element) ? target.parentElement : target
+  if (isEditableElement(direct)) return true
+  return path.some((node) => isEditableElement(node))
+}
+
+function findAnchor(target: EventTarget | null, path: EventTarget[]): HTMLAnchorElement | null {
+  for (const node of path) {
+    if (node instanceof HTMLAnchorElement && node.hasAttribute('href')) return node
+  }
+  const el = target instanceof Element ? target : target instanceof Node ? target.parentElement : null
+  return el ? el.closest<HTMLAnchorElement>('a[href]') : null
+}
+
+function onAltClick(event: MouseEvent): void {
+  if (!event.isTrusted || event.defaultPrevented) return
+  if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.button !== 0) return
+  const path = typeof event.composedPath === 'function' ? event.composedPath() : []
+  if (isEditableTarget(event.target, path)) return
+  const anchor = findAnchor(event.target, path)
+  if (!anchor) return
+  let resolved: URL
+  try {
+    resolved = new URL(anchor.href, window.location.href)
+  } catch {
+    return
+  }
+  if (resolved.protocol !== 'http:' && resolved.protocol !== 'https:') return
+  event.preventDefault()
+  event.stopPropagation()
+  ipcRenderer.send(PAGE_IPC.peekLink, resolved.href)
+}
+
 function onWheel(e: WheelEvent): void {
   if (!e.isTrusted || e.ctrlKey || e.deltaMode !== WheelEvent.DOM_DELTA_PIXEL) return
   if (gesture.over || e.timeStamp - gesture.at > gesture.gap) gesture = newGesture(e.timeStamp, false, LOST_END_MS)

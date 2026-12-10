@@ -10,7 +10,7 @@ import { markGetStartedUsed } from '../../shared/get-started'
 import { commandForInput, type CommandId } from '../../shared/keymap'
 import { validSettingsPatch } from '../../shared/settings'
 import { normalizeCompactModePolicy } from '../../shared/sidebar-geometry'
-import { resizeGroup, splitOf } from '../../shared/split'
+import { MAX_PANES, resizeGroup, splitOf } from '../../shared/split'
 import { findCanvas, findFolder, findItem, spaceItems } from '../../shared/tree'
 import type { ID } from '../../shared/types'
 import type { Browser } from '../browser'
@@ -248,7 +248,14 @@ export function runCommand(browser: Browser, cmd: CommandId | string): void {
       browser.window.sendToOverlay(IPC.find, { step: cmd === 'findNext' ? 1 : -1 })
       return
     case 'duplicate':
+      if (space.activeItemId) return void dispatch(browser, { type: 'duplicate', id: space.activeItemId })
       if (tab) browser.tabs.newTab(tab.wc.getURL())
+      return
+    case 'resetToSaved':
+      if (space.activeItemId) browser.tabs.resetToSaved(space.activeItemId)
+      return
+    case 'splitSeparate':
+      if (space.activeItemId) browser.splits.separateFromSplit(space.activeItemId)
       return
     case 'focusPage':
       return void tab?.wc.focus()
@@ -347,6 +354,10 @@ export async function dispatch(browser: Browser, action: Action): Promise<void> 
       return browser.tabs.showStart()
     case 'unload':
       return browser.tabs.unload(action.id)
+    case 'unloadFolder':
+      return browser.tabs.unloadFolder(action.id)
+    case 'newTabInFolder':
+      return void browser.tabs.newTabInFolder(action.folderId)
     case 'mute': {
       const muted = browser.live.get(action.id)
       if (muted) muted.wc.setAudioMuted(!muted.wc.isAudioMuted())
@@ -362,7 +373,10 @@ export async function dispatch(browser: Browser, action: Action): Promise<void> 
     case 'copyUrl':
     case 'devtools':
     case 'find': {
-      if (!tab) return
+      if (!tab) {
+        if (action.type === 'copyUrl') browser.toast('No page URL to copy')
+        return
+      }
       if (action.type === 'devtools' && browser.docksDevtools(tab)) return browser.devtools.toggle(tab)
       const toast = runPageAction(tab.wc, action)
       if (toast) browser.toast(toast)
@@ -393,8 +407,10 @@ export async function dispatch(browser: Browser, action: Action): Promise<void> 
       return browser.spaces.switchSpace(action.id)
     case 'switchSpaceRelative': {
       const list = browser.state.spaces
+      if (list.length <= 1) return
       const index = list.findIndex((other) => other.id === space.id)
-      const next = list[index + action.delta]
+      if (index < 0) return
+      const next = list[(index + action.delta + list.length) % list.length]
       if (next) browser.spaces.switchSpace(next.id)
       return
     }
@@ -432,6 +448,11 @@ export async function dispatch(browser: Browser, action: Action): Promise<void> 
       return browser.splits.splitWith(action.id, action.at)
     case 'applySplitPreset':
       return browser.splits.applySplitPreset(action.itemIds, action.preset)
+    case 'splitSelected':
+      if (Array.isArray(action.ids) && action.ids.length >= 2) {
+        browser.splits.applySplitPreset(action.ids.slice(0, MAX_PANES), 'horizontal')
+      }
+      return
     case 'splitMenu':
       return buildSplitMenu(browser, action.id)?.popup({ window: browser.window.win, x: Math.round(action.x), y: Math.round(action.y) })
     case 'moveInSplit':
@@ -465,6 +486,10 @@ export async function dispatch(browser: Browser, action: Action): Promise<void> 
       const keepTop = browser.cur.topToolbarRevealed
       return browser.setOverlay(action.show || keepTop ? { kind: 'sidebar' } : { kind: 'none' }, false)
     }
+    case 'sidebarPin':
+      return browser.setSidebarPinned(true)
+    case 'sidebarUnpin':
+      return browser.setSidebarPinned(false)
     case 'windowDrag':
       return browser.window.handleWindowDrag(action)
     case 'overlay':
@@ -605,7 +630,7 @@ export async function dispatch(browser: Browser, action: Action): Promise<void> 
       return browser.setOverlay({ kind: 'extensions', profileId: action.profileId, anchor: { ...action.anchor, x: action.anchor.x + origin.x, y: action.anchor.y + origin.y } })
     }
     case 'itemMenu':
-      return buildItemMenu(browser, action.id)?.popup({ window: browser.window.win })
+      return buildItemMenu(browser, action.id, action.selectedIds)?.popup({ window: browser.window.win })
     case 'folderMenu':
       return buildFolderMenu(browser, action.id)?.popup({ window: browser.window.win })
     case 'canvasMenu':

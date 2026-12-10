@@ -15,6 +15,7 @@ export type CommandId =
   | 'closeTab'
   | 'reopenClosed'
   | 'togglePin'
+  | 'resetToSaved'
   | 'muteTab'
   | 'unloadTab'
   | 'clearToday'
@@ -31,6 +32,7 @@ export type CommandId =
   | `tab${1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9}`
   | 'splitAdd'
   | 'splitClose'
+  | 'splitSeparate'
   | 'flipSplit'
   | 'find'
   | 'findNext'
@@ -104,7 +106,7 @@ const numbered = (prefix: 'space' | 'tab', title: string, mac: string, other: st
 export const BINDINGS: Binding[] = [
   { id: 'newTab', title: 'New Tab', ...both('Mod+T'), palette: false },
   { id: 'editUrl', title: 'Edit URL', mac: ['Cmd+L'], other: ['Ctrl+L', 'Alt+D'] },
-  { id: 'toggleSidebar', title: 'Toggle Sidebar', ...both('Mod+S'), palette: true, alias: 'Compact Mode' },
+  { id: 'toggleSidebar', title: 'Toggle Sidebar', ...both('Mod+S', 'Mod+Alt+C'), palette: true, alias: 'Compact Mode' },
   { id: 'toggleTopToolbar', title: 'Toggle Top Toolbar', mac: [], other: [], palette: true },
   { id: 'toggleBookmarkBar', title: 'Toggle Bookmark Bar', ...both('Mod+Shift+B'), palette: true },
   { id: 'bookmarkCurrent', title: 'Bookmark Current Page', ...both('Mod+Alt+D'), palette: true },
@@ -116,6 +118,7 @@ export const BINDINGS: Binding[] = [
   { id: 'closeTab', title: 'Close Tab', mac: ['Cmd+W'], other: ['Ctrl+W', 'Ctrl+F4'], palette: true },
   { id: 'reopenClosed', title: 'Reopen Closed Tab', ...both('Mod+Shift+T'), palette: true },
   { id: 'togglePin', title: 'Pin / Unpin Tab', ...both('Mod+D'), palette: true },
+  { id: 'resetToSaved', title: 'Back to Pinned URL', ...both(), palette: true },
   { id: 'muteTab', title: 'Mute / Unmute Tab', ...both('Mod+Shift+M'), palette: true },
   { id: 'unloadTab', title: 'Unload Tab', mac: [], other: [], palette: true },
   { id: 'clearToday', title: 'Clear Unpinned Tabs', ...both('Mod+Shift+K'), palette: true },
@@ -132,6 +135,7 @@ export const BINDINGS: Binding[] = [
   ...numbered('tab', 'Go to Tab', 'Cmd', 'Ctrl'),
   { id: 'splitAdd', title: 'Add Split View', mac: ['Ctrl+Shift+Equal'], other: ['Ctrl+Shift+Equal'], palette: true },
   { id: 'splitClose', title: 'Close Split View', mac: ['Ctrl+Shift+Minus'], other: ['Ctrl+Shift+Minus'], palette: true },
+  { id: 'splitSeparate', title: 'Separate Active Tab from Split', ...both(), palette: true },
   { id: 'flipSplit', title: 'Flip Split Orientation', mac: [], other: [], palette: true },
   { id: 'find', title: 'Find in Page', ...both('Mod+F'), palette: true },
   { id: 'findNext', title: 'Find Next', ...both('Mod+G', 'F3') },
