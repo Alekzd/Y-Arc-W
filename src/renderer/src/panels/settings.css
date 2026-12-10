@@ -551,8 +551,9 @@
 }
 
 .settings .set-name {
-  flex: 1 1 160px;
-  min-width: 0;
+  flex: 1 1 110px;
+  width: 0;
+  min-width: 80px;
   padding: 5px 8px;
   margin-left: -4px;
   font: inherit;
@@ -576,6 +577,7 @@
 
 .settings .set-input {
   flex: 1;
+  width: 0;
   min-width: 0;
   padding: 6px 9px;
   font: inherit;
@@ -586,14 +588,20 @@
   outline: none;
 }
 
+.settings .set-control > .set-input {
+  flex: 0 1 240px;
+  width: min(240px, 100%);
+}
+
 .settings .set-input:focus {
   border-color: var(--accent);
   box-shadow: 0 0 0 3px color-mix(in oklab, var(--accent) 22%, transparent);
 }
 
 .settings .used-by {
-  flex: 1;
+  flex: 0 1 auto;
   min-width: 0;
+  max-width: 100%;
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-end;

@@ -5,6 +5,7 @@ import {
   cookieMatchesHost,
   formatClearedSummary,
   normalizeClearOrigin,
+  parseClearSiteInput,
   validateClearBrowsingDataRequest
 } from '../../src/shared/browsing-data.ts'
 import { SessionCookieJar } from '../../src/main/core/session-cookies.ts'
@@ -25,6 +26,23 @@ describe('Clear Browsing Data validation and cookie host scoping', () => {
     assert.equal(normalizeClearOrigin('https://user:pass@example.com'), null)
     assert.equal(normalizeClearOrigin('not a url'), null)
     assert.equal(normalizeClearOrigin(123), null)
+  })
+
+  test('parseClearSiteInput normalizes bare domains, localhost, and full URLs while blocking unsafe inputs', () => {
+    assert.equal(parseClearSiteInput(''), undefined)
+    assert.equal(parseClearSiteInput('   '), undefined)
+    assert.equal(parseClearSiteInput('github.com'), 'https://github.com')
+    assert.equal(parseClearSiteInput('entra.microsoft.com/path?x=1'), 'https://entra.microsoft.com')
+    assert.equal(parseClearSiteInput('localhost:3000'), 'http://localhost:3000')
+    assert.equal(parseClearSiteInput('http://127.0.0.1:8080/test'), 'http://127.0.0.1:8080')
+    assert.equal(parseClearSiteInput('https://portal.azure.com/#home'), 'https://portal.azure.com')
+
+    assert.equal(parseClearSiteInput('chrome-extension://abcdef'), null)
+    assert.equal(parseClearSiteInput('file:///C:/test.txt'), null)
+    assert.equal(parseClearSiteInput('javascript:alert(1)'), null)
+    assert.equal(parseClearSiteInput('foo bar.com'), null)
+    assert.equal(parseClearSiteInput('singleword'), null)
+    assert.equal(parseClearSiteInput('https://user:pass@example.com'), null)
   })
 
   test('validateClearBrowsingDataRequest enforces profile membership, boolean flags, non-empty selection, and origin+history guard', () => {

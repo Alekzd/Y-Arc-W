@@ -38,6 +38,26 @@ export function normalizeClearOrigin(raw: unknown): string | undefined | null {
   return parsed.origin
 }
 
+const LOCAL_HOST_RE = /^(localhost|\d{1,3}(\.\d{1,3}){3}|\[[0-9a-f:]+\])(:\d+)?([/?#].*)?$/i
+const DOMAIN_HOST_RE = /^([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}(:\d+)?([/?#].*)?$/i
+
+/**
+ * Parses a user-typed website or full http(s) URL into a canonical `http(s)` origin.
+ * Accepts bare domains (`github.com`), localhost/IP (`localhost:3000`), or full URLs.
+ * Returns `undefined` for empty input, or `null` for invalid/disallowed schemes.
+ */
+export function parseClearSiteInput(raw: unknown): string | undefined | null {
+  if (raw === undefined || raw === null) return undefined
+  if (typeof raw !== 'string') return null
+  const trimmed = raw.trim()
+  if (!trimmed) return undefined
+  if (/\s/.test(trimmed)) return null
+  if (LOCAL_HOST_RE.test(trimmed)) return normalizeClearOrigin(`http://${trimmed}`)
+  if (DOMAIN_HOST_RE.test(trimmed)) return normalizeClearOrigin(`https://${trimmed}`)
+  if (/^[a-z][a-z0-9+.-]*:/i.test(trimmed)) return normalizeClearOrigin(trimmed)
+  return null
+}
+
 /** Matches a Chromium cookie domain (with or without leading dot) against a target hostname. */
 export function cookieMatchesHost(cookieDomain: string | undefined, hostname: string): boolean {
   const target = hostname.trim().toLowerCase().replace(/\.$/, '')

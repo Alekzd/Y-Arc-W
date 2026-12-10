@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
 import logo from '../../../../build/icon.svg'
 import { cleanAmbientSite, matchesAmbientSite } from '../../../shared/bends'
-import { formatClearedSummary, normalizeClearOrigin } from '../../../shared/browsing-data'
+import { formatClearedSummary, normalizeClearOrigin, parseClearSiteInput } from '../../../shared/browsing-data'
 import { resolveSpaceChromeTheme } from '../../../shared/chrome-theme'
 import { sanitizeChromeMods, type ChromeModId } from '../../../shared/ipc-types'
 import { cleanMatch, matchingRoute } from '../../../shared/link-routes'
@@ -686,7 +686,8 @@ function ClearBrowsingDataGroup({ state }: { state: AppState }) {
     return typeof normalized === 'string' ? normalized : undefined
   }, [currentTab.url])
   const [profileId, setProfileId] = useState(space.profileId)
-  const [scope, setScope] = useState<'profile' | 'origin'>('profile')
+  const [scope, setScope] = useState<'profile' | 'origin' | 'custom'>('profile')
+  const [customSite, setCustomSite] = useState('')
   const [cache, setCache] = useState(true)
   const [cookies, setCookies] = useState(true)
   const [siteData, setSiteData] = useState(false)
@@ -696,16 +697,24 @@ function ClearBrowsingDataGroup({ state }: { state: AppState }) {
 
   const resolvedProfileId = state.profiles.some((p) => p.id === profileId) ? profileId : space.profileId
   const canScopeToActiveOrigin = !!activeOrigin && resolvedProfileId === space.profileId
-  const effectiveScope: 'profile' | 'origin' = scope === 'origin' && canScopeToActiveOrigin ? 'origin' : 'profile'
-  const effectiveHistory = effectiveScope === 'profile' && history
+  const effectiveScope: 'profile' | 'origin' | 'custom' = scope === 'origin' && !canScopeToActiveOrigin ? 'profile' : scope
+  const parsedCustomOrigin = effectiveScope === 'custom' ? parseClearSiteInput(customSite) : undefined
+  const resolvedOrigin =
+    effectiveScope === 'origin'
+      ? activeOrigin
+      : effectiveScope === 'custom' && typeof parsedCustomOrigin === 'string'
+        ? parsedCustomOrigin
+        : undefined
+  const isSiteScoped = effectiveScope !== 'profile'
+  const effectiveHistory = !isSiteScoped && history
   const selectedProfile = state.profiles.find((p) => p.id === resolvedProfileId)
-  const targetLabel =
-    effectiveScope === 'origin' && activeOrigin ? URL.parse(activeOrigin)?.host ?? activeOrigin : (selectedProfile?.name ?? 'this profile')
-  const hasSelection = cache || cookies || siteData || effectiveHistory
+  const targetLabel = resolvedOrigin ? (URL.parse(resolvedOrigin)?.host ?? resolvedOrigin) : (selectedProfile?.name ?? 'this profile')
+  const customSiteInvalid = effectiveScope === 'custom' && parsedCustomOrigin === null
+  const canRun = !busy && (cache || cookies || siteData || effectiveHistory) && (!isSiteScoped || !!resolvedOrigin)
   const destructive = cookies || siteData || effectiveHistory
 
   const runClear = async () => {
-    if (busy || !hasSelection) return
+    if (!canRun) return
     if (destructive) {
       const parts = [cache && 'cache', cookies && 'cookies', siteData && 'site storage', effectiveHistory && 'browsing history'].filter(Boolean).join(', ')
       if (!window.confirm(`Clear ${parts} for ${targetLabel}? This cannot be undone.`)) return
@@ -719,7 +728,7 @@ function ClearBrowsingDataGroup({ state }: { state: AppState }) {
         cookies,
         siteData,
         history: effectiveHistory,
-        ...(effectiveScope === 'origin' && activeOrigin ? { origin: activeOrigin } : undefined)
+        ...(resolvedOrigin ? { origin: resolvedOrigin } : undefined)
       })
       if (res.ok) {
         setStatus({ kind: 'ok', text: formatClearedSummary(res.cleared, targetLabel) })
@@ -742,7 +751,7 @@ function ClearBrowsingDataGroup({ state }: { state: AppState }) {
             value={resolvedProfileId}
             onChange={(next) => {
               setProfileId(next)
-              if (next !== space.profileId) setScope('profile')
+              if (next !== space.profileId && scope === 'origin') setScope('profile')
               setStatus(undefined)
             }}
           >
@@ -756,13 +765,23 @@ function ClearBrowsingDataGroup({ state }: { state: AppState }) {
       ) : null}
       <Row
         title="Scope"
-        hint={canScopeToActiveOrigin ? `Clear the whole profile or only ${targetLabel}.` : 'Open a website to clear data for a single site.'}
+        hint={
+          effectiveScope === 'custom'
+            ? 'Clear cache, cookies, or site storage for one specific website.'
+            : effectiveScope === 'origin'
+              ? `Only data for ${targetLabel} will be cleared.`
+              : 'Choose Entire profile or target a single website.'
+        }
       >
         <Select
           label="Clear scope"
           value={effectiveScope}
           onChange={(next) => {
-            setScope(next === 'origin' ? 'origin' : 'profile')
+            const nextScope = next === 'origin' || next === 'custom' ? next : 'profile'
+            setScope(nextScope)
+            if (nextScope === 'custom' && !customSite.trim() && activeOrigin) {
+              setCustomSite(URL.parse(activeOrigin)?.host ?? '')
+            }
             setStatus(undefined)
           }}
         >
@@ -770,8 +789,33 @@ function ClearBrowsingDataGroup({ state }: { state: AppState }) {
           {canScopeToActiveOrigin && activeOrigin ? (
             <option value="origin">Current site ({URL.parse(activeOrigin)?.host ?? activeOrigin})</option>
           ) : null}
+          <option value="custom">Specific site…</option>
         </Select>
       </Row>
+      {effectiveScope === 'custom' ? (
+        <Row
+          title="Website"
+          hint={
+            customSiteInvalid
+              ? 'Enter a valid http(s) website or domain (no file:// or chrome-extension://).'
+              : resolvedOrigin
+                ? `Target origin: ${resolvedOrigin}`
+                : 'Enter a domain (e.g. github.com) or full http(s) URL.'
+          }
+        >
+          <input
+            type="text"
+            className="set-input"
+            aria-label="Specific website to clear"
+            placeholder="github.com or https://example.com"
+            value={customSite}
+            onChange={(event) => {
+              setCustomSite(event.target.value)
+              setStatus(undefined)
+            }}
+          />
+        </Row>
+      ) : null}
       <ToggleRow title="Cache" hint="Cached images, scripts, and HTTP responses." checked={cache} onChange={(v) => { setCache(v); setStatus(undefined) }} />
       <ToggleRow
         title="Cookies"
@@ -787,19 +831,25 @@ function ClearBrowsingDataGroup({ state }: { state: AppState }) {
       />
       <ToggleRow
         title="Browsing history"
-        hint={effectiveScope === 'origin' ? 'Switch scope to Entire profile to clear browsing history.' : 'Clears saved visits for this profile.'}
+        hint={isSiteScoped ? 'Switch scope to Entire profile to clear browsing history.' : 'Clears saved visits for this profile.'}
         checked={effectiveHistory}
-        disabled={effectiveScope === 'origin'}
+        disabled={isSiteScoped}
         onChange={(v) => { setHistory(v); setStatus(undefined) }}
       />
       <Row
         title="Action"
-        hint={status ? status.text : `Target: ${targetLabel}. No keyboard shortcut is bound.`}
+        hint={
+          status
+            ? status.text
+            : isSiteScoped && !resolvedOrigin
+              ? 'Enter a valid website above to enable clearing.'
+              : `Target: ${targetLabel}. No keyboard shortcut is bound.`
+        }
       >
         <button
           type="button"
           className={cx('btn', destructive ? 'danger' : 'primary')}
-          disabled={busy || !hasSelection}
+          disabled={!canRun}
           onClick={() => void runClear()}
         >
           {busy ? 'Clearing…' : 'Clear Data'}
