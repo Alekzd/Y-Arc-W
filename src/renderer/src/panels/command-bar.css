@@ -1,6 +1,10 @@
 .panel.command {
   top: 30vh;
   width: min(766px, calc(100vw - 64px));
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100vh - 20vh - 16px);
+  overflow: hidden;
   border-radius: var(--radius-xl);
   background: color-mix(in oklab, var(--space) 10%, var(--panel));
 }
@@ -81,6 +85,7 @@
 }
 
 .command .field {
+  flex: none;
   display: flex;
   align-items: center;
   gap: 14px;
@@ -114,6 +119,8 @@
 .command .results {
   padding: 8px 10px 10px;
   max-height: none;
+  min-height: 0;
+  overflow-y: auto;
 }
 
 .command .result {
@@ -134,8 +141,9 @@
 }
 
 .command .result.sel {
-  --sel-fg: --text-on(var(--space-strong));
-  background: var(--space-strong);
+  --sel-bg: oklch(from var(--space) clamp(0.34, calc(l * 0.67), 0.48) c h);
+  --sel-fg: --text-on(var(--sel-bg));
+  background: var(--sel-bg);
   color: var(--sel-fg);
 }
 
@@ -222,12 +230,13 @@
 }
 
 .worth-knowing {
+  flex: none;
   padding: 0 10px 12px;
 }
 
 .worth-knowing-keys {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
   gap: 8px;
 }
 

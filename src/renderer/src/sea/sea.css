@@ -46,7 +46,25 @@
   --sea-wave-4: color-mix(in oklab, var(--water-tint) 50%, var(--black));
 }
 
-.sea[data-sky] {
+.sea[data-time='night'][data-sky] {
+  --sea-sky: linear-gradient(
+    180deg,
+    color-mix(in oklab, var(--sky-tint) 18%, var(--black)) 0%,
+    color-mix(in oklab, var(--sky-tint) 26%, var(--black)) 40%,
+    color-mix(in oklab, var(--sky-tint) 36%, var(--black)) 57%
+  );
+}
+
+.sea[data-time='dawn'][data-sky] {
+  --sea-sky: linear-gradient(
+    180deg,
+    color-mix(in oklab, var(--sky-tint) 22%, var(--black)) 0%,
+    color-mix(in oklab, var(--sky-tint) 38%, var(--black)) 34%,
+    color-mix(in oklab, var(--sky-tint) 42%, var(--sea-horizon)) 58%
+  );
+}
+
+.sea[data-time='sunrise'][data-sky] {
   --sea-sky: linear-gradient(
     180deg,
     color-mix(in oklab, var(--sky-tint) 40%, var(--white)) 0%,

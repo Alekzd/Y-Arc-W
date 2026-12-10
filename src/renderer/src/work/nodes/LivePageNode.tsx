@@ -109,7 +109,7 @@ export function LivePageNode({ data, selected }: NodeProps<LivePageFlowNode>) {
       className="work-node-live-page"
       headerActions={
         nodeData.workerId ? (
-          <span className="work-worker-badge" title={`Worker ID: ${nodeData.workerId}`}>
+          <span className="work-worker-badge" title={nodeData.workerId}>
             Worker {nodeData.workerId}
           </span>
         ) : null

@@ -726,10 +726,12 @@ function toggleSidebar(browser: Browser): void {
   applyCompactPolicy(settings, nextCompact)
   setViewCompact(browser.cur.view, nextCompact)
   browser.cur.sidebarReveal = false
+  browser.cur.topToolbarMenuOpen = false
   browser.setTopToolbarRevealed(false)
-  if (browser.window.overlayMode.kind === 'sidebar') browser.window.setOverlay({ kind: 'none' }, undefined)
+  if (browser.window.overlayMode.kind === 'sidebar') browser.setOverlay({ kind: 'none' }, false)
   browser.syncPointerWatch()
   browser.relayout()
+  browser.emit()
   if (browser.tour && browser.window.overlayMode.kind === 'none') browser.setOverlay({ kind: 'tour' }, false)
   browser.tourEvent('toggleSidebar')
 }

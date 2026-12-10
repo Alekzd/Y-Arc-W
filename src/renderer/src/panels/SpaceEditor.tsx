@@ -90,7 +90,7 @@ export function SpaceEditor({ state, close, spaceId }: { state: AppState; close:
     <div className="panel sheet space-editor">
       <form className="contents" onSubmit={submit}>
         <header>
-          <span className="preview-chip" style={isNew ? ({ '--space': color } as CSSProperties) : undefined}>
+          <span className="preview-chip" style={{ '--space': isNew ? color : space.color } as CSSProperties}>
             {emoji ? <span>{emoji}</span> : <span className="dot" />}
           </span>
           <span>{isNew ? 'New Space' : 'Edit Space'}</span>

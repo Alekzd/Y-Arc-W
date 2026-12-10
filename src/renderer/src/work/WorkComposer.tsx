@@ -947,7 +947,7 @@ export const WorkComposer = memo(function WorkComposer({
               <div className="work-composer-menu-wrap" ref={presetWrapRef}>
                 <button
                   type="button"
-                  className="work-btn work-composer-select-btn work-t3-model-btn"
+                  className={cx('work-btn work-composer-select-btn work-t3-model-btn', openMenu === 'model' && 'is-active')}
                   data-testid="work-t3-model-picker"
                   aria-expanded={openMenu === 'model'}
                   aria-haspopup="dialog"
@@ -983,7 +983,7 @@ export const WorkComposer = memo(function WorkComposer({
                 <div className="work-composer-menu-wrap" ref={optionWrapRef}>
                   <button
                     type="button"
-                    className="work-btn work-t3-option-btn"
+                    className={cx('work-btn work-t3-option-btn', openMenu === 'option' && 'is-active')}
                     data-testid="work-t3-option-picker"
                     aria-expanded={openMenu === 'option'}
                     aria-haspopup="dialog"
@@ -1030,7 +1030,7 @@ export const WorkComposer = memo(function WorkComposer({
                 <div className="work-composer-menu-wrap" ref={projectWrapRef}>
                   <button
                     type="button"
-                    className="work-btn work-t3-project-btn"
+                    className={cx('work-btn work-t3-project-btn', openMenu === 'project' && 'is-active')}
                     data-testid="work-t3-project-picker"
                     aria-expanded={openMenu === 'project'}
                     aria-haspopup="dialog"
@@ -1087,7 +1087,7 @@ export const WorkComposer = memo(function WorkComposer({
             <div className="work-composer-menu-wrap" ref={presetWrapRef}>
               <button
                 type="button"
-                className="work-btn work-composer-select-btn"
+                className={cx('work-btn work-composer-select-btn', openMenu === 'model' && 'is-active')}
                 data-testid="work-api-provider-picker"
                 aria-expanded={openMenu === 'model'}
                 aria-haspopup="menu"
@@ -1161,7 +1161,7 @@ export const WorkComposer = memo(function WorkComposer({
             <div className="work-composer-menu-wrap" ref={presetWrapRef}>
               <button
                 type="button"
-                className="work-btn work-composer-select-btn"
+                className={cx('work-btn work-composer-select-btn', openMenu === 'model' && 'is-active')}
                 data-testid="work-composer-preset"
                 aria-expanded={openMenu === 'model'}
                 aria-haspopup="menu"
@@ -1237,7 +1237,7 @@ export const WorkComposer = memo(function WorkComposer({
           <div className="work-composer-menu-wrap" ref={tabsWrapRef}>
             <button
               type="button"
-              className={cx('work-btn', attachedTabs.length > 0 && 'is-active')}
+              className={cx('work-btn', (openMenu === 'tabs' || attachedTabs.length > 0) && 'is-active')}
               data-testid="work-composer-tabs"
               aria-expanded={openMenu === 'tabs'}
               aria-haspopup="menu"
@@ -1278,7 +1278,7 @@ export const WorkComposer = memo(function WorkComposer({
 
           <button
             type="button"
-            className="work-btn work-composer-providers-btn"
+            className={cx('work-btn work-composer-providers-btn', setupOpen && 'is-active')}
             data-testid="work-composer-providers"
             title="Configure Direct API & Local CLI AI providers"
             onClick={() => openProviderSetup(apiMode ? 'api' : 'cli')}

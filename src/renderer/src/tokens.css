@@ -113,7 +113,7 @@
   --panel: #fcfbff;
   --panel-line: rgb(0 0 0 / 0.08);
   --field: rgb(255 255 255 / 0.55);
-  --accent: color-mix(in oklab, var(--space) 85%, #000);
+  --accent: oklch(from var(--space) clamp(0.32, l, 0.50) max(c, calc(sign(c) * 0.04)) h);
   --on-accent: --text-on(var(--accent));
   --shadow-lg: 0 24px 64px rgb(20 10 40 / 0.28), 0 2px 8px rgb(20 10 40 / 0.12);
   --agent-edge: 0 0 0 3px var(--accent), 0 0 16px 3px color-mix(in oklab, var(--accent) 45%, transparent);
@@ -127,7 +127,7 @@
   --float-hover: rgb(45 45 52 / 0.95);
   --float-text: #f1eff6;
   --tile: rgb(255 255 255 / 0.1);
-  --space-strong: oklch(from var(--space) calc(l * 0.67) c h);
+  --space-strong: oklch(from var(--space) clamp(0.30, l * 0.67, 0.48) c h);
   --folder-icon: var(--text);
   --vibrant-1: color-mix(in srgb, var(--space) 74%, transparent);
   --vibrant-2: color-mix(in srgb, var(--space-2) 62%, transparent);
@@ -202,11 +202,12 @@
   --active: rgb(255 255 255 / 0.14);
   --active-shadow: 0 1px 2px rgb(0 0 0 / 0.32);
   --line: rgb(255 255 255 / 0.09);
-  --favicon-edge: none;
+  --favicon-edge: drop-shadow(0 0 0.65px rgb(255 255 255 / 0.48));
   --panel: #151519;
   --panel-line: rgb(255 255 255 / 0.09);
   --field: rgb(255 255 255 / 0.06);
-  --accent: color-mix(in oklab, var(--space) 70%, #fff);
+  --accent: oklch(from var(--space) clamp(0.66, l, 0.84) c h);
+  --space-strong: oklch(from var(--space) clamp(0.62, l, 0.76) c h);
   --shadow-lg: 0 24px 64px rgb(0 0 0 / 0.62), 0 2px 8px rgb(0 0 0 / 0.36);
   --urlfield: rgb(0 0 0 / 0.28);
   --scrim: rgb(0 0 0 / 0.42);
@@ -226,7 +227,7 @@
   --active: rgb(255 255 255 / 0.13);
   --active-shadow: 0 1px 2px rgb(0 0 0 / 0.36);
   --line: rgb(255 255 255 / 0.08);
-  --favicon-edge: none;
+  --favicon-edge: drop-shadow(0 0 0.65px rgb(255 255 255 / 0.48));
   --panel: #121216;
   --panel-line: rgb(255 255 255 / 0.09);
   --field: rgb(255 255 255 / 0.06);

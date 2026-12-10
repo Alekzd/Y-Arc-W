@@ -77,11 +77,12 @@ body.sea-space .sidebar.floating {
 .split-handle::after {
   content: '';
   position: absolute;
-  left: 2px;
-  right: 2px;
+  left: 50%;
+  right: auto;
   top: 50%;
+  width: 3px;
   height: 36px;
-  margin-top: -18px;
+  margin: -18px 0 0 -1.5px;
   border-radius: 2px;
   background: var(--text-3);
   opacity: 0;
@@ -91,11 +92,11 @@ body.sea-space .sidebar.floating {
 .split-handle.column::after {
   left: 50%;
   right: auto;
-  top: 2px;
-  bottom: 2px;
+  top: 50%;
+  bottom: auto;
   width: 36px;
-  height: auto;
-  margin: 0 0 0 -18px;
+  height: 3px;
+  margin: -1.5px 0 0 -18px;
 }
 
 .split-handle:hover::after {
@@ -115,6 +116,7 @@ body.sea-space .sidebar.floating {
   top: 0;
   bottom: 0;
   width: 10px;
+  -webkit-app-region: no-drag;
 }
 
 .drag-strip {
@@ -124,6 +126,12 @@ body.sea-space .sidebar.floating {
   top: 0;
   height: 8px;
   -webkit-app-region: drag;
+}
+
+.top-toolbar-hidden-anchor.no-drag,
+.caption-strip.no-drag,
+.drag-strip.no-drag {
+  -webkit-app-region: no-drag;
 }
 
 .notices {
@@ -179,6 +187,7 @@ body.sea-space .sidebar.floating {
   padding: 8px 12px;
   border-radius: 9px;
   background: var(--panel);
+  border: 1px solid var(--panel-line);
   box-shadow: var(--shadow-lg);
   font-size: var(--type-md);
   animation: toast-in var(--duration-toast) var(--ease);
@@ -250,8 +259,13 @@ body.sea-space .sidebar.floating {
   cursor: pointer;
 }
 
-.peek-buttons button:hover {
+.peek-buttons button:hover:not(:disabled) {
   background: var(--float-hover);
+}
+
+.peek-buttons button:disabled {
+  opacity: var(--disabled-opacity);
+  cursor: default;
 }
 
 .notice {
@@ -265,11 +279,15 @@ body.sea-space .sidebar.floating {
   color: var(--float-text);
   border-radius: 22px;
   font-size: var(--type-md);
+  cursor: default;
+  pointer-events: auto;
+}
+
+.notice-text {
+  min-width: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  cursor: default;
-  pointer-events: auto;
 }
 
 .findbar {
@@ -307,21 +325,24 @@ body.sea-space .sidebar.floating {
   display: flex;
   gap: 8px;
   max-width: calc(100vw - 48px);
+  overflow-x: auto;
+  scrollbar-width: thin;
   animation: none;
 }
 
 .switch-card {
+  flex: none;
   width: 132px;
   height: 92px;
   border-radius: var(--radius-lg);
-  background: var(--field);
+  background: color-mix(in oklab, var(--text) 5%, var(--field));
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 10px;
   padding: 10px;
-  border: 2px solid transparent;
+  border: 2px solid var(--panel-line);
 }
 
 .switch-card img,
@@ -421,14 +442,34 @@ select:focus {
   border: 1px solid var(--panel-line);
 }
 
-.btn:hover {
+.btn:hover:not(:disabled) {
   background: var(--hover);
+}
+
+.btn:disabled {
+  opacity: var(--disabled-opacity);
+  pointer-events: none;
 }
 
 .btn.primary {
   background: var(--accent);
   border-color: transparent;
   color: var(--on-accent);
+}
+
+.btn.primary:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+
+.btn.ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--text-2);
+}
+
+.btn.ghost:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text);
 }
 
 .btn.danger {

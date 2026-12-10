@@ -144,7 +144,8 @@ function CaptureTarget({ area, whole, pageInOverlay, canvases, onRetake }: { are
   const more = !showAll && !words && matching.length > RECENT_CANVASES
 
   const width = 248
-  const height = 52 + 32 * choices.length + (actions.length ? 9 : 0) + (more ? 30 : 0)
+  const rawHeight = 52 + 32 * choices.length + (actions.length ? 9 : 0) + (more ? 30 : 0)
+  const height = Math.min(rawHeight, Math.max(0, pageInOverlay.height - 16))
   const below = area.y + area.height + 8
   const top = below + height <= pageInOverlay.height ? below : Math.max(8, area.y - height - 8)
   const left = Math.min(Math.max(8, area.x), Math.max(8, pageInOverlay.width - width - 8))

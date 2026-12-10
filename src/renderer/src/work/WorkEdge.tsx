@@ -10,6 +10,7 @@ export interface WorkFlowEdgeData extends Record<string, unknown> {
   onUpdateEdgeLabel?: (edgeId: ID, label: string) => Promise<boolean>
   parallelIndex?: number
   parallelCount?: number
+  directionSign?: 1 | -1
 }
 
 export type WorkFlowEdge = Edge<WorkFlowEdgeData, 'work'>
@@ -48,10 +49,11 @@ export const WorkEdgeComponent = memo(function WorkEdgeComponent({
   const [adjTargetX, adjTargetY] = nudgeEndpoint(targetX, targetY, targetPosition, HANDLE_EDGE_INSET)
   const parallelCount = data?.parallelCount ?? 1
   const parallelIndex = data?.parallelIndex ?? 0
+  const directionSign = data?.directionSign ?? 1
   const offsetRank = parallelCount > 1 ? parallelIndex - (parallelCount - 1) / 2 : 0
-  const curvature = parallelCount > 1 ? Math.max(0.06, 0.28 + offsetRank * 0.22) : 0.28
-  const pillOffsetY = offsetRank * 26
-  const [edgePath, labelX, labelY] = getBezierPath({
+  const curvatureStep = parallelCount > 1 ? Math.min(0.18, 0.44 / (parallelCount - 1)) : 0
+  const curvature = parallelCount > 1 ? Math.max(0.14, 0.36 + offsetRank * curvatureStep) : 0.28
+  const [rawEdgePath, rawLabelX, rawLabelY] = getBezierPath({
     sourceX: adjSourceX,
     sourceY: adjSourceY,
     sourcePosition,
@@ -60,6 +62,32 @@ export const WorkEdgeComponent = memo(function WorkEdgeComponent({
     targetPosition,
     curvature
   })
+
+  let edgePath = rawEdgePath
+  let labelX = rawLabelX
+  let labelY = rawLabelY
+  if (parallelCount > 1) {
+    const dx = adjTargetX - adjSourceX
+    const dy = adjTargetY - adjSourceY
+    const len = Math.hypot(dx, dy) || 1
+    const nx = (-dy * directionSign) / len
+    const ny = (dx * directionSign) / len
+    const bow = offsetRank * 44
+    const ox = nx * bow
+    const oy = ny * bow
+    const match = /^M([^,]+),([^\s]+)\s+C([^,]+),([^\s]+)\s+([^,]+),([^\s]+)\s+([^,]+),(.+)$/.exec(rawEdgePath)
+    if (match) {
+      const [, sx, sy, c1x, c1y, c2x, c2y, tx, ty] = match
+      edgePath = `M${sx},${sy} C${Number(c1x) + ox},${Number(c1y) + oy} ${Number(c2x) + ox},${Number(c2y) + oy} ${tx},${ty}`
+      labelX = rawLabelX + 0.75 * ox
+      labelY = rawLabelY + 0.75 * oy
+      if (Math.abs(ny) < 0.5) {
+        labelY += offsetRank * 26
+      }
+    } else {
+      labelY = rawLabelY + offsetRank * 26
+    }
+  }
 
   const text = typeof label === 'string' && label.trim() ? label.trim() : undefined
   const [editing, setEditing] = useState(false)
@@ -124,7 +152,7 @@ export const WorkEdgeComponent = memo(function WorkEdgeComponent({
               editing && 'is-editing',
               !text && !editing && 'is-action-only'
             )}
-            style={{ transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY + pillOffsetY}px)` }}
+            style={{ transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)` }}
           >
             {editing ? (
               <input

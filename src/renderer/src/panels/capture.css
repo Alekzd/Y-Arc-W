@@ -69,6 +69,8 @@
 
 .capture-target {
   position: absolute;
+  max-height: calc(100% - 16px);
+  overflow-y: auto;
   padding: 6px;
   border-radius: var(--radius-xl);
   background: var(--panel);
@@ -105,17 +107,17 @@
   color: var(--text-2);
 }
 
-.capture-target button.more {
+.capture-target:not(.agent-note) button.more {
   height: 30px;
   color: var(--text-2);
   font-size: var(--type-sm);
 }
 
-.capture-target button.active {
+.capture-target:not(.agent-note) button.active {
   background: rgb(127 127 127 / 0.14);
 }
 
-.capture-target button {
+.capture-target:not(.agent-note) button {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -131,14 +133,14 @@
   cursor: pointer;
 }
 
-.capture-target button span {
+.capture-target:not(.agent-note) button span {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
 
-.capture-target button:hover,
-.capture-target button:focus-visible {
+.capture-target:not(.agent-note) button:hover,
+.capture-target:not(.agent-note) button:focus-visible {
   background: rgb(127 127 127 / 0.14);
   outline: none;
 }
@@ -187,9 +189,18 @@
   color: var(--text-2);
 }
 
+.agent-note .agent-note-cancel:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
 .agent-note .agent-note-send {
   background: var(--accent);
   color: var(--on-accent);
+}
+
+.agent-note .agent-note-send:hover:not(:disabled) {
+  filter: brightness(1.08);
 }
 
 .agent-note .agent-note-send:disabled {

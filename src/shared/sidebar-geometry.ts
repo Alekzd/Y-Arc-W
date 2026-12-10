@@ -7,7 +7,8 @@ export const TOP_BAR_HEIGHT = 32
 export const URL_FIELD_HEIGHT = 36
 export const TOP_TOOLBAR_REVEAL_TRIGGER_PX = 8
 export const TOP_TOOLBAR_REVEAL_GRACE_PX = 24
-export const TOP_TOOLBAR_REVEAL_SHADOW_PAD = 8
+export const TOP_TOOLBAR_REVEAL_SHADOW_PAD = 20
+export const SIDEBAR_OVERLAY_SHADOW_PAD = 24
 
 export const COMPACT_MODE_POLICIES = [
   { value: 'sidebar', label: 'Sidebar only' },
@@ -45,7 +46,8 @@ export function compactOverlayBounds(
   settings: Pick<Settings, 'sidebarWidth' | 'sidebarRight' | 'topToolbar' | 'compactModePolicy'>,
   state: { sidebarRevealed: boolean; topToolbarRevealed: boolean; tabDrag?: boolean },
   topToolbarHeight: number,
-  pad: number
+  pad: number = SIDEBAR_OVERLAY_SHADOW_PAD,
+  dockedTopHeight?: number
 ): Rect | undefined {
   const { width, height } = size
   if (state.tabDrag) return { x: 0, y: 0, width, height }
@@ -56,8 +58,8 @@ export function compactOverlayBounds(
     return { x: 0, y: 0, width, height: Math.min(height, topToolbarHeight + TOP_TOOLBAR_REVEAL_SHADOW_PAD) }
   }
   if (state.sidebarRevealed) {
-    const sidebarWidth = settings.sidebarWidth + pad
-    const top = settings.topToolbar && !isTopToolbarAutoHidden(settings, true) ? topToolbarHeight : 0
+    const sidebarWidth = Math.min(width, settings.sidebarWidth + pad)
+    const top = dockedTopHeight ?? (settings.topToolbar && !isTopToolbarAutoHidden(settings, true) ? topToolbarHeight : 0)
     return {
       x: settings.sidebarRight ? width - sidebarWidth : 0,
       y: top,

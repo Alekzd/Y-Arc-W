@@ -25,7 +25,7 @@
 }
 
 .top-toolbar-lead.aligned {
-  width: min(var(--toolbar-lead-width, 227px), max(44px, calc(100vw - 440px)));
+  width: min(var(--toolbar-lead-width, 227px), max(44px, calc(100vw - 560px)));
 }
 
 .mac:not(.fullscreen):not(.sidebar-right) .top-toolbar-lead {
@@ -49,15 +49,93 @@
   }
 }
 
+.floating-top-chrome {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 40px;
+  isolation: isolate;
+  background: var(--panel);
+  border-bottom: 1px solid var(--panel-line);
+  box-shadow: 0 8px 18px rgb(20 10 40 / 0.24);
+  animation: top-toolbar-slide-down var(--duration-slide) var(--ease);
+  pointer-events: auto;
+}
+
+.floating-top-chrome.has-bookmark-bar {
+  height: 70px;
+}
+
+html[data-chrome='space'] body:not(.sea-space) .floating-top-chrome {
+  background: var(--space-gradient-smooth);
+}
+
+html[data-chrome='space'] body.has-radial-theme:not(.sea-space) .floating-top-chrome {
+  background: var(--space-gradient-radial-smooth);
+}
+
+body.sea-space .floating-top-chrome {
+  background: linear-gradient(var(--sea-frost), var(--sea-frost)), var(--panel);
+}
+
 .top-toolbar.floating {
   isolation: isolate;
   background: var(--panel);
   border-bottom: 1px solid var(--panel-line);
-  box-shadow: var(--shadow-lg);
+  box-shadow: 0 8px 18px rgb(20 10 40 / 0.24);
   animation: top-toolbar-slide-down var(--duration-slide) var(--ease);
 }
 
+html[data-chrome='space'] body:not(.sea-space) .top-toolbar.floating {
+  background: var(--space-gradient-smooth);
+}
+
+html[data-chrome='space'] body.has-radial-theme:not(.sea-space) .top-toolbar.floating {
+  background: var(--space-gradient-radial-smooth);
+}
+
 body.sea-space .top-toolbar.floating {
+  background: linear-gradient(var(--sea-frost), var(--sea-frost)), var(--panel);
+}
+
+.floating-top-chrome .top-toolbar.floating {
+  background: transparent;
+  border-bottom: 0;
+  box-shadow: none;
+  animation: none;
+}
+
+.top-toolbar-overlay-layer:not(.sidebar-hidden) .floating-top-chrome.has-bookmark-bar {
+  background: transparent;
+  border-bottom: 0;
+  box-shadow: none;
+  pointer-events: none;
+  filter: drop-shadow(0 5px 10px rgb(20 10 40 / 0.24));
+}
+
+.top-toolbar-overlay-layer:not(.sidebar-hidden) .floating-top-chrome.has-bookmark-bar .top-toolbar.floating,
+.top-toolbar-overlay-layer:not(.sidebar-hidden) .floating-top-chrome.has-bookmark-bar .bookmark-bar.floating {
+  background: var(--panel);
+  pointer-events: auto;
+}
+
+.top-toolbar-overlay-layer:not(.sidebar-hidden) .floating-top-chrome.has-bookmark-bar .bookmark-bar.floating {
+  border-bottom: 1px solid var(--panel-line);
+}
+
+html[data-chrome='space'] body:not(.sea-space) .top-toolbar-overlay-layer:not(.sidebar-hidden) .floating-top-chrome.has-bookmark-bar .top-toolbar.floating,
+html[data-chrome='space'] body:not(.sea-space) .top-toolbar-overlay-layer:not(.sidebar-hidden) .floating-top-chrome.has-bookmark-bar .bookmark-bar.floating {
+  background: var(--space-gradient-smooth);
+}
+
+html[data-chrome='space'] body.has-radial-theme:not(.sea-space) .top-toolbar-overlay-layer:not(.sidebar-hidden) .floating-top-chrome.has-bookmark-bar .top-toolbar.floating,
+html[data-chrome='space'] body.has-radial-theme:not(.sea-space) .top-toolbar-overlay-layer:not(.sidebar-hidden) .floating-top-chrome.has-bookmark-bar .bookmark-bar.floating {
+  background: var(--space-gradient-radial-smooth);
+}
+
+body.sea-space .top-toolbar-overlay-layer:not(.sidebar-hidden) .floating-top-chrome.has-bookmark-bar .top-toolbar.floating,
+body.sea-space .top-toolbar-overlay-layer:not(.sidebar-hidden) .floating-top-chrome.has-bookmark-bar .bookmark-bar.floating {
   background: linear-gradient(var(--sea-frost), var(--sea-frost)), var(--panel);
 }
 
@@ -65,6 +143,10 @@ body.sea-space .top-toolbar.floating {
   position: fixed;
   inset: 0;
   pointer-events: none;
+  z-index: 2;
+}
+
+.top-toolbar-overlay-layer[inert] {
   z-index: 0;
 }
 
@@ -73,8 +155,14 @@ body.sea-space .top-toolbar.floating {
   pointer-events: auto;
 }
 
-.mac:not(.fullscreen) .top-toolbar-hidden-anchor ~ .bookmark-bar {
-  top: 8px;
+.tab-dragging .sidebar.floating.below-toolbar,
+.has-top-toolbar .sidebar.floating.below-toolbar {
+  top: calc(var(--floating-top-offset, 40px) + var(--floating-sidebar-inset));
+}
+
+.win.sidebar-right:not(.fullscreen).tab-dragging .sidebar.floating.below-toolbar,
+.win.sidebar-right:not(.fullscreen).has-top-toolbar .sidebar.floating.below-toolbar {
+  top: max(40px, calc(var(--floating-top-offset, 40px) + var(--floating-sidebar-inset)));
 }
 
 .top-toolbar-nav {
@@ -158,7 +246,7 @@ body.sea-space .top-toolbar.floating {
 
 .top-url-text {
   flex: 1;
-  min-width: 0;
+  min-width: 80px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -326,10 +414,6 @@ body.sea-space .top-toolbar.floating {
   -webkit-app-region: drag;
 }
 
-.has-top-toolbar .peek-strip {
-  top: 40px;
-}
-
 /* Bookmark bar */
 .bookmark-bar {
   position: absolute;
@@ -416,6 +500,8 @@ body.sea-space .top-toolbar.floating {
 }
 
 .bookmark-fav.letter {
+  width: 14px;
+  height: 14px;
   font-size: 9px;
   display: grid;
   place-items: center;
@@ -645,13 +731,21 @@ body.sea-space .top-toolbar.floating {
   flex: 1;
 }
 
-@media (max-width: 640px) {
-  .top-toolbar {
-    gap: 4px;
-  }
-
+@media (max-width: 780px) {
   .top-toolbar-lead.aligned {
     width: auto;
+  }
+
+  .top-url-agents,
+  .top-url-zoom,
+  .top-url-pill .shield .count {
+    display: none;
+  }
+}
+
+@media (max-width: 680px) {
+  .top-toolbar {
+    gap: 4px;
   }
 
   .top-toolbar-nav {
@@ -671,10 +765,9 @@ body.sea-space .top-toolbar.floating {
     gap: 1px;
   }
 
-  .top-url-agents,
-  .top-url-zoom,
-  .top-url-pill .shield .count,
-  .top-url-pill .bend-button {
+  .top-url-pill .bend-button,
+  .top-url-pill .top-url-permissions,
+  .top-url-pill .top-url-capture {
     display: none;
   }
 
@@ -691,7 +784,15 @@ body.sea-space .top-toolbar.floating {
   }
 }
 
+@media (max-width: 580px) {
+  .top-url-pill .top-url-split,
+  .top-url-pill .shield {
+    display: none;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .floating-top-chrome,
   .top-toolbar.floating,
   .top-url-star.bookmarked .icon,
   .bookmarks-popover,

@@ -97,12 +97,13 @@ function applyAppearance(): void {
 applyAppearance()
 systemDark.addEventListener('change', applyAppearance)
 
-function applyResolvedChromeTheme(resolved: ResolvedChromeTheme, hasCustomTheme: boolean): void {
+function applyResolvedChromeTheme(resolved: ResolvedChromeTheme, hasCustomTheme: boolean, isMultistop: boolean): void {
   const rootStyle = document.documentElement.style
   for (const [key, value] of Object.entries(resolved.cssVars)) rootStyle.setProperty(key, value)
   document.documentElement.dataset.backdrop = resolved.backdrop
   document.body.classList.toggle('has-custom-theme', hasCustomTheme)
   document.body.classList.toggle('has-radial-theme', hasCustomTheme && resolved.gradientCss.startsWith('radial-gradient'))
+  document.body.classList.toggle('has-multistop-theme', hasCustomTheme && isMultistop)
 }
 
 export function useChromeTheme(state: AppState | undefined, followSpaceAppearance = true): { space: Space | undefined; charcoal: boolean } {
@@ -141,7 +142,12 @@ export function useChromeTheme(state: AppState | undefined, followSpaceAppearanc
   }, [appearance])
   useEffect(() => {
     if (!resolved || !space) return
-    applyResolvedChromeTheme(resolved, !charcoal && !!space.chromeTheme?.gradient)
+    const hasCustomTheme = !charcoal && !!space.chromeTheme?.gradient
+    const isMultistop =
+      hasCustomTheme &&
+      space.chromeTheme?.gradient?.kind !== 'solid' &&
+      (space.chromeTheme?.gradient?.stops.length ?? 0) > 3
+    applyResolvedChromeTheme(resolved, hasCustomTheme, isMultistop)
   }, [resolved, space, charcoal])
   return { space, charcoal }
 }
@@ -150,8 +156,41 @@ export function cx(...names: (string | false | null | undefined)[]): string {
   return names.filter(Boolean).join(' ')
 }
 
+const SVG_DRAWABLE_RE = /<(?:path|rect|circle|polygon|ellipse|line|polyline|text|image|use)(?=[\s/>])/i
+
 export function faviconFor(favicon?: string): string | undefined {
-  return favicon && !favicon.startsWith('chrome://') ? favicon : undefined
+  if (!favicon) return undefined
+  const trimmed = favicon.trim()
+  if (!trimmed) return undefined
+  const lower = trimmed.toLowerCase()
+  if (lower.startsWith('chrome://')) return undefined
+  if (lower.startsWith('data:image/')) {
+    const commaIdx = trimmed.indexOf(',')
+    if (commaIdx === -1) return undefined
+    const meta = lower.slice(0, commaIdx)
+    const payload = trimmed.slice(commaIdx + 1).trim()
+    if (!payload) return undefined
+    const isBase64 = meta.includes(';base64')
+    if (isBase64 && payload.replace(/=+$/, '').length === 0) return undefined
+    if (meta.startsWith('data:image/svg+xml')) {
+      let svg: string
+      if (isBase64) {
+        try {
+          svg = atob(payload)
+        } catch {
+          return undefined
+        }
+      } else {
+        try {
+          svg = decodeURIComponent(payload)
+        } catch {
+          svg = payload
+        }
+      }
+      if (!SVG_DRAWABLE_RE.test(svg)) return undefined
+    }
+  }
+  return favicon
 }
 
 export function displayHost(url: string): string {

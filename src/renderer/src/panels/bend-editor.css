@@ -269,7 +269,7 @@
 .bend-panel .btn[aria-pressed='true'] {
   background: var(--accent);
   border-color: transparent;
-  color: var(--white);
+  color: var(--on-accent);
 }
 
 .bend-zap-text code,

@@ -29,7 +29,7 @@ function dropSide(event: DragEvent<HTMLElement>): 'before' | 'after' {
   return event.clientX < rect.left + rect.width / 2 ? 'before' : 'after'
 }
 
-export function BookmarkBar({ state }: { state: AppState }) {
+export function BookmarkBar({ state, floating }: { state: AppState; floating?: boolean }) {
   const s = state.settings
   const space = activeSpace(state)
   const profile = state.profiles.find((owner) => owner.id === space.profileId)
@@ -42,7 +42,7 @@ export function BookmarkBar({ state }: { state: AppState }) {
   const [dragId, setDragId] = useState<ID>()
   const [dropHint, setDropHint] = useState<DropHint>()
   const blankDrag = useBlankWindowDrag({
-    disabled: state.fullscreen || !!dragId,
+    disabled: !!floating || state.fullscreen || !!dragId,
     ignoreSelector: BOOKMARK_BAR_DRAG_IGNORE
   })
 
@@ -89,8 +89,10 @@ export function BookmarkBar({ state }: { state: AppState }) {
 
   if (!profile) return null
 
-  const left = s.sidebarVisible && !s.sidebarRight ? s.sidebarWidth : PAD
-  const right = s.sidebarVisible && s.sidebarRight ? s.sidebarWidth : PAD
+  const left = floating && s.sidebarVisible ? (!s.sidebarRight ? s.sidebarWidth : 0) : s.sidebarVisible && !s.sidebarRight ? s.sidebarWidth : PAD
+  const right = floating && s.sidebarVisible ? (s.sidebarRight ? s.sidebarWidth : 0) : s.sidebarVisible && s.sidebarRight ? s.sidebarWidth : PAD
+  const paddingLeft = floating && s.sidebarVisible && s.sidebarRight ? PAD + 2 : undefined
+  const paddingRight = floating && s.sidebarVisible && !s.sidebarRight ? PAD + 2 : undefined
   const top = s.topToolbar ? TOP_TOOLBAR_HEIGHT : Math.max(8, state.layout.content.y - BOOKMARK_BAR_HEIGHT)
   const visible = bookmarks.slice(0, visibleCount)
   const overflowing = visibleCount < bookmarks.length
@@ -114,9 +116,9 @@ export function BookmarkBar({ state }: { state: AppState }) {
 
   return (
     <nav
-      className="bookmark-bar"
+      className={cx('bookmark-bar', floating && 'floating')}
       aria-label="Bookmark bar"
-      style={{ top, left, right }}
+      style={{ top, left, right, paddingLeft, paddingRight }}
       onPointerDown={blankDrag.onPointerDown}
       onDoubleClick={blankDrag.onDoubleClick}
       onContextMenu={(event) => {

@@ -43,7 +43,7 @@ function App() {
         hidden && 'sidebar-hidden',
         s.sidebarRight && 'sidebar-right',
         state.fullscreen && 'fullscreen',
-        showTopToolbar && 'has-top-toolbar',
+        showTopToolbar && !topToolbarAutoHidden && 'has-top-toolbar',
         state.tabDrag && 'tab-dragging'
       )}
       style={{ height: '100%' }}
@@ -57,7 +57,7 @@ function App() {
           {isMac && !showTopToolbar ? <div className="drag-strip" /> : null}
           <div
             className="peek-strip"
-            style={s.sidebarRight ? { right: 0 } : { left: 0 }}
+            style={s.sidebarRight ? { right: 0, top: state.layout.content.y } : { left: 0, top: state.layout.content.y }}
             onMouseEnter={() => dispatch({ type: 'sidebarReveal', show: true })}
           />
         </>
@@ -296,7 +296,7 @@ function ContentDecor({ state }: { state: AppState }) {
               <div
                 className="split-handle row"
                 data-testid="work-split-handle"
-                style={{ left: views[0].rect.x + views[0].rect.width, top: content.y, width: SPLIT_GAP, height: content.height }}
+                style={{ left: views[0].rect.x + views[0].rect.width - 2, top: content.y, width: SPLIT_GAP + 4, height: content.height }}
                 onPointerDown={(e) => {
                   e.currentTarget.setPointerCapture(e.pointerId)
                   workDrag.current = { canvasId: splitId }
@@ -338,6 +338,7 @@ function DevtoolsBar({ id, bar, rect, paneWidth }: { id: string; bar: Rect; rect
   const drag = useRef<{ startX: number; width: number } | undefined>(undefined)
   return (
     <>
+      <div className="pane-card" style={{ left: bar.x, top: bar.y, width: bar.width, height: bar.height + rect.height }} />
       <div
         className="devtools-resize"
         style={{ left: bar.x - SPLIT_GAP, top: bar.y, width: SPLIT_GAP, height: bar.height + rect.height }}

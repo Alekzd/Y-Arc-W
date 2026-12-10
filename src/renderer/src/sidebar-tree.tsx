@@ -531,48 +531,50 @@ function TabRow({ item, ctx, section, folderId, index, onDrop }: { item: TabItem
       {(pos === 'split-left' || pos === 'split-right') && ctx.dragTab ? (
         <SplitPreview state={state} items={[item]} beside={item.id} dragged={ctx.dragTab} side={pos === 'split-left' ? 'left' : 'right'} />
       ) : null}
-      {section === 'today' ? (
-        <button
-          type="button"
-          className="icon-btn close"
-          title="Close tab"
-          aria-label="Close tab"
-          onClick={(event) => {
-            event.stopPropagation()
-            dispatch({ type: 'close', id: item.id })
-          }}
-        >
-          <Icon name="x" size={14} />
-        </button>
-      ) : live ? (
-        <button
-          type="button"
-          className="icon-btn close"
-          title="Close (stays pinned)"
-          aria-label="Close (stays pinned)"
-          data-testid="pinned-close-btn"
-          onClick={(event) => {
-            event.stopPropagation()
-            dispatch({ type: 'close', id: item.id })
-          }}
-        >
-          <Icon name="minus" size={14} />
-        </button>
-      ) : (
-        <button
-          type="button"
-          className="icon-btn close is-delete"
-          title="Remove pinned tab"
-          aria-label="Remove pinned tab"
-          data-testid="pinned-remove-btn"
-          onClick={(event) => {
-            event.stopPropagation()
-            dispatch({ type: 'removePinned', id: item.id })
-          }}
-        >
-          <Icon name="x" size={14} />
-        </button>
-      )}
+      {!editing ? (
+        section === 'today' ? (
+          <button
+            type="button"
+            className="icon-btn close"
+            title="Close tab"
+            aria-label="Close tab"
+            onClick={(event) => {
+              event.stopPropagation()
+              dispatch({ type: 'close', id: item.id })
+            }}
+          >
+            <Icon name="x" size={14} />
+          </button>
+        ) : live ? (
+          <button
+            type="button"
+            className="icon-btn close"
+            title="Close (stays pinned)"
+            aria-label="Close (stays pinned)"
+            data-testid="pinned-close-btn"
+            onClick={(event) => {
+              event.stopPropagation()
+              dispatch({ type: 'close', id: item.id })
+            }}
+          >
+            <Icon name="minus" size={14} />
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="icon-btn close is-delete"
+            title="Remove pinned tab"
+            aria-label="Remove pinned tab"
+            data-testid="pinned-remove-btn"
+            onClick={(event) => {
+              event.stopPropagation()
+              dispatch({ type: 'removePinned', id: item.id })
+            }}
+          >
+            <Icon name="x" size={14} />
+          </button>
+        )
+      ) : null}
     </div>
   )
 }

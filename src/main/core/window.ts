@@ -457,8 +457,26 @@ export class MainWindow {
     const listen = (wc: WebContents, origin: () => Point): void => {
       if (this.pointerStops.has(wc) || wc.isDestroyed()) return
       const onMouse = (_e: Electron.Event, m: Electron.MouseInputEvent): void => {
-        // Says nothing about where the pointer went, and comes spuriously when views are restacked.
-        if (m.type === 'mouseLeave') return
+        if (m.type === 'mouseLeave') {
+          if (this.win.isDestroyed()) return
+          try {
+            const cursor = screen.getCursorScreenPoint()
+            const bounds = this.win.getContentBounds()
+            if (
+              bounds.width > 0 &&
+              bounds.height > 0 &&
+              (cursor.x < bounds.x ||
+                cursor.x >= bounds.x + bounds.width ||
+                cursor.y < bounds.y ||
+                cursor.y >= bounds.y + bounds.height)
+            ) {
+              this.pointerWatch?.({ x: cursor.x - bounds.x, y: cursor.y - bounds.y })
+            }
+          } catch {
+            // Wayland / headless environments may not expose cursor screen coordinates.
+          }
+          return
+        }
         const o = origin()
         this.pointerWatch?.({ x: o.x + m.x, y: o.y + m.y })
       }

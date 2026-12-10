@@ -85,6 +85,15 @@ html[data-chrome-mod-ghost-tabs="on"] .split-row .half.unloaded:hover :is(.fav-i
   opacity: 0.9;
 }
 
+html[data-chrome-mod-ghost-tabs="on"] .row.unloaded:hover :is(.favicon-wrap, .favicon),
+html[data-chrome-mod-ghost-tabs="on"] .split-row .half.unloaded:hover :is(.letter, .favicon) {
+  filter: none;
+}
+
+html[data-chrome-mod-ghost-tabs="on"] .split-row .half.unloaded:hover .fav-img {
+  filter: var(--favicon-edge);
+}
+
 html[data-chrome-mod-floating-findbar="on"] .findbar {
   border-radius: var(--radius-pill);
   padding: 0 10px 0 14px;

@@ -156,7 +156,7 @@ function nextDotId(existing: readonly ThemeDot[], preferred: number): string {
   return `dot-${index}`
 }
 
-export function applyHarmony(dots: ThemeDot[], mode: HarmonyMode): ThemeDot[] {
+export function applyHarmony(dots: ThemeDot[], mode: HarmonyMode, darkMode = false): ThemeDot[] {
   if (dots.length === 0) return []
   const baseX = clamp01(dots[0].x)
   const baseY = clamp01(dots[0].y)
@@ -164,7 +164,7 @@ export function applyHarmony(dots: ThemeDot[], mode: HarmonyMode): ThemeDot[] {
     id: dots[0].id,
     x: round(baseX),
     y: round(baseY),
-    color: normalizeHexColor(dots[0].color) ?? colorFromCanvasPoint(baseX, baseY)
+    color: normalizeHexColor(dots[0].color) ?? colorFromCanvasPoint(baseX, baseY, darkMode)
   }
 
   let offsets: { dx: number; y: number }[]
@@ -201,7 +201,7 @@ export function applyHarmony(dots: ThemeDot[], mode: HarmonyMode): ThemeDot[] {
       id: existing?.id ?? nextDotId(result, i + 2),
       x,
       y,
-      color: colorFromCanvasPoint(x, y)
+      color: colorFromCanvasPoint(x, y, darkMode)
     })
   }
   return result
@@ -228,8 +228,8 @@ export function grainContrastToIntensity(grain?: number, contrast?: number): num
   return round(clamp01(DEFAULT_GRAIN_OPACITY / 0.6))
 }
 
-function normalizeDots(dots: readonly ThemeDot[]): ThemeDot[] {
-  const source = dots.length > 0 ? dots.slice(0, 3) : [{ id: 'dot-1', color: DEFAULT_FALLBACK_COLOR, ...pointFromHexColor(DEFAULT_FALLBACK_COLOR) }]
+function normalizeDots(dots: readonly ThemeDot[], darkMode = false): ThemeDot[] {
+  const source = dots.length > 0 ? dots.slice(0, 3) : [{ id: 'dot-1', color: DEFAULT_FALLBACK_COLOR, ...pointFromHexColor(DEFAULT_FALLBACK_COLOR, darkMode) }]
   return source.map((dot, idx) => {
     const x = round(clamp01(dot.x))
     const y = round(clamp01(dot.y))
@@ -237,13 +237,13 @@ function normalizeDots(dots: readonly ThemeDot[]): ThemeDot[] {
       id: dot.id || `dot-${idx + 1}`,
       x,
       y,
-      color: normalizeHexColor(dot.color) ?? colorFromCanvasPoint(x, y)
+      color: normalizeHexColor(dot.color) ?? colorFromCanvasPoint(x, y, darkMode)
     }
   })
 }
 
 export function draftToChromeTheme(draft: ThemePickerDraft): SpaceChromeTheme {
-  const dots = normalizeDots(draft.dots)
+  const dots = normalizeDots(draft.dots, draft.appearance === 'dark')
   const angle = round(clamp(Number.isFinite(draft.angle) ? draft.angle : DEFAULT_GRADIENT_ANGLE, 0, 360), 1)
   const { grain, contrast } = intensityToGrainContrast(draft.intensity)
   const lightness = round(clamp(Number.isFinite(draft.lightness) ? draft.lightness : DEFAULT_LIGHTNESS, -0.5, 0.5))
@@ -288,8 +288,10 @@ export function draftToChromeTheme(draft: ThemePickerDraft): SpaceChromeTheme {
 
 export function chromeThemeToDraft(
   space: Pick<Space, 'color' | 'color2' | 'appearance' | 'chromeTheme'>,
-  chromeStyle: ChromeStyle
+  chromeStyle: ChromeStyle,
+  darkMode = false
 ): ThemePickerDraft {
+  const effectiveDark = space.appearance ? space.appearance === 'dark' : darkMode
   const theme = space.chromeTheme ? validateSpaceChromeTheme(space.chromeTheme) : undefined
   const angle = theme?.gradient?.angle ?? DEFAULT_GRADIENT_ANGLE
   const stops = theme?.gradient?.stops ?? []
@@ -324,7 +326,7 @@ export function chromeThemeToDraft(
         id: `dot-${idx + 1}`,
         x: d.x,
         y: d.y,
-        color: stops[idx]?.color ?? colorFromCanvasPoint(d.x, d.y)
+        color: stops[idx]?.color ?? colorFromCanvasPoint(d.x, d.y, effectiveDark)
       }))
     }
   } else if (stops.length > 0) {
@@ -333,17 +335,17 @@ export function chromeThemeToDraft(
     dots = sampled.map((stop, idx) => ({
       id: `dot-${idx + 1}`,
       color: stop.color,
-      ...pointFromHexColor(stop.color)
+      ...pointFromHexColor(stop.color, effectiveDark)
     }))
   } else {
     const primary = normalizeHexColor(space.color) ?? DEFAULT_FALLBACK_COLOR
     const secondary = normalizeHexColor(space.color2)
     dots = secondary
       ? [
-          { id: 'dot-1', color: primary, ...pointFromHexColor(primary) },
-          { id: 'dot-2', color: secondary, ...pointFromHexColor(secondary) }
+          { id: 'dot-1', color: primary, ...pointFromHexColor(primary, effectiveDark) },
+          { id: 'dot-2', color: secondary, ...pointFromHexColor(secondary, effectiveDark) }
         ]
-      : [{ id: 'dot-1', color: primary, ...pointFromHexColor(primary) }]
+      : [{ id: 'dot-1', color: primary, ...pointFromHexColor(primary, effectiveDark) }]
   }
 
   const gradientKind: ChromeGradientKind =
@@ -353,7 +355,7 @@ export function chromeThemeToDraft(
     chromeStyle,
     appearance: space.appearance ?? '',
     gradientKind,
-    dots: normalizeDots(dots),
+    dots: normalizeDots(dots, effectiveDark),
     angle,
     intensity: grainContrastToIntensity(theme?.grain, theme?.contrast),
     lightness: theme?.lightness ?? DEFAULT_LIGHTNESS,

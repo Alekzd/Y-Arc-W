@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   Background,
@@ -376,13 +376,18 @@ function buildSampleNode(kind: WorkNodeKind): WorkNodeUpsertInput {
   }
 }
 
+function pairGroupKey(a: ID, b: ID): string {
+  return a < b ? `${a}<->${b}` : `${b}<->${a}`
+}
+
 function toFlowEdge(
   edge: WorkEdge,
   runningObjectiveIds: Set<ID>,
   onDeleteEdge: (edgeId: ID) => void,
   onUpdateEdgeLabel: (edgeId: ID, label: string) => Promise<boolean>,
   parallelIndex: number,
-  parallelCount: number
+  parallelCount: number,
+  directionSign: 1 | -1
 ): WorkFlowEdge {
   const animated = runningObjectiveIds.has(edge.sourceNodeId) || runningObjectiveIds.has(edge.targetNodeId)
   return {
@@ -392,7 +397,7 @@ function toFlowEdge(
     target: edge.targetNodeId,
     label: edge.label || undefined,
     animated,
-    data: { onDeleteEdge, onUpdateEdgeLabel, parallelIndex, parallelCount },
+    data: { onDeleteEdge, onUpdateEdgeLabel, parallelIndex, parallelCount, directionSign },
     markerEnd: {
       type: MarkerType.ArrowClosed,
       width: 11,
@@ -468,9 +473,12 @@ function WorkCanvasInner() {
   const [mutationError, setMutationError] = useState<string | null>(null)
   const [fitTick, setFitTick] = useState(0)
   const [templateBusy, setTemplateBusy] = useState<StarterTemplateSpec['id'] | null>(null)
+  const rootRef = useRef<HTMLDivElement>(null)
+  const topBarRef = useRef<HTMLDivElement>(null)
   const stageRef = useRef<HTMLDivElement>(null)
   const addMenuRef = useRef<HTMLDivElement>(null)
   const agentPopoverRef = useRef<HTMLDivElement>(null)
+  const agentPopoverMenuRef = useRef<HTMLDivElement>(null)
   const agentToggleRef = useRef<HTMLButtonElement>(null)
   const draggingNodeIdsRef = useRef<Set<ID>>(new Set())
   const pendingDeletedNodeIdsRef = useRef<Set<ID>>(new Set())
@@ -858,6 +866,20 @@ function WorkCanvasInner() {
   const workInstances = effectiveClusterActivity?.workInstances
 
   useEffect(() => {
+    const root = rootRef.current
+    const topBar = topBarRef.current
+    if (!root || !topBar || typeof ResizeObserver === 'undefined') return
+    const updateTopBarHeight = () => {
+      const height = Math.ceil(topBar.getBoundingClientRect().height)
+      if (height > 0) root.style.setProperty('--work-top-bar-height', `${height}px`)
+    }
+    updateTopBarHeight()
+    const observer = new ResizeObserver(updateTopBarHeight)
+    observer.observe(topBar)
+    return () => observer.disconnect()
+  }, [hasSnapshot])
+
+  useEffect(() => {
     const stage = stageRef.current
     if (!stage || typeof ResizeObserver === 'undefined') return
     lastStageWidthRef.current = stage.getBoundingClientRect().width
@@ -915,6 +937,34 @@ function WorkCanvasInner() {
     }
     return [...byAlias.values()]
   }, [instances, workInstances, canvasId, nodeCount])
+
+  useLayoutEffect(() => {
+    if (!agentPopoverOpen) return
+    const popover = agentPopoverMenuRef.current
+    if (!popover) return
+    const fitPopover = () => {
+      popover.style.setProperty('--work-agent-popover-shift-x', '0px')
+      const { left, right } = popover.getBoundingClientRect()
+      const margin = 12
+      const rightLimit = window.innerWidth - margin
+      let shiftX = 0
+      if (left < margin) {
+        shiftX = margin - left
+      } else if (right > rightLimit) {
+        shiftX = rightLimit - right
+      }
+      popover.style.setProperty('--work-agent-popover-shift-x', `${Math.round(shiftX)}px`)
+    }
+    fitPopover()
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(fitPopover) : null
+    observer?.observe(popover)
+    if (agentPopoverRef.current) observer?.observe(agentPopoverRef.current)
+    window.addEventListener('resize', fitPopover)
+    return () => {
+      observer?.disconnect()
+      window.removeEventListener('resize', fitPopover)
+    }
+  }, [agentPopoverOpen, summaryAgyInstances.length])
 
   const { activeInstancesByNodeId, targetByInstance } = useMemo(() => {
     const activeInstancesByNodeId = new Map<ID, AgyInstanceActivity[]>()
@@ -1134,7 +1184,7 @@ function WorkCanvasInner() {
     )
     const parallelGroups = new Map<string, WorkEdge[]>()
     for (const edge of snapshot.edges) {
-      const key = `${edge.sourceNodeId}->${edge.targetNodeId}`
+      const key = pairGroupKey(edge.sourceNodeId, edge.targetNodeId)
       const group = parallelGroups.get(key)
       if (group) group.push(edge)
       else parallelGroups.set(key, [edge])
@@ -1146,9 +1196,10 @@ function WorkCanvasInner() {
         const prevEdge = prevMap.get(edge.id)
         const animated = runningObjectiveIds.has(edge.sourceNodeId) || runningObjectiveIds.has(edge.targetNodeId)
         const label = edge.label || undefined
-        const group = parallelGroups.get(`${edge.sourceNodeId}->${edge.targetNodeId}`)
+        const group = parallelGroups.get(pairGroupKey(edge.sourceNodeId, edge.targetNodeId))
         const parallelCount = group ? group.length : 1
         const parallelIndex = group ? group.indexOf(edge) : 0
+        const directionSign: 1 | -1 = edge.sourceNodeId <= edge.targetNodeId ? 1 : -1
         if (
           prevEdge &&
           prevEdge.type === 'work' &&
@@ -1159,14 +1210,23 @@ function WorkCanvasInner() {
           prevEdge.data?.onDeleteEdge === handleDeleteEdge &&
           prevEdge.data?.onUpdateEdgeLabel === handleUpdateEdgeLabel &&
           prevEdge.data?.parallelIndex === parallelIndex &&
-          prevEdge.data?.parallelCount === parallelCount
+          prevEdge.data?.parallelCount === parallelCount &&
+          prevEdge.data?.directionSign === directionSign
         ) {
           if (prev[index] !== prevEdge) changed = true
           return prevEdge
         }
         changed = true
         return {
-          ...toFlowEdge(edge, runningObjectiveIds, handleDeleteEdge, handleUpdateEdgeLabel, parallelIndex, parallelCount),
+          ...toFlowEdge(
+            edge,
+            runningObjectiveIds,
+            handleDeleteEdge,
+            handleUpdateEdgeLabel,
+            parallelIndex,
+            parallelCount,
+            directionSign
+          ),
           selected: prevEdge?.selected
         }
       })
@@ -1635,8 +1695,16 @@ function WorkCanvasInner() {
   const hasSelection = selectedNodeIds.length > 0 || selectedEdgeIds.length > 0
 
   return (
-    <div className={cx('work-canvas-root', isLayouting && 'is-layouting')}>
-      <div className={cx('work-top-bar', appState?.agentBarVisible && 'has-agent-bar')}>
+    <div
+      ref={rootRef}
+      className={cx(
+        'work-canvas-root',
+        isLayouting && 'is-layouting',
+        chatDrawerOpen && 'chat-drawer-open',
+        miniMapVisible && 'has-minimap'
+      )}
+    >
+      <div ref={topBarRef} className={cx('work-top-bar', appState?.agentBarVisible && 'has-agent-bar')}>
         <div className="work-toolbar">
           <input
             className="work-title-input"
@@ -1796,6 +1864,7 @@ function WorkCanvasInner() {
             </button>
             {agentPopoverOpen ? (
               <div
+                ref={agentPopoverMenuRef}
                 id="work-toolbar-agent-popover"
                 className="work-toolbar-agent-popover"
                 data-testid="work-toolbar-agent-popover"

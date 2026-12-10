@@ -1,10 +1,21 @@
 .media-cards {
   position: relative;
+  isolation: isolate;
   display: flex;
   flex-direction: column;
   gap: 4px;
   margin: 6px 8px 2px;
   flex: none;
+}
+
+.media-cards[data-behind='2'] {
+  margin-top: 11px;
+}
+
+.media-cards.open {
+  max-height: min(260px, 40vh);
+  overflow-y: auto;
+  scrollbar-width: thin;
 }
 
 .media-cards::before,
@@ -19,6 +30,7 @@
   background: var(--panel);
   opacity: 0.6;
   box-shadow: 0 1px 3px rgb(0 0 0 / 0.08);
+  z-index: -1;
   display: none;
 }
 
@@ -27,6 +39,7 @@
   right: 12px;
   top: -9px;
   opacity: 0.35;
+  z-index: -2;
 }
 
 .media-cards[data-behind='1']::before,

@@ -1,4 +1,4 @@
-.canvas-create-modal {
+.panel.sheet.canvas-create-modal {
   top: 14vh;
   width: min(540px, calc(100vw - 40px));
   max-height: calc(100vh - 28vh);
@@ -37,7 +37,7 @@
     box-shadow var(--duration-fade) var(--ease);
 }
 
-.canvas-create-card:hover {
+.canvas-create-card:hover:not(:disabled) {
   background: var(--hover);
 }
 

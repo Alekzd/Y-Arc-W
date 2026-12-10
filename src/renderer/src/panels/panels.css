@@ -44,7 +44,7 @@
   opacity: var(--disabled-opacity);
 }
 
-.sheet .btn.primary:hover {
+.sheet .btn.primary:hover:not(:disabled) {
   --hovered-fill: color-mix(in oklab, var(--accent) 88%, var(--black));
   background: var(--hovered-fill);
   color: --text-on(var(--hovered-fill));

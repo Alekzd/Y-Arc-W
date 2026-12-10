@@ -1,5 +1,8 @@
-body.page-little {
+:root {
   --little-bar: #0d0b18;
+}
+
+body.page-little {
   background: var(--little-bar);
 }
 
@@ -95,6 +98,11 @@ body.page-little::before {
   width: 26px;
   height: 26px;
   color: rgb(255 255 255 / 0.42);
+}
+
+.little-url .spinner {
+  border-color: rgb(255 255 255 / 0.18);
+  border-top-color: rgb(255 255 255 / 0.85);
 }
 
 .little-open {

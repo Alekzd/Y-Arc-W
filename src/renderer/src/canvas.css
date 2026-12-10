@@ -15,6 +15,7 @@ body {
 }
 
 .canvas-page {
+  color-scheme: light;
   --board: #fbfbfc;
   --card: #ffffff;
   --chrome: #ffffff;
@@ -25,6 +26,28 @@ body {
   --canvas-hover: rgb(127 127 127 / 0.12);
   --shadow: 0 1px 3px rgb(0 0 0 / 0.08), 0 6px 20px rgb(0 0 0 / 0.1);
   --dot: rgb(127 127 127 / 0.3);
+  --work-canvas-bg: #f1f2f5;
+  --work-surface: #ffffff;
+  --work-header: #f5f6f8;
+  --work-card-bg: var(--work-surface);
+  --work-surface-2: var(--work-header);
+  --work-border: rgb(0 0 0 / 0.1);
+  --work-border-strong: rgb(0 0 0 / 0.24);
+  --work-text: #1c1d21;
+  --work-text-2: #5c606b;
+  --work-hover: rgb(0 0 0 / 0.06);
+  --work-accent: var(--canvas-accent);
+  --work-shadow: 0 8px 24px rgb(0 0 0 / 0.08), 0 1px 3px rgb(0 0 0 / 0.06);
+  --work-chrome-shadow: 0 6px 20px rgb(0 0 0 / 0.08), 0 1px 3px rgb(0 0 0 / 0.07);
+  --work-agent-chip-shadow: 0 2px 8px rgb(0 0 0 / 0.12);
+  --work-agent-popover-shadow: 0 12px 32px rgb(0 0 0 / 0.16);
+  --work-agent-ring-shadow: rgb(0 0 0 / 0.08);
+  --work-status-running: #1d4ed8;
+  --work-status-paused: #b45309;
+  --work-status-done: #15803d;
+  --work-status-error: #b91c1c;
+  --work-composer-bg: rgb(255 255 255 / 0.94);
+  --work-composer-border: rgb(0 0 0 / 0.12);
   position: relative;
   background: var(--board);
   color: var(--chrome-text);
@@ -37,6 +60,7 @@ body {
 }
 
 .canvas-page.dark {
+  color-scheme: dark;
   --board: #18171b;
   --card: #2a2930;
   --chrome: #2a2930;
@@ -44,13 +68,35 @@ body {
   --muted: #9e9ba8;
   --canvas-accent: #8b7eff;
   --shadow: 0 1px 3px rgb(0 0 0 / 0.4), 0 6px 20px rgb(0 0 0 / 0.35);
+  --work-canvas-bg: #16171b;
+  --work-surface: #22242a;
+  --work-header: #2c2f37;
+  --work-card-bg: var(--work-surface);
+  --work-surface-2: var(--work-header);
+  --work-border: rgb(255 255 255 / 0.1);
+  --work-border-strong: rgb(255 255 255 / 0.22);
+  --work-text: #eceef4;
+  --work-text-2: #9ca0ab;
+  --work-hover: rgb(255 255 255 / 0.08);
+  --work-accent: var(--canvas-accent);
+  --work-shadow: 0 10px 28px rgb(0 0 0 / 0.42), 0 1px 4px rgb(0 0 0 / 0.28);
+  --work-chrome-shadow: 0 8px 24px rgb(0 0 0 / 0.3), 0 1px 3px rgb(0 0 0 / 0.22);
+  --work-agent-chip-shadow: 0 2px 8px rgb(0 0 0 / 0.28);
+  --work-agent-popover-shadow: 0 12px 32px rgb(0 0 0 / 0.42);
+  --work-agent-ring-shadow: rgb(0 0 0 / 0.35);
+  --work-status-running: #7cb3ff;
+  --work-status-paused: #fbbf24;
+  --work-status-done: #5cd094;
+  --work-status-error: #f87171;
+  --work-composer-bg: rgb(34 36 42 / 0.94);
+  --work-composer-border: rgb(255 255 255 / 0.14);
 }
 
 .board-message {
   display: grid;
   place-items: center;
   height: 100%;
-  color: #6b6875;
+  color: var(--chrome-text);
 }
 
 
@@ -399,7 +445,7 @@ svg.draft path {
 }
 
 .toolbar {
-  left: 50%;
+  left: calc(50% - var(--ai-drawer-inset, 0px) / 2);
   bottom: 16px;
   transform: translateX(-50%);
   display: flex;
@@ -496,11 +542,13 @@ svg.draft path {
   position: absolute;
   top: 12px;
   left: 50%;
+  z-index: 16;
   transform: translateX(-50%);
   display: flex;
   align-items: center;
   gap: 4px;
   width: 340px;
+  max-width: calc(100% - 24px);
   padding: 4px 6px 4px 12px;
   box-sizing: border-box;
   border-radius: var(--radius-xl);
@@ -654,7 +702,7 @@ svg.draft path {
 }
 
 .canvas-ai-drawer svg.agent-brand-svg {
-  fill: currentColor;
+  fill: none;
   stroke: none;
 }
 
@@ -961,10 +1009,15 @@ svg.draft path {
 
 .canvas-ai-svg-preview {
   padding: 10px;
-  background: #ffffff;
+  background: color-mix(in srgb, var(--chrome-text) 3%, var(--card));
   display: flex;
   align-items: center;
   justify-content: center;
+}
+
+.canvas-page.dark .canvas-ai-svg-preview {
+  background: #f4f5f8;
+  border-bottom: 1px solid rgb(255 255 255 / 0.12);
 }
 
 .canvas-ai-svg-preview img {
@@ -1000,6 +1053,8 @@ svg.draft path {
 }
 
 .canvas-ai-msg-meta {
+  flex: 1;
+  min-width: 0;
   font-size: var(--type-xs);
   color: var(--muted);
   overflow: hidden;
@@ -1008,10 +1063,11 @@ svg.draft path {
 }
 
 .canvas-ai-msg-actions {
+  flex: none;
+  margin-left: auto;
   display: flex;
   align-items: center;
   gap: 6px;
-  flex-wrap: wrap;
 }
 
 .canvas-ai-pin-btn {
@@ -1188,6 +1244,54 @@ svg.draft path {
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow);
   pointer-events: none;
+}
+
+@media (max-width: 700px) {
+  .canvas-find {
+    left: 12px;
+    transform: none;
+    max-width: calc(100% - 176px);
+  }
+
+  .toolbar {
+    left: 10px;
+    transform: none;
+    padding: 4px;
+    gap: 1px;
+    max-width: calc(100% - 120px);
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .stylebar {
+    left: 50%;
+    transform: translateX(-50%);
+    max-width: calc(100% - 20px);
+  }
+
+  .stylebar.beside-selection {
+    transform: none;
+  }
+
+  .toolbar button,
+  .zoombar button {
+    height: 30px;
+    min-width: 28px;
+  }
+
+  .toolbar-line {
+    margin: 0 2px;
+  }
+
+  .zoombar {
+    right: 10px;
+    padding: 4px;
+  }
+
+  .zoombar .zoom {
+    min-width: 38px;
+    font-size: var(--type-xs);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

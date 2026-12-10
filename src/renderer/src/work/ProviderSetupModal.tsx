@@ -1278,7 +1278,7 @@ export function ProviderSetupModal({ open, initialTab = 'api', incognito = false
           </div>
           <button
             type="button"
-            className="work-node-delete"
+            className="work-provider-modal-close"
             aria-label="Close AI Provider Setup"
             data-testid="work-provider-setup-close"
             onClick={onClose}

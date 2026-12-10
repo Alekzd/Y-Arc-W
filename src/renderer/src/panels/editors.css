@@ -1,5 +1,5 @@
-.space-editor,
-.live-folder-editor {
+.panel.sheet.space-editor,
+.panel.sheet.live-folder-editor {
   width: min(520px, calc(100vw - 48px));
 }
 

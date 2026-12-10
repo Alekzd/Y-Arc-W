@@ -1,5 +1,6 @@
-import { createContext, memo, useCallback, useContext, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import { Handle, Position, useUpdateNodeInternals } from '@xyflow/react'
+import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
+import { Handle, Position, useOnViewportChange, useUpdateNodeInternals } from '@xyflow/react'
 import type { AgyInstanceActivity } from '../../../../shared/cli-presets'
 import type { ID } from '../../../../shared/types'
 import { WORK_MAX_TITLE_CHARS, type WorkNode, type WorkNodeUpsertInput } from '../../../../shared/work'
@@ -12,6 +13,8 @@ interface WorkNodeShellProps {
   selected?: boolean
   isEntering?: boolean
   isRunning?: boolean
+  editing?: boolean
+  heightBudget?: number
   activeInstances?: AgyInstanceActivity[]
   hasConnectedEdges?: boolean
   kindLabel: string
@@ -23,6 +26,17 @@ interface WorkNodeShellProps {
   onSelectCluster?: (nodeId: ID) => void
   onDeleteCluster?: (nodeId: ID) => void
   children: ReactNode
+}
+
+const AGENT_POPOVER_WIDTH = 268
+const AGENT_POPOVER_EDGE_MARGIN = 12
+const AGENT_POPOVER_FLIP_THRESHOLD = 180
+const AGENT_POPOVER_GAP = 8
+
+interface AgentPopoverPosition {
+  left: number
+  top?: number
+  bottom?: number
 }
 
 export interface WorkNodeClusterActions {
@@ -55,6 +69,8 @@ export const WorkNodeShell = memo(function WorkNodeShell({
   selected,
   isEntering,
   isRunning,
+  editing,
+  heightBudget,
   activeInstances,
   hasConnectedEdges,
   kindLabel,
@@ -71,12 +87,15 @@ export const WorkNodeShell = memo(function WorkNodeShell({
   const effectiveHasConnectedEdges = hasConnectedEdges ?? (clusterCtx ? clusterCtx.connectedNodeIds.has(workNode.id) : false)
   const effectiveOnSelectCluster = onSelectCluster ?? clusterCtx?.onSelectCluster
   const [openAgentKey, setOpenAgentKey] = useState<string | null>(null)
+  const [popoverPos, setPopoverPos] = useState<AgentPopoverPosition | null>(null)
   const [editingTitle, setEditingTitle] = useState(false)
   const [titleDraft, setTitleDraft] = useState(workNode.title)
   const skipTitleBlurRef = useRef(false)
   const committingTitleRef = useRef(false)
   const titleInputRef = useRef<HTMLInputElement>(null)
   const crownRef = useRef<HTMLDivElement>(null)
+  const triggerRef = useRef<HTMLElement | null>(null)
+  const popoverRef = useRef<HTMLDivElement>(null)
   const updateNodeInternals = useUpdateNodeInternals()
 
   useEffect(() => {
@@ -149,27 +168,71 @@ export const WorkNodeShell = memo(function WorkNodeShell({
     }
   }, [openAgentKey, inspected])
 
+  const computePopoverPos = useCallback((triggerEl: HTMLElement | null): AgentPopoverPosition | null => {
+    if (!triggerEl) return null
+    const rect = triggerEl.getBoundingClientRect()
+    if (rect.width === 0 && rect.height === 0) return null
+    const maxLeft = Math.max(AGENT_POPOVER_EDGE_MARGIN, window.innerWidth - AGENT_POPOVER_WIDTH - AGENT_POPOVER_EDGE_MARGIN)
+    const left = Math.max(AGENT_POPOVER_EDGE_MARGIN, Math.min(rect.right - AGENT_POPOVER_WIDTH, maxLeft))
+    if (rect.top < AGENT_POPOVER_FLIP_THRESHOLD) {
+      return { left, top: Math.max(AGENT_POPOVER_EDGE_MARGIN, rect.bottom + AGENT_POPOVER_GAP) }
+    }
+    return { left, bottom: Math.max(AGENT_POPOVER_EDGE_MARGIN, window.innerHeight - rect.top + AGENT_POPOVER_GAP) }
+  }, [])
+
+  const closeAgentPopover = useCallback(() => {
+    setOpenAgentKey(null)
+    setPopoverPos(null)
+  }, [])
+
+  const repositionAgentPopover = useCallback(() => {
+    if (openAgentKey === null) return
+    const next = computePopoverPos(triggerRef.current)
+    if (next) setPopoverPos(next)
+  }, [openAgentKey, computePopoverPos])
+
+  useOnViewportChange({
+    onChange: repositionAgentPopover
+  })
+
+  useLayoutEffect(() => {
+    if (openAgentKey === null || !inspected) {
+      setPopoverPos(null)
+      return
+    }
+    setPopoverPos(computePopoverPos(triggerRef.current))
+  }, [openAgentKey, inspected, computePopoverPos])
+
   useEffect(() => {
     if (openAgentKey === null) return
     const onPointerDown = (event: PointerEvent) => {
-      if (!crownRef.current?.contains(event.target as Node)) setOpenAgentKey(null)
+      const target = event.target as Node
+      if (crownRef.current?.contains(target) || popoverRef.current?.contains(target)) return
+      closeAgentPopover()
     }
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return
       event.preventDefault()
       event.stopPropagation()
-      setOpenAgentKey(null)
+      closeAgentPopover()
     }
-    const onBlur = () => setOpenAgentKey(null)
     window.addEventListener('pointerdown', onPointerDown, true)
     window.addEventListener('keydown', onKeyDown)
-    window.addEventListener('blur', onBlur)
+    window.addEventListener('resize', repositionAgentPopover)
     return () => {
       window.removeEventListener('pointerdown', onPointerDown, true)
       window.removeEventListener('keydown', onKeyDown)
-      window.removeEventListener('blur', onBlur)
+      window.removeEventListener('resize', repositionAgentPopover)
     }
-  }, [openAgentKey])
+  }, [openAgentKey, closeAgentPopover, repositionAgentPopover])
+
+  const shellStyle: CSSProperties | undefined =
+    leadBrand || heightBudget !== undefined
+      ? ({
+          ...(leadBrand ? { '--node-agent-color': leadBrand.color } : undefined),
+          ...(heightBudget !== undefined ? { '--work-node-height-budget': `${heightBudget}px` } : undefined)
+        } as CSSProperties)
+      : undefined
 
   return (
     <div
@@ -179,10 +242,11 @@ export const WorkNodeShell = memo(function WorkNodeShell({
         selected && 'is-selected',
         isEntering && 'is-entering',
         isRunning && 'is-running',
+        editing && 'is-editing',
         leadInstance && 'has-active-instance',
         activeInstances?.some((inst) => inst.status === 'working') && 'is-instance-working'
       )}
-      style={leadBrand ? ({ '--node-agent-color': leadBrand.color } as CSSProperties) : undefined}
+      style={shellStyle}
     >
       <Handle type="target" position={Position.Left} className="work-handle" />
       {activeInstances && activeInstances.length > 0 ? (
@@ -200,7 +264,15 @@ export const WorkNodeShell = memo(function WorkNodeShell({
                 title={`${inst.alias} (${inst.status})${inst.taskTitle ? ` - ${inst.taskTitle}` : ''}`}
                 onClick={(event) => {
                   event.stopPropagation()
-                  setOpenAgentKey((current) => (current === key ? null : key))
+                  triggerRef.current = event.currentTarget
+                  setOpenAgentKey((current) => {
+                    if (current === key) {
+                      setPopoverPos(null)
+                      return null
+                    }
+                    setPopoverPos(computePopoverPos(event.currentTarget))
+                    return key
+                  })
                 }}
               />
             )
@@ -208,46 +280,60 @@ export const WorkNodeShell = memo(function WorkNodeShell({
           {activeInstances.length > 3 ? (
             <span className="work-crown-overflow">+{activeInstances.length - 3}</span>
           ) : null}
-          {inspected && inspectedBrand ? (
-            <div
-              className="work-agent-popover nodrag nowheel"
-              data-testid="work-agent-popover"
-              style={{ '--node-agent-color': inspectedBrand.color } as CSSProperties}
-              onClick={(event) => event.stopPropagation()}
-            >
-              <div className="work-agent-popover-header">
-                <AgentBrandIcon provider={inspectedBrand.provider} />
-                <strong>{inspected.alias}</strong>
-                <span className="work-agent-popover-worker" title={inspected.workerName}>
-                  {inspected.workerName}
-                </span>
-                <span className={cx('work-status-pill', `work-agy-state-${inspected.status}`)}>
-                  {inspected.status}
-                </span>
-                <button
-                  type="button"
-                  className="work-agent-popover-close work-btn-subtle nodrag"
-                  onClick={() => setOpenAgentKey(null)}
+          {inspected && inspectedBrand && popoverPos
+            ? createPortal(
+                <div
+                  ref={popoverRef}
+                  className="work-agent-popover nodrag nowheel"
+                  data-testid="work-agent-popover"
+                  style={
+                    {
+                      '--node-agent-color': inspectedBrand.color,
+                      position: 'fixed',
+                      left: `${popoverPos.left}px`,
+                      top: popoverPos.top !== undefined ? `${popoverPos.top}px` : 'auto',
+                      bottom: popoverPos.bottom !== undefined ? `${popoverPos.bottom}px` : 'auto',
+                      right: 'auto',
+                      zIndex: 1200
+                    } as CSSProperties
+                  }
+                  onClick={(event) => event.stopPropagation()}
                 >
-                  Close
-                </button>
-              </div>
-              {inspected.channel || inspected.runTitle ? (
-                <div className="work-agent-popover-meta">
-                  {inspected.channel ? <span className="work-agy-channel-tag">#{inspected.channel}</span> : null}
-                  {inspected.runTitle ? (
-                    <span className="work-agy-run-tag" title={inspected.runTitle}>
-                      {inspected.runTitle}
+                  <div className="work-agent-popover-header">
+                    <AgentBrandIcon provider={inspectedBrand.provider} />
+                    <strong>{inspected.alias}</strong>
+                    <span className="work-agent-popover-worker" title={inspected.workerName}>
+                      {inspected.workerName}
                     </span>
+                    <span className={cx('work-status-pill', `work-agy-state-${inspected.status}`)}>
+                      {inspected.status}
+                    </span>
+                    <button
+                      type="button"
+                      className="work-agent-popover-close work-btn-subtle nodrag"
+                      onClick={closeAgentPopover}
+                    >
+                      Close
+                    </button>
+                  </div>
+                  {inspected.channel || inspected.runTitle ? (
+                    <div className="work-agent-popover-meta">
+                      {inspected.channel ? <span className="work-agy-channel-tag">#{inspected.channel}</span> : null}
+                      {inspected.runTitle ? (
+                        <span className="work-agy-run-tag" title={inspected.runTitle}>
+                          {inspected.runTitle}
+                        </span>
+                      ) : null}
+                    </div>
                   ) : null}
-                </div>
-              ) : null}
-              {inspected.taskTitle ? (
-                <div className="work-agent-popover-task" title={inspected.taskTitle}>{inspected.taskTitle}</div>
-              ) : null}
-              <WorkAgentPaths paths={inspected.ownedPaths} limit={3} />
-            </div>
-          ) : null}
+                  {inspected.taskTitle ? (
+                    <div className="work-agent-popover-task" title={inspected.taskTitle}>{inspected.taskTitle}</div>
+                  ) : null}
+                  <WorkAgentPaths paths={inspected.ownedPaths} limit={3} />
+                </div>,
+                document.body
+              )
+            : null}
         </div>
       ) : null}
       <div className="work-node-header">
@@ -325,7 +411,12 @@ export const WorkNodeShell = memo(function WorkNodeShell({
           <Icon name="x" size={12} />
         </button>
       </div>
-      <div className={cx('work-node-body', 'nowheel', bodyClassName)}>{children}</div>
+      <div
+        className={cx('work-node-body', 'nowheel', bodyClassName)}
+        style={editing ? { maxHeight: 'none' } : undefined}
+      >
+        {children}
+      </div>
       <Handle type="source" position={Position.Right} className="work-handle" />
     </div>
   )

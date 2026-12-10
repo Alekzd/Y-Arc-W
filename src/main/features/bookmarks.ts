@@ -491,10 +491,17 @@ export class Bookmarks {
       { label: 'Edit', click: () => this.openEditor(profileId, node, actualSection) },
       { label: 'Delete', click: () => this.delete(profileId, id) }
     )
-    Menu.buildFromTemplate(items).popup({ window: this.browser.window.win })
+    const window = this.browser.cur
+    if (window.topToolbarRevealed) this.browser.setTopToolbarHold('topToolbarMenuOpen', true)
+    Menu.buildFromTemplate(items).popup({
+      window: this.browser.window.win,
+      callback: () => this.browser.inWin(window, () => this.browser.setTopToolbarHold('topToolbarMenuOpen', false))
+    })
   }
 
   barMenu(profileId: ID): void {
+    const window = this.browser.cur
+    if (window.topToolbarRevealed) this.browser.setTopToolbarHold('topToolbarMenuOpen', true)
     Menu.buildFromTemplate([
       {
         label: 'Bookmark Current Page',
@@ -511,7 +518,10 @@ export class Bookmarks {
       { label: 'Refresh Bookmark Icons', click: () => void this.backfillFavicons(profileId, true) },
       { type: 'separator' },
       { label: 'Hide Bookmark Bar', click: () => void this.browser.dispatch({ type: 'settings', patch: { bookmarkBar: false } }) }
-    ]).popup({ window: this.browser.window.win })
+    ]).popup({
+      window: this.browser.window.win,
+      callback: () => this.browser.inWin(window, () => this.browser.setTopToolbarHold('topToolbarMenuOpen', false))
+    })
   }
 
   private openEditor(profileId: ID, node: BookmarkNode, section: BookmarkSection): void {

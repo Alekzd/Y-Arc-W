@@ -6,11 +6,11 @@ import { activeTab, dispatch } from '../api'
 import { Icon, type IconName } from '../icons'
 import { holdToSeeOriginal } from './bend-controls'
 import { needsAttention } from './LibraryBends'
+import { placePopover } from './Popover'
 import './bends.css'
 
 const WIDTH = 340
 const GAP = 6
-const EDGE = 8
 
 const rowIcon = (row: BendRow): IconName => (row.script !== 'none' ? 'code' : row.everySite ? 'text' : 'bend')
 
@@ -28,14 +28,12 @@ export function BendsPopover({ state, anchor, close }: { state: AppState; anchor
   const ambientHost = ambientUrl ? cleanAmbientSite(hostOf(ambientUrl)) : ''
   const ambientSites = state.settings.ambientWebSites ?? []
   const ambientOn = !!ambientHost && matchesAmbientSite(ambientSites, ambientUrl)
-  const wanted = state.settings.sidebarRight ? anchor.x + anchor.width - WIDTH : anchor.x
-  const left = Math.max(EDGE, Math.min(wanted, window.innerWidth - WIDTH - EDGE))
-  const top = Math.min(anchor.y + anchor.height + GAP, Math.max(EDGE, window.innerHeight - 180))
-  const maxHeight = Math.max(140, window.innerHeight - top - EDGE)
+  const alignRight = state.settings.sidebarRight || state.settings.topToolbar || anchor.x > window.innerWidth / 2
+  const popoverStyle = placePopover(anchor, WIDTH, alignRight, GAP)
   return (
     <>
       <div className="scrim clear" onMouseDown={close} />
-      <div className="bends-popover" role="dialog" aria-label="Bends on this site" style={{ left, top, width: WIDTH, maxHeight }}>
+      <div className="bends-popover" role="dialog" aria-label="Bends on this site" style={popoverStyle}>
         <div className="bends-title">{rows.length ? `Bends on ${page?.site}` : `No Bends on ${page?.site || 'this page'} yet`}</div>
         {rows.map((row) => (
           <div key={row.id} className="bends-item" data-bend={row.id}>

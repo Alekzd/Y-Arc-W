@@ -31,7 +31,7 @@ import type { CliRunInfo, ClusterActivitySnapshot } from '../shared/cli-presets'
 import { withPin } from '../shared/extension-pins'
 import { IPC, TOAST_MS } from '../shared/ipc'
 import type { CommandId } from '../shared/keymap'
-import { findCanvas, findItem, profileOfItem, spaceItems } from '../shared/tree'
+import { findCanvas, findItem, isAwayFromSaved, profileOfItem, spaceItems } from '../shared/tree'
 import type {
   AppState,
   DefaultBrowserState,
@@ -119,6 +119,7 @@ class WindowSession {
   fullscreenTab: LiveTab | undefined
   switcher: { order: ID[]; index: number } | undefined
   appliedBackdrop: ChromeBackdrop = 'none'
+  lastOverlayThemeKey = ''
   layout: AppState['layout'] = { content: { x: 0, y: 0, width: 0, height: 0 }, views: [] }
 
   constructor(
@@ -784,7 +785,7 @@ export class Browser implements TabHost {
   }
 
   snapshot(window: WindowSession = this.cur, mode = window.main.overlayMode): AppState {
-    return this.withPanelData(window, this.snapshotWith(window, this.liveInfo()), mode)
+    return this.withPanelData(window, this.snapshotWith(window, this.liveInfo(), mode), mode)
   }
 
   private withPanelData(window: WindowSession, snap: AppState, mode: OverlayMode): AppState {
@@ -800,14 +801,14 @@ export class Browser implements TabHost {
     return snap
   }
 
-  private sidebarEntrance(window: WindowSession): AppState['sidebarEntrance'] {
-    if (window.main.overlayMode.kind === 'onboarding') return 'waiting'
+  private sidebarEntrance(window: WindowSession, mode: OverlayMode = window.main.overlayMode): AppState['sidebarEntrance'] {
+    if (mode.kind === 'onboarding') return 'waiting'
     return Date.now() < this.sidebarArrivesUntil ? 'arriving' : undefined
   }
 
-  private seaShows(window: WindowSession): boolean {
+  private seaShows(window: WindowSession, mode: OverlayMode = window.main.overlayMode): boolean {
     const startSurface = window.layout.views.length === 0
-    return startSurface || window.main.overlayMode.kind === 'onboarding'
+    return startSurface || mode.kind === 'onboarding'
   }
 
   private bendsPanel(window: WindowSession, mode: OverlayMode): BendsPanel | undefined {
@@ -831,10 +832,9 @@ export class Browser implements TabHost {
     return live
   }
 
-  private snapshotWith(window: WindowSession, live: AppState['live']): AppState {
+  private snapshotWith(window: WindowSession, live: AppState['live'], mode: OverlayMode = window.main.overlayMode): AppState {
     const win = window.main.win
     const open = !win.isDestroyed()
-    const mode = window.main.overlayMode
     const baseState = this.withColorPreview(window, window === this.cur ? this.state : stateForView(this.state, window.view))
     const activeSpace = baseState.spaces.find((s) => s.id === baseState.activeSpaceId) ?? this.space
     const compactActive = window === this.cur ? window.compactActive : isViewCompact(window.view, baseState.settings)
@@ -858,8 +858,8 @@ export class Browser implements TabHost {
       topToolbarRevealed: topAutoHidden ? window.topToolbarRevealed : undefined,
       tabDrag: window.tabDrag,
       newTabOpen: mode.kind === 'command' && (mode.target ?? 'tab') === 'tab',
-      seaMoving: open && win.isFocused() && !win.isMinimized() && this.seaShows(window),
-      sidebarEntrance: this.sidebarEntrance(window),
+      seaMoving: open && win.isFocused() && !win.isMinimized() && this.seaShows(window, mode),
+      sidebarEntrance: this.sidebarEntrance(window, mode),
       tour: this.tour,
       peek: window.peek && !window.peek.tab.destroyed ? window.peek.tab.info() : undefined,
       layout: window.layout,
@@ -939,8 +939,15 @@ export class Browser implements TabHost {
       this.canvases.broadcastStateForWindow((view) => window.main.isShown(view), snap)
       const { content } = window.layout
       window.main.agentBar?.show((this.main ?? this).agent?.barState(), content)
+      const themeKey = `${snap.activeSpaceId}|${snap.settings.theme}|${snap.settings.chromeStyle ?? ''}|${JSON.stringify(snap.resolvedChromeTheme)}`
       const mode = window.main.overlayMode
-      if (mode.kind !== 'none') window.main.sendToOverlay(IPC.state, this.withPanelData(window, snap, mode))
+      if (mode.kind !== 'none') {
+        window.lastOverlayThemeKey = themeKey
+        window.main.sendToOverlay(IPC.state, this.withPanelData(window, snap, mode))
+      } else if (window.lastOverlayThemeKey !== themeKey) {
+        window.lastOverlayThemeKey = themeKey
+        window.main.sendToOverlay(IPC.state, snap)
+      }
     }
     this.practice.tell()
   }
@@ -1117,10 +1124,18 @@ export class Browser implements TabHost {
   }
 
   private syncTrafficLights(): void {
-    this.window.setTrafficLights(
-      this.state.settings.sidebarVisible || this.cur.topToolbarRevealed || this.window.overlayMode.kind === 'sidebar',
-      trafficLightsAt(this.frame())
-    )
+    const settings = this.state.settings
+    const topToolbarDocked = !!settings.topToolbar && !this.cur.fullscreenTab && !isTopToolbarAutoHidden(settings, this.cur.compactActive)
+    const floatingSidebarOnly =
+      this.window.overlayMode.kind === 'sidebar' &&
+      !settings.sidebarVisible &&
+      !this.cur.topToolbarRevealed &&
+      !!settings.topToolbar &&
+      isTopToolbarAutoHidden(settings, this.cur.compactActive)
+    const show =
+      !floatingSidebarOnly &&
+      (settings.sidebarVisible || topToolbarDocked || this.cur.topToolbarRevealed || this.window.overlayMode.kind === 'sidebar')
+    this.window.setTrafficLights(show, trafficLightsAt(this.frame()))
   }
 
   private peekArea(): Rect {
@@ -1129,15 +1144,17 @@ export class Browser implements TabHost {
     return { ...content, width: right - content.x }
   }
 
-  private frame(): WindowFrame {
+  private frame(nextMode: OverlayMode = this.window.overlayMode): WindowFrame {
     const settings = this.state.settings
+    const topToolbarDocked = !!settings.topToolbar && !this.cur.fullscreenTab && !isTopToolbarAutoHidden(settings, this.cur.compactActive)
     return {
       size: this.window.size(),
       content: this.cur.layout.content,
       peekArea: this.peekArea(),
       settings,
-      sidebarRevealed: !settings.sidebarVisible && this.cur.sidebarReveal && this.window.overlayMode.kind === 'sidebar',
+      sidebarRevealed: !settings.sidebarVisible && this.cur.sidebarReveal && nextMode.kind === 'sidebar',
       topToolbarRevealed: this.cur.topToolbarRevealed,
+      topToolbarDocked,
       captionHeight: this.window.captionHeight()
     }
   }
@@ -1463,6 +1480,12 @@ export class Browser implements TabHost {
 
   setOverlay(mode: OverlayMode, refocus = true): void {
     const current = this.window.overlayMode
+    const returningFromPinning =
+      mode.kind === 'none' &&
+      TOP_TOOLBAR_PINNING_OVERLAYS.has(current.kind) &&
+      this.cur.topToolbarRevealed &&
+      this.isTopAutoHidden(this.cur)
+    if (returningFromPinning) mode = { kind: 'sidebar' }
     if (mode.kind === 'tour') this.tour ??= startTour()
     else if (this.tour && mode.kind === 'none') mode = { kind: 'tour' }
     if (current.kind === 'share-picker' && mode.kind !== 'share-picker') this.sharePicker.answer(current.id)
@@ -1496,13 +1519,13 @@ export class Browser implements TabHost {
     if (mode.kind !== 'none' && (mode.kind !== current.kind || mode.kind === 'sidebar')) {
       this.window.sendToOverlay(IPC.state, this.snapshot(this.cur, mode))
     }
-    this.window.setOverlay(mode, overlayRect(mode, this.frame(), !!this.cur.tabDrag))
+    this.window.setOverlay(mode, overlayRect(mode, this.frame(mode), !!this.cur.tabDrag))
     this.syncPointerWatch(this.cur)
-    if (mode.kind === 'none' && TOP_TOOLBAR_PINNING_OVERLAYS.has(current.kind) && this.cur.topToolbarRevealed && !this.isTopToolbarPinned(this.cur)) {
+    if (returningFromPinning && !this.isTopToolbarPinned(this.cur)) {
       this.scheduleTopToolbarHide(this.cur)
     }
     this.syncTrafficLights()
-    if (mode.kind === 'none' && refocus) this.focusWhatIsShown()
+    if ((mode.kind === 'none' || returningFromPinning) && refocus) this.focusWhatIsShown()
     if (mode.kind === 'command') this.tourEvent('newTab')
     this.syncPrompts()
     if (backdropChanged) this.emit()
@@ -1574,13 +1597,13 @@ export class Browser implements TabHost {
     const window = this.cur
     if (show) {
       if (!this.isTopAutoHidden(window) || this.panelInFront()) return
+      const kind = window.main.overlayMode.kind
+      if (kind !== 'none' && kind !== 'sidebar' && kind !== 'notice' && kind !== 'tour') return
       clearTimeout(window.topToolbarRevealHide)
       window.topToolbarRevealHide = undefined
       if (window.topToolbarRevealed) return
       window.topToolbarRevealed = true
-      const kind = window.main.overlayMode.kind
-      if (kind === 'none' || kind === 'sidebar') this.setOverlay({ kind: 'sidebar' }, false)
-      else this.emitSoon()
+      this.setOverlay({ kind: 'sidebar' }, false)
       return
     }
     clearTimeout(window.topToolbarRevealHide)
@@ -1633,6 +1656,10 @@ export class Browser implements TabHost {
       }
       this.syncPointerWatch(window)
     }
+    for (const window of this.wins) {
+      if (window.open) this.inWin(window, () => this.layout())
+    }
+    this.emit()
   }
 
   syncPointerWatch(window: WindowSession = this.cur): void {
@@ -1650,9 +1677,10 @@ export class Browser implements TabHost {
     window.main.watchPointer((pointer) => {
       const settings = this.state.settings
       const size = window.main.size()
+      const inWindow = pointer.x >= 0 && pointer.x < size.width && pointer.y >= 0 && pointer.y < size.height
       if (watchSidebar) {
         const reach = settings.sidebarWidth + PAD + SIDEBAR_REVEAL_GRACE_PX
-        if (settings.sidebarRight ? pointer.x >= size.width - reach : pointer.x <= reach) {
+        if (inWindow && (settings.sidebarRight ? pointer.x >= size.width - reach : pointer.x <= reach)) {
           clearTimeout(window.sidebarRevealHide)
           window.sidebarRevealHide = undefined
         } else {
@@ -1668,10 +1696,10 @@ export class Browser implements TabHost {
         const inWinCaptionArea = process.platform !== 'darwin' && !window.main.win.isFullScreen() && pointer.x >= size.width - 140
         const topReach = (TOP_TOOLBAR_HEIGHT + (this.state.settings.bookmarkBar ? BOOKMARK_BAR_HEIGHT : 0)) + TOP_TOOLBAR_REVEAL_GRACE_PX
         if (!window.topToolbarRevealed) {
-          if (pointer.y <= TOP_TOOLBAR_REVEAL_TRIGGER_PX && !inWinCaptionArea && !this.inWinPanel(window)) {
+          if (inWindow && pointer.y <= TOP_TOOLBAR_REVEAL_TRIGGER_PX && !inWinCaptionArea && !this.inWinPanel(window)) {
             this.inWin(window, () => this.setTopToolbarRevealed(true))
           }
-        } else if (pointer.y <= topReach || this.isTopToolbarPinned(window)) {
+        } else if ((inWindow && pointer.y <= topReach) || this.isTopToolbarPinned(window)) {
           clearTimeout(window.topToolbarRevealHide)
           window.topToolbarRevealHide = undefined
         } else {
@@ -1817,7 +1845,8 @@ export class Browser implements TabHost {
 
   onTabChanged(tab: LiveTab, change: { url?: string; title?: string; favicon?: string; navigated?: boolean }): void {
     if (tab.wc.isLoading()) this.practice.forget(tab.itemId)
-    const item = findItem(this.state, tab.itemId)?.item
+    const found = findItem(this.state, tab.itemId)
+    const item = found?.item
     if (!item) return
     let persist = false
     const url = change.url && addressAfterNavigation(item.url, change.url)
@@ -1829,7 +1858,9 @@ export class Browser implements TabHost {
       item.title = change.title
       this.recordHistory(tab, (history) => history.setTitle(tab.wc.getURL(), change.title!))
     }
-    if (change.favicon && change.favicon !== item.favicon) {
+    const liveUrl = tab.wc.getURL() || item.url
+    const isPinned = found.loc.kind === 'pinned' || found.loc.kind === 'favorite'
+    if (change.favicon && change.favicon !== item.favicon && (!isPinned || !isAwayFromSaved(item, liveUrl))) {
       item.favicon = change.favicon
       persist = true
     }

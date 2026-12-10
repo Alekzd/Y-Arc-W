@@ -588,11 +588,11 @@ test('Mock CLI run via WorkComposer: ObjectiveNode enters running with streamed 
   await expect(crownBadge).toBeVisible()
   await expect(crownBadge).toContainText('agy2')
 
-  // Clicking perched crown badge opens floating agent inspector popover
+  // Clicking perched crown badge opens portaled floating agent inspector popover
   await crownBadge.click()
-  await expect(crown.locator('[data-testid="work-agent-popover"]')).toBeVisible()
+  await expect(workPage.locator('[data-testid="work-agent-popover"]')).toBeVisible()
   await crownBadge.click()
-  await expect(crown.locator('[data-testid="work-agent-popover"]')).toHaveCount(0)
+  await expect(workPage.locator('[data-testid="work-agent-popover"]')).toHaveCount(0)
 
   // Toolbar agent pill shows live count + opens agent popover cleanly
   const toolbarAgentsBtn = workPage.locator('[data-testid="work-cluster-activity"]')

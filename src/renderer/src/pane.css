@@ -14,6 +14,9 @@
   --pane-text: var(--text-2);
   --pane-icon: var(--text-3);
   --pane-edge: var(--line);
+  --pane-hover: var(--hover);
+  overflow: hidden;
+  container-type: inline-size;
   color: var(--pane-text);
   box-shadow: inset 0 -0.5px 0 var(--pane-edge);
   font-size: var(--type-md);
@@ -25,12 +28,14 @@
   --pane-text: rgb(0 0 0 / 0.6);
   --pane-icon: rgb(0 0 0 / 0.38);
   --pane-edge: rgb(0 0 0 / 0.1);
+  --pane-hover: rgb(0 0 0 / 0.08);
 }
 
 .pane-bar.dark {
   --pane-text: rgb(255 255 255 / 0.72);
   --pane-icon: rgb(255 255 255 / 0.45);
   --pane-edge: rgb(255 255 255 / 0.12);
+  --pane-hover: rgb(255 255 255 / 0.14);
 }
 
 .pane-bar .icon-btn {
@@ -41,11 +46,13 @@
 
 .pane-bar .icon-btn:hover:not(:disabled) {
   color: inherit;
+  background: var(--pane-hover);
 }
 
 .pane-nav,
 .pane-end {
   flex: 1 0 0;
+  min-width: 0;
   display: flex;
 }
 
@@ -87,6 +94,13 @@
   bottom: 0;
   right: 100%;
   width: 24px;
+  pointer-events: none;
+}
+
+@container (max-width: 220px) {
+  .pane-nav .icon-btn:nth-child(-n+2) {
+    display: none;
+  }
 }
 
 .pane-bar .split-menu {

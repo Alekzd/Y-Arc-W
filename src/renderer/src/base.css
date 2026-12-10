@@ -44,6 +44,12 @@ body.page-index.has-radial-theme {
   background: var(--space-gradient-radial-smooth);
 }
 
+body.page-index.has-multistop-theme:not(.sea-space),
+body.has-multistop-theme:not(.sea-space) .sidebar.floating,
+body.has-radial-theme.has-multistop-theme:not(.sea-space) .sidebar.floating {
+  background: var(--space-gradient);
+}
+
 @media (prefers-reduced-motion: reduce) {
   body.page-index,
   body.page-index::before {
@@ -58,6 +64,11 @@ body.page-index.vibrant:not(.has-custom-theme) {
 html[data-backdrop='mica'],
 html[data-backdrop='acrylic'] {
   background: transparent;
+}
+
+html[data-backdrop='mica'] body.page-index,
+html[data-backdrop='acrylic'] body.page-index {
+  background-color: transparent;
 }
 
 html[data-backdrop='mica'] body.page-index:not(.sea-space):not(.has-custom-theme) {
@@ -132,6 +143,7 @@ input {
 }
 
 .fav-img {
+  display: block;
   width: 16px;
   height: 16px;
   border-radius: 3px;
@@ -221,7 +233,7 @@ input {
 
 /* The welcome's ending still fades (onboarding.css): without it the window jumps from the sea to the browser. */
 @media (prefers-reduced-motion: reduce) {
-  *:not(.spinner, .progress.indeterminate > div, .onboarding.leaving),
+  *:not(.spinner, .progress.indeterminate > *, .onboarding.leaving),
   *::before,
   *::after {
     animation-duration: 0.01ms !important;

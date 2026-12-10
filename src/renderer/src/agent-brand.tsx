@@ -14,8 +14,8 @@ export interface AgentBrand {
 
 const AGY_SLOT_COLORS: Record<number, string> = {
   1: '#e800ff',
-  2: '#25ebab',
-  3: '#25ddeb',
+  2: 'light-dark(#0d946f, #25ebab)',
+  3: 'light-dark(#0e7490, #25ddeb)',
   4: '#3a77ff',
   5: '#4d9100'
 }
@@ -110,12 +110,14 @@ export function AgentBrandIcon({
       >
         <path
           d="M8 1.6L13.4 4.7V11.3L8 14.4L2.6 11.3V4.7L8 1.6Z"
+          fill="none"
           stroke="currentColor"
           strokeWidth="1.45"
           strokeLinejoin="round"
         />
         <path
           d="M8 4.4L10.9 6.1V9.9L8 11.6L5.1 9.9V6.1L8 4.4Z"
+          fill="none"
           stroke="currentColor"
           strokeWidth="1.2"
           strokeLinejoin="round"
@@ -137,6 +139,7 @@ export function AgentBrandIcon({
       >
         <path
           d="M8 1.5V14.5M1.5 8H14.5M3.4 3.4L12.6 12.6M12.6 3.4L3.4 12.6"
+          fill="none"
           stroke="currentColor"
           strokeWidth="1.65"
           strokeLinecap="round"
@@ -156,6 +159,7 @@ export function AgentBrandIcon({
     >
       <path
         d="M3 4.5L6.8 8L3 11.5M8.2 11.5H13"
+        fill="none"
         stroke="currentColor"
         strokeWidth="1.6"
         strokeLinecap="round"

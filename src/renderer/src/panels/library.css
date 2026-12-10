@@ -160,7 +160,9 @@
 
 .library .lib-row time {
   flex: none;
-  width: 38px;
+  min-width: 58px;
+  width: auto;
+  white-space: nowrap;
   font-size: var(--type-sm);
   font-variant-numeric: tabular-nums;
   color: var(--text-3);

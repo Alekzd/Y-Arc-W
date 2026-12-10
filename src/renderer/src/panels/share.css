@@ -57,6 +57,12 @@
   overflow-y: auto;
 }
 
+.share-grid .muted {
+  grid-column: 1 / -1;
+  color: var(--text-3);
+  padding: 12px 4px;
+}
+
 .share-source {
   display: flex;
   flex-direction: column;
@@ -100,4 +106,15 @@
   align-items: center;
   gap: 6px;
   font-size: var(--type-md);
+}
+
+.share-picker .intro-footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 24px 20px;
+}
+
+.share-picker .intro-footer .spacer {
+  flex: 1;
 }

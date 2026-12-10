@@ -137,6 +137,7 @@ export function DraftNode({ data, selected }: NodeProps<DraftFlowNode>) {
       workNode={workNode}
       selected={selected}
       isEntering={isEntering}
+      editing={editing}
       activeInstances={data.activeInstances}
       kindLabel="Draft"
       className="work-node-draft"

@@ -1,9 +1,9 @@
 import type { Point, Rectangle } from 'electron'
-import { BOOKMARK_BAR_HEIGHT, TOP_TOOLBAR_HEIGHT } from '../../shared/bookmarks'
-import { compactOverlayBounds, FLOATING_SIDEBAR_INSET, SIDEBAR_GAP, SIDEBAR_PAD, TOP_BAR_HEIGHT, URL_FIELD_HEIGHT } from '../../shared/sidebar-geometry'
+import { BOOKMARK_BAR_HEIGHT, TOP_TOOLBAR_HEIGHT, topChromeHeight } from '../../shared/bookmarks'
+import { compactOverlayBounds, FLOATING_SIDEBAR_INSET, SIDEBAR_GAP, SIDEBAR_OVERLAY_SHADOW_PAD, SIDEBAR_PAD, TOP_BAR_HEIGHT, URL_FIELD_HEIGHT } from '../../shared/sidebar-geometry'
 import type { OverlayMode, Rect, Settings } from '../../shared/types'
 import { PROMPT_WIDTH, type PromptAnchor } from '../core/prompt-view'
-import { PAD, TRAFFIC_LIGHTS, TRAFFIC_LIGHTS_WIDTH } from '../core/window'
+import { TRAFFIC_LIGHTS, TRAFFIC_LIGHTS_WIDTH } from '../core/window'
 
 export interface WindowFrame {
   size: { width: number; height: number }
@@ -12,6 +12,7 @@ export interface WindowFrame {
   settings: Pick<Settings, 'sidebarVisible' | 'sidebarWidth' | 'sidebarRight' | 'topToolbar' | 'bookmarkBar' | 'compactModePolicy'>
   sidebarRevealed: boolean
   topToolbarRevealed?: boolean
+  topToolbarDocked?: boolean
   captionHeight: number
 }
 
@@ -25,17 +26,19 @@ export function overlayRect(mode: OverlayMode, frame: WindowFrame, tabDrag: bool
       return undefined
     case 'sidebar': {
       const revealedTopH = TOP_TOOLBAR_HEIGHT + (settings.bookmarkBar ? BOOKMARK_BAR_HEIGHT : 0)
+      const dockedTopH = topChromeHeight(settings, frame.captionHeight, true)
       return (
         compactOverlayBounds(
           frame.size,
           settings,
           {
-            sidebarRevealed: frame.sidebarRevealed || !frame.topToolbarRevealed,
+            sidebarRevealed: frame.sidebarRevealed,
             topToolbarRevealed: !!frame.topToolbarRevealed,
             tabDrag
           },
           revealedTopH,
-          PAD
+          SIDEBAR_OVERLAY_SHADOW_PAD,
+          dockedTopH
         ) ?? whole
       )
     }
@@ -90,12 +93,17 @@ export const BEND_EDITOR = { width: 320, wide: 560, margin: 12 }
 export function trafficLightsAt(frame: WindowFrame): Point {
   return {
     x: frame.settings.sidebarRight ? frame.size.width - TRAFFIC_LIGHTS.x - TRAFFIC_LIGHTS_WIDTH : TRAFFIC_LIGHTS.x,
-    y: TRAFFIC_LIGHTS.y + (frame.sidebarRevealed ? FLOATING_SIDEBAR_INSET : 0)
+    y: TRAFFIC_LIGHTS.y + (!frame.topToolbarDocked && frame.sidebarRevealed ? FLOATING_SIDEBAR_INSET : 0)
   }
 }
 
 export function promptAnchor(frame: WindowFrame, fullscreenPage: boolean): PromptAnchor {
   const { settings, content, sidebarRevealed } = frame
+  if (settings.topToolbar && !fullscreenPage) {
+    const maxX = Math.max(12, frame.size.width - PROMPT_WIDTH - 12)
+    const x = Math.max(12, Math.min(maxX, Math.round(frame.size.width / 2 - PROMPT_WIDTH / 2)))
+    return { arrow: false, x, y: content.y + 8 }
+  }
   if ((settings.sidebarVisible || sidebarRevealed) && !fullscreenPage) {
     const inset = sidebarRevealed ? FLOATING_SIDEBAR_INSET : 0
     const fieldRight = settings.sidebarRight ? frame.size.width - 10 : inset + settings.sidebarWidth - 6

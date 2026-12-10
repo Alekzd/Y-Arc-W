@@ -28,7 +28,7 @@
   --set-input-line: rgb(255 255 255 / 0.1);
   --set-seg-on: rgb(255 255 255 / 0.16);
   --set-off: rgb(255 255 255 / 0.18);
-  --set-fill: color-mix(in oklab, var(--space) 78%, #000);
+  --set-fill: oklch(from var(--space) clamp(0.55, l, 0.72) c h);
 }
 
 .settings .set-nav {
@@ -188,7 +188,8 @@
   position: relative;
   display: flex;
   align-items: center;
-  gap: 16px;
+  flex-wrap: wrap;
+  gap: 8px 14px;
   min-height: 54px;
   padding: 10px 16px;
 }
@@ -245,6 +246,7 @@
 .settings .set-control {
   flex: none;
   min-width: 0;
+  max-width: 100%;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -544,9 +546,8 @@
   place-items: center;
   font-size: var(--type-lg);
   font-weight: 700;
-  color: var(--white);
+  color: --text-on(var(--avatar));
   background: linear-gradient(145deg, color-mix(in oklab, var(--avatar) 80%, var(--white)), color-mix(in oklab, var(--avatar) 85%, var(--black)));
-  text-shadow: 0 1px 1px rgb(0 0 0 / 0.2);
 }
 
 .settings .set-name {
@@ -1640,4 +1641,36 @@
   text-align: center;
   color: var(--text-3);
   font-size: var(--type-sm);
+}
+
+@media (max-width: 680px) {
+  .settings .set-nav {
+    width: 156px;
+  }
+
+  .settings .set-select {
+    max-width: 100%;
+  }
+
+  .settings .set-select select {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .settings .set-range {
+    width: auto;
+    min-width: 0;
+    max-width: 100%;
+    flex: 1 1 120px;
+  }
+
+  .settings .set-control {
+    flex-wrap: wrap;
+  }
+
+  .settings .set-sync .set-control .set-input,
+  .settings .set-choice-detail .set-input {
+    width: 100%;
+    min-width: 0;
+  }
 }

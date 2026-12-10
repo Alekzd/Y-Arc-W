@@ -481,15 +481,24 @@ export function resolveSpaceChromeTheme(
     const smoothedPositions = smoothStopPositions(orderedStops)
     resolvedFallback = validated.resolvedFallback ?? safeHexes[0] ?? fallbackColor
 
+    const stopAlpha =
+      glassOpacity >= 0.999
+        ? backdrop === 'mica'
+          ? 0.72
+          : backdrop === 'acrylic'
+            ? 0.55
+            : glassOpacity
+        : glassOpacity
+
     if (validated.gradient.kind === 'solid') {
-      gradientCss = formatStopColor(safeHexes[0], glassOpacity)
-      sgStops = sampleTransitionStops([safeHexes[0]], [0], glassOpacity)
+      gradientCss = formatStopColor(safeHexes[0], stopAlpha)
+      sgStops = sampleTransitionStops([safeHexes[0]], [0], stopAlpha)
     } else {
       const stopList =
         safeHexes.length === 1
-          ? `${formatStopColor(safeHexes[0], glassOpacity)} 0%, ${formatStopColor(safeHexes[0], glassOpacity)} 100%`
-          : safeHexes.map((hex, idx) => `${formatStopColor(hex, glassOpacity)} ${Math.round(smoothedPositions[idx] * 100)}%`).join(', ')
-      sgStops = sampleTransitionStops(safeHexes, smoothedPositions, glassOpacity)
+          ? `${formatStopColor(safeHexes[0], stopAlpha)} 0%, ${formatStopColor(safeHexes[0], stopAlpha)} 100%`
+          : safeHexes.map((hex, idx) => `${formatStopColor(hex, stopAlpha)} ${Math.round(smoothedPositions[idx] * 100)}%`).join(', ')
+      sgStops = sampleTransitionStops(safeHexes, smoothedPositions, stopAlpha)
       if (validated.gradient.kind === 'radial') {
         gradientCss = `radial-gradient(circle at 50% 50% in oklab, ${stopList})`
       } else {

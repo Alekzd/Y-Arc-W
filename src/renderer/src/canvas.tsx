@@ -43,6 +43,85 @@ function encodeUtf8Base64(text: string): string {
   return btoa(binary)
 }
 
+function parseSvgLength(raw: string | null, total: number, fallback: number): number {
+  if (!raw) return fallback
+  const trimmed = raw.trim()
+  if (trimmed.endsWith('%')) {
+    const pct = Number.parseFloat(trimmed.slice(0, -1))
+    return Number.isFinite(pct) ? (pct / 100) * total : fallback
+  }
+  const num = Number.parseFloat(trimmed)
+  return Number.isFinite(num) ? num : fallback
+}
+
+function isOpaquePaint(paintValue: string | null | undefined): boolean {
+  if (!paintValue) return false
+  const lower = paintValue.trim().toLowerCase()
+  if (!lower || lower === 'none' || lower === 'transparent') return false
+  const rgbaMatch = /^rgba?\(([^)]+)\)$/.exec(lower)
+  if (rgbaMatch) {
+    const slashSplit = rgbaMatch[1].split('/')
+    const alphaRaw = slashSplit[1]?.trim() ?? rgbaMatch[1].split(',')[3]?.trim()
+    if (alphaRaw !== undefined) {
+      const alpha = alphaRaw.endsWith('%') ? Number.parseFloat(alphaRaw) / 100 : Number.parseFloat(alphaRaw)
+      if (Number.isFinite(alpha) && alpha < 0.85) return false
+    }
+  }
+  if (/^#[0-9a-f]{4}$/.test(lower) && Number.parseInt(lower[4], 16) < 13) return false
+  if (/^#[0-9a-f]{8}$/.test(lower) && Number.parseInt(lower.slice(7, 9), 16) < 217) return false
+  return true
+}
+
+function svgHasOpaqueBackground(cleanSvg: string): boolean {
+  const doc = new DOMParser().parseFromString(cleanSvg, 'image/svg+xml')
+  const svg = doc.documentElement
+  if (!svg || svg.localName.toLowerCase() !== 'svg') return false
+
+  const rootStyle = svg.getAttribute('style') ?? ''
+  const bgMatch = /(?:^|;)\s*background(?:-color)?\s*:\s*([^;]+)/i.exec(rootStyle)
+  if (bgMatch && isOpaquePaint(bgMatch[1])) return true
+
+  let vbX = 0
+  let vbY = 0
+  let vbW = 0
+  let vbH = 0
+  const viewBox = svg.getAttribute('viewBox')
+  if (viewBox) {
+    const parts = viewBox.trim().split(/[\s,]+/).map(Number)
+    if (parts.length === 4 && parts.every(Number.isFinite) && parts[2] > 0 && parts[3] > 0) {
+      ;[vbX, vbY, vbW, vbH] = parts
+    }
+  }
+  if (vbW <= 0 || vbH <= 0) {
+    vbW = Number.parseFloat(svg.getAttribute('width') ?? '') || 0
+    vbH = Number.parseFloat(svg.getAttribute('height') ?? '') || 0
+  }
+  if (vbW <= 0 || vbH <= 0) return false
+
+  for (const child of [...svg.children]) {
+    if (child.localName.toLowerCase() !== 'rect') continue
+    const style = child.getAttribute('style') ?? ''
+    const styleFill = /(?:^|;)\s*fill\s*:\s*([^;]+)/i.exec(style)?.[1]
+    const fill = styleFill ?? child.getAttribute('fill')
+    if (!isOpaquePaint(fill)) continue
+
+    const opacityRaw = /(?:^|;)\s*opacity\s*:\s*([^;]+)/i.exec(style)?.[1] ?? child.getAttribute('opacity')
+    const fillOpacityRaw = /(?:^|;)\s*fill-opacity\s*:\s*([^;]+)/i.exec(style)?.[1] ?? child.getAttribute('fill-opacity')
+    const opacity = opacityRaw !== null ? Number.parseFloat(opacityRaw) : 1
+    const fillOpacity = fillOpacityRaw !== null ? Number.parseFloat(fillOpacityRaw) : 1
+    if ((Number.isFinite(opacity) && opacity < 0.85) || (Number.isFinite(fillOpacity) && fillOpacity < 0.85)) continue
+
+    const x = parseSvgLength(child.getAttribute('x'), vbW, 0)
+    const y = parseSvgLength(child.getAttribute('y'), vbH, 0)
+    const w = parseSvgLength(child.getAttribute('width'), vbW, 0)
+    const h = parseSvgLength(child.getAttribute('height'), vbH, 0)
+    if (x <= vbX + 1 && y <= vbY + 1 && x + w >= vbX + vbW - 1 && y + h >= vbY + vbH - 1) {
+      return true
+    }
+  }
+  return false
+}
+
 function readInitialPrompt(loaded: CanvasLoad): string | undefined {
   const urlPrompt = new URLSearchParams(window.location.search).get('prompt')?.trim()
   if (urlPrompt) return urlPrompt
@@ -98,6 +177,16 @@ function BoardView({ loaded }: { loaded: CanvasLoad }) {
 
   useSceneSave(() => ({ items: itemsRef.current.filter((item) => !isBlankText(item)), view: viewRef.current, snapping: snappingRef.current, appearance, background }), board.files, Object.keys(loaded.files))
   useLiveCards(boardRef, items, view, !!menu || aiOpen)
+
+  useEffect(() => {
+    const next = dark ? 'dark' : 'light'
+    if (document.documentElement.dataset.appearance !== next) {
+      document.documentElement.dataset.appearance = next
+    }
+    if (document.documentElement.style.colorScheme !== next) {
+      document.documentElement.style.colorScheme = next
+    }
+  }, [dark, spaceIsDark])
 
   useEffect(() => {
     const markerItem = items.find(
@@ -157,6 +246,8 @@ function BoardView({ loaded }: { loaded: CanvasLoad }) {
     const natW = Math.max(1, decoded?.naturalWidth || 480)
     const natH = Math.max(1, decoded?.naturalHeight || 320)
 
+    const hasOpaqueBg = svgHasOpaqueBackground(cleanSvg)
+
     const rasterizedFile = await new Promise<File | null>((resolve) => {
       if (!decoded) return resolve(null)
       const scale = Math.min(2, 2400 / Math.max(natW, natH))
@@ -165,7 +256,26 @@ function BoardView({ loaded }: { loaded: CanvasLoad }) {
       canvas.height = Math.max(1, Math.round(natH * scale))
       const ctx = canvas.getContext('2d')
       if (!ctx) return resolve(null)
-      ctx.drawImage(decoded, 0, 0, canvas.width, canvas.height)
+      if (hasOpaqueBg) {
+        ctx.drawImage(decoded, 0, 0, canvas.width, canvas.height)
+      } else {
+        const borderWidth = Math.max(1, Math.round(scale))
+        const inset = borderWidth / 2
+        const radius = Math.min(Math.round(10 * scale), Math.floor(Math.min(canvas.width, canvas.height) / 4))
+        ctx.save()
+        ctx.beginPath()
+        ctx.roundRect(inset, inset, canvas.width - borderWidth, canvas.height - borderWidth, radius)
+        ctx.fillStyle = dark ? '#f8f9fc' : '#ffffff'
+        ctx.fill()
+        ctx.clip()
+        ctx.drawImage(decoded, 0, 0, canvas.width, canvas.height)
+        ctx.restore()
+        ctx.beginPath()
+        ctx.roundRect(inset, inset, canvas.width - borderWidth, canvas.height - borderWidth, radius)
+        ctx.lineWidth = borderWidth
+        ctx.strokeStyle = dark ? 'rgba(255, 255, 255, 0.16)' : 'rgba(0, 0, 0, 0.08)'
+        ctx.stroke()
+      }
       canvas.toBlob(
         (blob) => {
           if (!blob) return resolve(null)
@@ -448,8 +558,13 @@ function BoardView({ loaded }: { loaded: CanvasLoad }) {
   const empty = items.every((item) => item === title) && !editing
   const hintAt = title ? { left: (title.x + title.width / 2) * view.zoom + view.x, top: (title.y + title.height) * view.zoom + view.y + 14 } : undefined
 
+  const pageStyle = {
+    '--ai-drawer-inset': aiOpen ? '392px' : '0px',
+    ...(background ? { '--board-tint': paint(background, dark) } : {})
+  } as CSSProperties
+
   return (
-    <div className={cx('canvas-page', dark && 'dark', background && 'tinted')} style={background ? ({ '--board-tint': paint(background, dark) } as CSSProperties) : undefined}>
+    <div className={cx('canvas-page', dark && 'dark', background && 'tinted')} style={pageStyle}>
       <div
         ref={boardRef}
         className={cx('board', `tool-${tool}`, panning && 'panning')}
@@ -507,7 +622,7 @@ function BoardView({ loaded }: { loaded: CanvasLoad }) {
       </div>
 
       <Toolbar tool={tool} onTool={setTool} onPickImage={pickImage} />
-      <StyleBar tool={tool} chosen={chosenItems} selectionOnScreen={boundsOf(chosenItems.map((item) => toScreen(item, view)))} style={style} dark={dark} onRestyle={restyle} onMarkLines={actions.markLines} onAddLink={actions.addLink} />
+      <StyleBar tool={tool} chosen={chosenItems} selectionOnScreen={boundsOf(chosenItems.map((item) => toScreen(item, view)))} style={style} dark={dark} aiOpen={aiOpen} onRestyle={restyle} onMarkLines={actions.markLines} onAddLink={actions.addLink} />
       <FindBar find={find} />
       <ZoomBar zoom={view.zoom} onZoomBy={zoomBy} onActualSize={() => zoomAt(middle(), 1)} />
 
@@ -590,13 +705,18 @@ function useCanvasAppState(): AppState | undefined {
 function App() {
   const appState = useCanvasAppState()
   useChromeTheme(appState)
+  const dark = useDarkAppearance()
   const [loaded, setLoaded] = useState<CanvasLoad>()
   const [failed, setFailed] = useState(false)
   useEffect(() => {
     arc.canvasLoad().then(setLoaded, () => setFailed(true))
   }, [])
-  if (failed) return <div className="board-message">This canvas couldn’t be opened.</div>
-  return loaded ? <BoardView loaded={loaded} /> : null
+  if (loaded) return <BoardView loaded={loaded} />
+  return (
+    <div className={cx('canvas-page', dark && 'dark')}>
+      {failed ? <div className="board-message">This canvas couldn’t be opened.</div> : null}
+    </div>
+  )
 }
 
 createRoot(document.getElementById('root')!).render(<App />)

@@ -921,6 +921,9 @@ export function CanvasAiDrawer({
 
             const blocks = msg.error ? [] : parseReplyBlocks(msg.text)
             const svgBlocks = blocks.filter((b): b is Extract<ReplyBlock, { kind: 'svg' }> => b.kind === 'svg')
+            const showPinText = blocks.some((b) => b.kind !== 'svg') || !onPinSvgToBoard
+            const showPinAllSvgs = Boolean(onPinSvgToBoard && svgBlocks.length > 1)
+            const showFooter = !msg.error && (Boolean(msg.providerLabel || msg.model) || showPinText || showPinAllSvgs)
 
             return (
               <div key={msg.id} className="canvas-ai-msg assistant">
@@ -982,39 +985,41 @@ export function CanvasAiDrawer({
                     })
                   )}
 
-                  {!msg.error ? (
+                  {showFooter ? (
                     <div className="canvas-ai-msg-footer">
                       {msg.providerLabel || msg.model ? (
                         <span className="canvas-ai-msg-meta">
                           {[msg.providerLabel, msg.model].filter(Boolean).join(' / ')}
                         </span>
-                      ) : (
-                        <span />
-                      )}
+                      ) : null}
                       <div className="canvas-ai-msg-actions">
-                        <button
-                          type="button"
-                          className="canvas-ai-pin-btn"
-                          onClick={() => {
-                            const { content, title } = pinTextFromReply(msg.text)
-                            onPinToBoard(content, title)
-                            handlePinFeedback(msg.id)
-                          }}
-                        >
-                          <Icon name={pinnedId === msg.id ? 'check' : 'pin'} size={12} />
-                          <span>{pinnedId === msg.id ? 'Pinned' : 'Pin to Board'}</span>
-                        </button>
-                        {onPinSvgToBoard && svgBlocks.length === 1 ? (
+                        {showPinText ? (
                           <button
                             type="button"
                             className="canvas-ai-pin-btn"
                             onClick={() => {
-                              onPinSvgToBoard(svgBlocks[0].sanitized, 'AI Illustration')
-                              handlePinFeedback(`${msg.id}-primary-svg`)
+                              const { content, title } = pinTextFromReply(msg.text)
+                              onPinToBoard(content, title)
+                              handlePinFeedback(msg.id)
                             }}
                           >
-                            <Icon name={pinnedId === `${msg.id}-primary-svg` ? 'check' : 'image'} size={12} />
-                            <span>{pinnedId === `${msg.id}-primary-svg` ? 'Pinned' : 'Pin Illustration'}</span>
+                            <Icon name={pinnedId === msg.id ? 'check' : 'pin'} size={12} />
+                            <span>{pinnedId === msg.id ? 'Pinned' : 'Pin to Board'}</span>
+                          </button>
+                        ) : null}
+                        {showPinAllSvgs ? (
+                          <button
+                            type="button"
+                            className="canvas-ai-pin-btn"
+                            onClick={() => {
+                              svgBlocks.forEach((svgBlock, idx) => {
+                                onPinSvgToBoard!(svgBlock.sanitized, `AI Illustration ${idx + 1}`)
+                              })
+                              handlePinFeedback(`${msg.id}-all-svgs`)
+                            }}
+                          >
+                            <Icon name={pinnedId === `${msg.id}-all-svgs` ? 'check' : 'image'} size={12} />
+                            <span>{pinnedId === `${msg.id}-all-svgs` ? 'Pinned' : 'Pin All'}</span>
                           </button>
                         ) : null}
                       </div>

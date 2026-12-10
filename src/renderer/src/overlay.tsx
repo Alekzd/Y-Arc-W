@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { createRoot } from 'react-dom/client'
 import { MAX_PANES, paneIds, placePane, previewRect, sideAt, type Side } from '../../shared/split'
 import { applyChromeMods } from '../../shared/ipc-types'
@@ -6,6 +6,10 @@ import { findItem, tabTitle } from '../../shared/tree'
 import type { AppState, ID, Rect } from '../../shared/types'
 import { activeSpace, arc, cx, dispatch, displayHost, isMac, useAppState, useChromeTheme, useOverlayMode, useToast } from './api'
 import { Favicon, Icon } from './icons'
+import './styles.css'
+import './top-chrome.css'
+import './overlay.css'
+import './chrome-mods.css'
 import { AdblockPopover } from './panels/AdblockPopover'
 import { BookmarksPopover } from './panels/BookmarksPopover'
 import { CanvasCreateModal } from './panels/CanvasCreateModal'
@@ -29,10 +33,6 @@ import { AgentNote } from './panels/AgentNote'
 import { Capture } from './panels/Capture'
 import { CommandBar } from './panels/CommandBar'
 import { Onboarding } from './panels/Onboarding'
-import './styles.css'
-import './top-chrome.css'
-import './overlay.css'
-import './chrome-mods.css'
 
 const close = () => dispatch({ type: 'overlay', mode: { kind: 'none' } })
 const endTour = () => dispatch({ type: 'endTour' })
@@ -48,45 +48,27 @@ function chromeHostClasses(state: AppState, includeTopToolbar = false): string {
   )
 }
 
-function FloatingBookmarkBar({ state }: { state: AppState }) {
-  if (!state.settings.bookmarkBar || !state.topToolbarRevealed) return null
-  return (
-    <div
-      style={{ position: 'fixed', inset: 0, pointerEvents: 'none', zIndex: 0 }}
-      onMouseEnter={() => dispatch({ type: 'command', id: 'topToolbarReveal', keepOverlay: true })}
-      onFocus={() => dispatch({ type: 'command', id: 'topToolbarPin', keepOverlay: true })}
-      onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
-          dispatch({ type: 'command', id: 'topToolbarUnpin', keepOverlay: true })
-        }
-      }}
-    >
-      <div
-        style={{
-          position: 'absolute',
-          top: 40,
-          left: 0,
-          right: 0,
-          height: 30,
-          background: 'var(--panel)',
-          borderBottom: '1px solid var(--panel-line)',
-          boxShadow: 'var(--shadow-lg)',
-          pointerEvents: 'auto'
-        }}
-      />
-      <div style={{ pointerEvents: 'auto' }}>
-        <BookmarkBar state={state} />
-      </div>
-    </div>
-  )
-}
-
 function FloatingTopToolbarLayer({ state, inert }: { state: AppState; inert?: boolean }) {
   if (!state.topToolbarRevealed) return null
+  const hasBookmarkBar = !!state.settings.bookmarkBar
   return (
-    <div className={cx('top-toolbar-overlay-layer', chromeHostClasses(state, true))} inert={inert}>
-      <TopToolbar state={state} floating />
-      <FloatingBookmarkBar state={state} />
+    <div
+      className={cx('top-toolbar-overlay-layer', chromeHostClasses(state, true), hasBookmarkBar && 'has-bookmark-bar')}
+      inert={inert}
+    >
+      <div
+        className={cx('floating-top-chrome', hasBookmarkBar && 'has-bookmark-bar')}
+        onMouseEnter={() => dispatch({ type: 'command', id: 'topToolbarReveal', keepOverlay: true })}
+        onFocus={() => dispatch({ type: 'command', id: 'topToolbarPin', keepOverlay: true })}
+        onBlur={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+            dispatch({ type: 'command', id: 'topToolbarUnpin', keepOverlay: true })
+          }
+        }}
+      >
+        <TopToolbar state={state} floating />
+        {hasBookmarkBar ? <BookmarkBar state={state} floating /> : null}
+      </div>
     </div>
   )
 }
@@ -106,31 +88,36 @@ function App() {
   const freshOnEachOpen = `${mode.kind}-${opened}`
   const body = (() => {
     switch (mode.kind) {
-      case 'sidebar':
+      case 'sidebar': {
+        const floatingTopOffset = state.topToolbarRevealed
+          ? (state.settings.topToolbar ? 40 : 0) + (state.settings.bookmarkBar ? 30 : 0)
+          : state.topToolbarRevealed === undefined && state.tabDrag
+            ? state.layout.content.y
+            : 0
         return (
           <div
             className={cx(
               chromeHostClasses(state, !!state.topToolbarRevealed),
-              state.settings.topToolbar && state.topToolbarRevealed === undefined && 'top-toolbar-docked'
+              state.settings.topToolbar && state.topToolbarRevealed === undefined && 'top-toolbar-docked',
+              !!state.topToolbarRevealed && state.settings.bookmarkBar && 'has-bookmark-bar'
             )}
-            style={{ height: '100%' }}
+            style={{ height: '100%', '--floating-top-offset': `${floatingTopOffset}px` } as CSSProperties}
           >
             {state.sidebarReveal && state.topToolbarRevealed && !state.tabDrag ? (
               <div className="scrim clear" onMouseDown={() => dispatch({ type: 'command', id: 'topToolbarDismissAll', keepOverlay: true })} />
             ) : null}
             {/* Zones first so the sidebar stays on top: only over the page does a drag make a split. */}
             {state.tabDrag ? <SplitDropZones state={state} overlayInWindow={{ x: 0, y: 0 }} /> : null}
-            <FloatingBookmarkBar state={state} />
             {state.sidebarReveal || !state.topToolbarRevealed ? <Sidebar state={state} floating /> : null}
-            {state.topToolbarRevealed ? <TopToolbar state={state} floating /> : null}
           </div>
         )
+      }
       case 'find':
         return <FindBar key={freshOnEachOpen} />
       case 'notice':
         return (
           <div className="notice" role="status" onMouseDown={close}>
-            {mode.text}
+            <span className="notice-text">{mode.text}</span>
           </div>
         )
       case 'switcher':
@@ -245,13 +232,14 @@ function App() {
     }
   })()
 
-  return TOOLBAR_PINNING_OVERLAYS.has(mode.kind) ? (
+  const isPinningOverlay = TOOLBAR_PINNING_OVERLAYS.has(mode.kind)
+  const showFloatingTopToolbar = !!state.topToolbarRevealed && (mode.kind === 'sidebar' || isPinningOverlay)
+
+  return (
     <>
-      <FloatingTopToolbarLayer state={state} inert />
+      {showFloatingTopToolbar ? <FloatingTopToolbarLayer state={state} inert={isPinningOverlay} /> : null}
       {body}
     </>
-  ) : (
-    body
   )
 }
 

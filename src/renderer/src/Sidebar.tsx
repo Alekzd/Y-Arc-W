@@ -93,7 +93,8 @@ export function Sidebar({ state, floating }: { state: AppState; floating?: boole
   const ctx: Ctx = { state, space, edit, setEdit, hint, setHint, dragging, dragTab, dragCanvasId, selectedIds: selectedSet, onToggleSelect: toggleSelect, onClearSelect: clearSelect }
   const { live, url } = activeTab(state, space)
   const favorites = profile?.favorites ?? []
-  const belowToolbar = !!state.settings.topToolbar
+  const hideInlineControls = !!state.settings.topToolbar
+  const belowToolbar = !!state.settings.topToolbar && state.topToolbarRevealed === undefined
   const spaceIndex = Math.max(0, state.spaces.findIndex((item) => item.id === space.id))
   const prevSpace = useRef<{ id: ID; index: number }>({ id: space.id, index: spaceIndex })
   const [spaceEnter, setSpaceEnter] = useState<'next' | 'prev' | null>(null)
@@ -178,7 +179,7 @@ export function Sidebar({ state, floating }: { state: AppState; floating?: boole
       }}
     >
       <ResizeHandle width={state.settings.sidebarWidth} right={right} />
-      {!belowToolbar ? (
+      {!hideInlineControls ? (
         <>
           <TopBar state={state} />
 
@@ -367,7 +368,7 @@ export function Sidebar({ state, floating }: { state: AppState; floating?: boole
               onClick={() => dispatch({ type: 'overlay', mode: { kind: 'library', tab: 'archive' } })}
               title={`View Archive (${isMac ? '⌘⇧L' : 'Ctrl+Shift+L'})`}
             >
-              View Archive
+              Archive
             </button>
             {canUndoTidy ? (
               <button
@@ -402,7 +403,7 @@ export function Sidebar({ state, floating }: { state: AppState; floating?: boole
                 }}
                 title={`Clear unpinned tabs (${isMac ? '⌘⇧K' : 'Ctrl+Shift+K'})`}
               >
-                ↓ Clear
+                Clear
               </button>
             ) : null}
           </div>
@@ -1174,6 +1175,10 @@ function BottomBar({ ctx }: { ctx: Ctx }) {
       </button>
       <div
         className="spaces"
+        onWheel={(event) => {
+          const el = event.currentTarget
+          if (el.scrollWidth > el.clientWidth) event.stopPropagation()
+        }}
         onDragOver={(event) => {
           const isSpaceDrag = !!draggingSpaceId || event.dataTransfer.types.includes(SPACE_DRAG_TYPE)
           if (!isSpaceDrag || state.spaces.length < 2) return

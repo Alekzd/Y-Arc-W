@@ -5,6 +5,11 @@
   -webkit-app-region: no-drag;
 }
 
+.start-surface[data-sea-phase='night'],
+.start-surface[data-sea-phase='dawn'] {
+  --sea-ink: var(--sea-light-text);
+}
+
 .start-column {
   position: absolute;
   inset: 0;

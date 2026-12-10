@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { promptText, siteName, type PermissionPrompt } from '../../shared/permissions'
-import { arc } from './api'
+import { arc, useAppState, useChromeTheme } from './api'
 import { Icon } from './icons'
 import './styles.css'
 import './prompt.css'
@@ -11,6 +11,7 @@ const MARGIN = 16
 const ARM_DELAY_MS = 600
 
 function App() {
+  useChromeTheme(useAppState())
   const [prompt, setPrompt] = useState<PermissionPrompt | null>(null)
   // Allow starts disabled, so a click meant for the page can't land on it.
   const [armed, setArmed] = useState(false)

@@ -28,6 +28,9 @@ body,
 .float:hover .float-scrim,
 .float:hover .float-top,
 .float:hover .float-middle,
+.float:focus-within .float-scrim,
+.float:focus-within .float-top,
+.float:focus-within .float-middle,
 .float.paused .float-middle,
 .float.paused .float-scrim {
   opacity: 1;
@@ -50,6 +53,12 @@ body,
   display: flex;
   align-items: center;
   gap: 2px;
+  pointer-events: none;
+}
+
+.float:hover .float-top,
+.float:focus-within .float-top {
+  pointer-events: auto;
 }
 
 .float-host {
@@ -73,7 +82,9 @@ body,
   pointer-events: none;
 }
 
-.float-middle > * {
+.float:hover .float-middle > *,
+.float:focus-within .float-middle > *,
+.float.paused .float-middle > * {
   pointer-events: auto;
 }
 
@@ -119,6 +130,17 @@ body,
   transform: translate(-50%, -38%);
   font-size: 8px;
   font-weight: 700;
+}
+
+@media (max-height: 130px) {
+  .float-middle {
+    top: 34px;
+  }
+
+  .float-play {
+    width: 34px;
+    height: 34px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

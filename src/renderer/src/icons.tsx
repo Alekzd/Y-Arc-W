@@ -32,7 +32,7 @@ const paths: Record<string, ReactNode> = {
   liveFolder: (
     <>
       <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
-      <path d="M6.5 13.5h2.5l1.5-3 2 5 1.5-2h3.5" />
+      <path d="M6.5 13.5h2.5l1.5-3 2 5 1.5-2h3.5" fill="none" />
     </>
   ),
   canvas: (
@@ -331,7 +331,18 @@ export function Favicon({ url, favicon, className = 'fav-img' }: { url: string; 
   const src = faviconFor(favicon)
   const [failed, setFailed] = useState<string>()
   if (src && failed !== src) {
-    return <img className={className} src={src} alt="" draggable={false} onError={() => setFailed(src)} />
+    return (
+      <img
+        className={className}
+        src={src}
+        alt=""
+        draggable={false}
+        onLoad={(e) => {
+          if (e.currentTarget.naturalWidth <= 1 || e.currentTarget.naturalHeight <= 1) setFailed(src)
+        }}
+        onError={() => setFailed(src)}
+      />
+    )
   }
   const letter = (displayHost(url).replace(/^[^a-z0-9]+/i, '')[0] ?? '•').toUpperCase()
   return (

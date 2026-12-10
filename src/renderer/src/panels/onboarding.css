@@ -4,7 +4,7 @@
   overflow: hidden;
   color: var(--sea-light-text);
   --onboarding-dot: color-mix(in srgb, var(--sea-light-text) 40%, transparent);
-  --onboarding-dot-on: var(--gold);
+  --onboarding-dot-on: var(--sea-night-disc);
 }
 
 .onboarding.leaving {
@@ -95,8 +95,8 @@
 }
 
 .onboarding-gold {
-  background: var(--gold);
-  color: var(--text);
+  background: var(--sea-night-disc);
+  color: var(--sea-ink-strong);
   box-shadow: var(--shadow-lg);
 }
 

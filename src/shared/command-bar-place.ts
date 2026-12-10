@@ -10,7 +10,7 @@ export function commandBarPlace({ size, content }: { size: { width: number; heig
   const centred = (size.width - width) / 2
   return {
     x: Math.round(Math.min(Math.max(centred, leftmost), rightmost) - content.x),
-    y: Math.round(size.height * COMMAND_BAR.topShare - content.y),
+    y: Math.round(Math.max(8, size.height * COMMAND_BAR.topShare - content.y)),
     width: Math.round(width)
   }
 }

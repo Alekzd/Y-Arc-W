@@ -31,17 +31,36 @@ function formatUrlParts(url: string): { host: string; rest: string } | null {
 
 export function TopToolbar({ state, floating }: { state: AppState; floating?: boolean }) {
   const s = state.settings
+  const topToolbarAutoHidden = !floating && state.topToolbarRevealed !== undefined
   const blankDrag = useBlankWindowDrag({
-    disabled: !!floating || state.fullscreen || (!floating && state.topToolbarRevealed !== undefined),
+    disabled: !!floating || state.fullscreen,
     ignoreSelector: TOP_TOOLBAR_DRAG_IGNORE
   })
-  if (!floating && state.topToolbarRevealed !== undefined) {
+  if (topToolbarAutoHidden) {
     const left = s.sidebarVisible && !s.sidebarRight ? state.layout.content.x : 0
     return (
       <>
-        <div className="top-toolbar-hidden-anchor" aria-hidden="true" />
-        {!isMac && !state.fullscreen ? <div className="caption-strip" style={{ left, right: 0, height: state.layout.content.y }} /> : null}
-        {isMac && !state.fullscreen ? <div className="drag-strip" /> : null}
+        <div
+          className="top-toolbar-hidden-anchor no-drag"
+          aria-hidden="true"
+          onPointerDown={blankDrag.onPointerDown}
+          onDoubleClick={blankDrag.onDoubleClick}
+        />
+        {!isMac && !state.fullscreen ? (
+          <div
+            className="caption-strip no-drag"
+            style={{ left, right: 0, height: state.layout.content.y }}
+            onPointerDown={blankDrag.onPointerDown}
+            onDoubleClick={blankDrag.onDoubleClick}
+          />
+        ) : null}
+        {isMac && !state.fullscreen ? (
+          <div
+            className="drag-strip no-drag"
+            onPointerDown={blankDrag.onPointerDown}
+            onDoubleClick={blankDrag.onDoubleClick}
+          />
+        ) : null}
       </>
     )
   }
@@ -251,7 +270,7 @@ export function TopToolbar({ state, floating }: { state: AppState; floating?: bo
             {live && isWebUrl ? (
               <button
                 type="button"
-                className="icon-btn"
+                className="icon-btn top-url-permissions"
                 aria-label="Permissions for this site"
                 title="Permissions for this site"
                 onClick={() => dispatch({ type: 'overlay', mode: { kind: 'settings', section: 'sites' } })}
@@ -263,7 +282,7 @@ export function TopToolbar({ state, floating }: { state: AppState; floating?: bo
             {live && !state.incognito ? (
               <button
                 type="button"
-                className="icon-btn"
+                className="icon-btn top-url-capture"
                 aria-label="Capture…"
                 title={`Capture… (${shortcutLabel('capture') || (isMac ? '⌘⇧2' : 'Ctrl+Shift+2')})`}
                 onClick={() => dispatch({ type: 'command', id: 'capture' })}

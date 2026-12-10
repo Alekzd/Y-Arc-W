@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import type { Node, NodeProps } from '@xyflow/react'
 import type { WorkObjectiveData } from '../../../../shared/work'
+import { estimateWorkNodeSize } from '../../../../shared/work'
 import type { WorkFlowNodeData } from '../WorkCanvasApp'
 import { WorkInlineText } from './WorkInlineText'
 import { WorkNodeShell } from './WorkNodeShell'
@@ -28,6 +29,11 @@ export function ObjectiveNode({ data, selected }: NodeProps<ObjectiveFlowNode>) 
   const isRunning = nodeData.status === 'running'
   const hasReply = Boolean(latestReply && latestReply.text.trim().length > 0)
   const logCount = messageCount ?? (hasReply ? 1 : 0)
+  const hasActions = Boolean(isRunning || logs.length > 0 || (onOpenChatLog && (logCount > 0 || hasReply)))
+  const heightBudget = estimateWorkNodeSize(workNode, {
+    latestReplyText: hasReply ? latestReply?.text : undefined,
+    hasActions
+  }).height
 
   const handleStop = async () => {
     if (stopping) return
@@ -64,6 +70,7 @@ export function ObjectiveNode({ data, selected }: NodeProps<ObjectiveFlowNode>) 
       selected={selected}
       isEntering={isEntering}
       isRunning={isRunning}
+      heightBudget={heightBudget}
       activeInstances={data.activeInstances}
       hasConnectedEdges={hasConnectedEdges}
       kindLabel="Objective"
@@ -113,7 +120,7 @@ export function ObjectiveNode({ data, selected }: NodeProps<ObjectiveFlowNode>) 
         </div>
       ) : null}
 
-      {isRunning || logs.length > 0 || (onOpenChatLog && (logCount > 0 || hasReply)) ? (
+      {hasActions ? (
         <div className="work-node-actions">
           {isRunning ? (
             <button

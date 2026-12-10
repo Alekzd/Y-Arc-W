@@ -32,6 +32,13 @@ html, body, #root, .work-canvas-root {
   overflow-y: auto;
 }
 
+.work-canvas-stage .work-node-body:has(.work-draft-edit-wrap, .work-draft-editor, .work-draft-edit, .work-inline-textarea, .work-inline-url-input),
+.work-node-shell.is-editing .work-node-body,
+.work-canvas-stage .work-node-body.work-table-body {
+  max-height: none;
+  overflow: visible;
+}
+
 .work-canvas-stage .work-node-body > * {
   flex-shrink: 0;
 }
@@ -42,7 +49,7 @@ html, body, #root, .work-canvas-root {
 .work-canvas-root .react-flow { background: var(--work-canvas-bg); }
 .work-canvas-root.is-layouting .react-flow__node { transition: transform 0.24s cubic-bezier(0.2, 0.8, 0.2, 1); }
 .work-canvas-root .react-flow__edges { z-index: 0; }
-.work-canvas-root .react-flow__edgelabel-renderer { z-index: 1; }
+.work-canvas-root .react-flow__edgelabel-renderer { z-index: 3; }
 .work-canvas-root .react-flow__nodes { position: relative; z-index: 2; }
 
 .work-canvas-root .react-flow__edge-path {
@@ -92,6 +99,12 @@ html, body, #root, .work-canvas-root {
   border-color: color-mix(in srgb, var(--work-accent) 68%, var(--work-border));
   color: var(--work-text);
   background: var(--work-surface);
+}
+
+.work-edge-pill:hover,
+.work-edge-pill.is-selected,
+.work-edge-pill.is-editing {
+  z-index: 10;
 }
 
 .work-edge-pill-text {
@@ -322,13 +335,13 @@ html, body, #root, .work-canvas-root {
 }
 
 .work-toolbar-btn { height: 28px; padding: 0 10px; border-radius: var(--radius-sm); background: transparent; color: var(--work-text); font-size: var(--type-sm); font-weight: 500; }
-.work-toolbar-btn:hover:not(:disabled), .work-btn:hover { background: var(--work-hover); border-color: var(--work-border-strong); }
-.work-toolbar-btn:active:not(:disabled), .work-btn:active, .work-btn-subtle:active, .work-node-delete:active { transform: scale(0.96); }
-.work-toolbar-btn:disabled { opacity: 0.45; cursor: default; }
+.work-toolbar-btn:hover:not(:disabled), .work-btn:hover:not(:disabled) { background: var(--work-hover); border-color: var(--work-border-strong); }
+.work-toolbar-btn:active:not(:disabled), .work-btn:active:not(:disabled), .work-btn-subtle:active, .work-node-delete:active { transform: scale(0.96); }
+.work-toolbar-btn:disabled, .work-btn:disabled { opacity: 0.45; cursor: default; }
 
 .work-toolbar-btn.is-accent { background: color-mix(in srgb, var(--work-accent) 20%, transparent); border-color: color-mix(in srgb, var(--work-accent) 50%, transparent); }
 .work-toolbar-btn.is-accent:hover:not(:disabled) { background: color-mix(in srgb, var(--work-accent) 30%, transparent); }
-.work-toolbar-btn.is-active { background: var(--work-hover); border-color: var(--work-border-strong); }
+.work-toolbar-btn.is-active, .work-btn.is-active { background: var(--work-hover); border-color: var(--work-border-strong); }
 .work-toolbar-btn.is-danger {
   background: color-mix(in srgb, var(--work-status-error) 18%, var(--work-header));
   border-color: color-mix(in srgb, var(--work-status-error) 52%, transparent);
@@ -376,7 +389,10 @@ html, body, #root, .work-canvas-root {
 /* Empty state & starter templates */
 .work-empty-overlay {
   position: absolute;
-  inset: 64px 16px 160px;
+  top: calc(var(--work-top-bar-height, 64px) + 8px);
+  right: 16px;
+  bottom: 160px;
+  left: 16px;
   display: grid;
   place-items: center;
   pointer-events: none;
@@ -384,7 +400,7 @@ html, body, #root, .work-canvas-root {
 }
 
 .work-empty-overlay.has-agent-bar {
-  top: 118px;
+  top: calc(var(--work-top-bar-height, 64px) + 66px);
 }
 
 .work-empty-state {
@@ -658,7 +674,7 @@ html, body, #root, .work-canvas-root {
 }
 
 .work-btn-primary { background: color-mix(in srgb, var(--work-accent) 22%, var(--work-header)); border-color: color-mix(in srgb, var(--work-accent) 48%, transparent); }
-.work-btn-primary:hover { background: color-mix(in srgb, var(--work-accent) 32%, var(--work-header)); }
+.work-btn-primary:hover:not(:disabled) { background: color-mix(in srgb, var(--work-accent) 32%, var(--work-header)); }
 .work-btn-compact { height: 22px; padding: 0 7px; font-size: 11px; }
 .work-btn-subtle { align-self: flex-start; padding: 3px 7px; border-radius: 5px; background: transparent; color: var(--work-text-2); font-size: var(--type-xs); }
 .work-btn-subtle:hover { background: var(--work-hover); color: var(--work-text); }
@@ -689,6 +705,14 @@ html, body, #root, .work-canvas-root {
 
 .work-card-badge {
   max-width: 110px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.work-lang-tag,
+.work-worker-badge {
+  max-width: 96px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -782,6 +806,7 @@ html, body, #root, .work-canvas-root {
 .work-table-scroll { max-height: 250px; overflow: auto; }
 .work-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: var(--type-sm); }
 .work-table th, .work-table td { padding: 6px 10px; border-bottom: 1px solid var(--work-border); text-align: left; vertical-align: top; }
+.work-table td { overflow-wrap: anywhere; max-width: 220px; }
 
 .work-table th {
   position: sticky;
@@ -829,7 +854,6 @@ html, body, #root, .work-canvas-root {
   border-radius: 99px;
   background: var(--work-surface-2);
   overflow: hidden;
-  margin-bottom: 8px;
 }
 
 .work-checklist-progress-fill {
@@ -1164,6 +1188,12 @@ html, body, #root, .work-canvas-root {
 
 .agent-mini-chip.is-clickable:focus-visible { outline: 2px solid var(--agent-color); outline-offset: 2px; }
 .agent-mini-icon { display: inline-flex; align-items: center; flex: none; color: var(--agent-color); }
+:root[data-appearance='light'] .agent-mini-icon {
+  color: color-mix(in oklab, var(--agent-color) 64%, var(--black));
+}
+:root[data-appearance='light'] .agent-mini-chip.is-clickable:hover {
+  border-color: color-mix(in oklab, var(--agent-color) 68%, var(--black));
+}
 .agent-mini-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
 .agent-mini-pulse {
@@ -1173,6 +1203,9 @@ html, body, #root, .work-canvas-root {
   flex: none;
   background: var(--agent-color);
   animation: agent-crown-pulse 1.35s ease-in-out infinite;
+}
+:root[data-appearance='light'] .agent-mini-pulse {
+  background: color-mix(in oklab, var(--agent-color) 64%, var(--black));
 }
 
 .agent-mini-chip.is-compact .agent-mini-pulse { position: absolute; top: 0; right: 0; }
@@ -1230,8 +1263,9 @@ html, body, #root, .work-canvas-root {
 
 .work-toolbar-agent-popover {
   top: calc(100% + 8px);
+  transform: translateX(var(--work-agent-popover-shift-x, 0px));
   width: 320px;
-  max-width: calc(100vw - 20px);
+  max-width: calc(100vw - 24px);
   max-height: min(360px, calc(100vh - 180px));
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -1240,7 +1274,10 @@ html, body, #root, .work-canvas-root {
   border: 1px solid var(--work-composer-border);
 }
 
-.work-toolbar-agent-wrap { display: inline-flex; }
+.work-toolbar-agent-wrap {
+  position: relative;
+  display: inline-flex;
+}
 .work-toolbar-agent-pill { gap: 4px; }
 .work-toolbar-agent-pill > span:last-child { padding-inline: 2px; }
 .work-toolbar-agent-empty { padding: 8px; color: var(--work-text-2); }
@@ -1266,6 +1303,9 @@ html, body, #root, .work-canvas-root {
 }
 
 .work-agent-popover-header > .agent-brand-svg { color: var(--node-agent-color, var(--work-accent)); flex: none; }
+:root[data-appearance='light'] .work-agent-popover-header > .agent-brand-svg {
+  color: color-mix(in oklab, var(--node-agent-color, var(--work-accent)) 64%, var(--black));
+}
 .work-agent-popover-header > strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .work-agent-popover-close,
 .work-toolbar-agent-focus { flex: none; align-self: center; margin-left: auto; }
@@ -1339,13 +1379,28 @@ html, body, #root, .work-canvas-root {
 
 .work-composer-dock {
   position: absolute;
-  inset: auto 0 12px;
+  top: auto;
+  bottom: 12px;
+  left: 52px;
+  right: 12px;
   z-index: 12;
   pointer-events: none;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 8px;
+}
+
+.work-canvas-root.has-minimap .work-composer-dock {
+  right: 224px;
+}
+
+.work-canvas-root.chat-drawer-open .work-composer-dock {
+  right: calc(min(390px, calc(100% - 24px)) + 24px);
+}
+
+.work-canvas-root.chat-drawer-open .react-flow__minimap {
+  display: none;
 }
 
 .work-selection-bar {
@@ -1391,7 +1446,7 @@ html, body, #root, .work-canvas-root {
 
 .work-chat-drawer {
   position: absolute;
-  top: 64px;
+  top: calc(var(--work-top-bar-height, 64px) + 8px);
   right: 12px;
   bottom: 12px;
   width: min(390px, calc(100% - 24px));
@@ -1407,7 +1462,7 @@ html, body, #root, .work-canvas-root {
 }
 
 .work-chat-drawer.has-agent-bar {
-  top: 118px;
+  top: calc(var(--work-top-bar-height, 64px) + 66px);
 }
 
 .work-chat-drawer-header {
@@ -1551,7 +1606,7 @@ html, body, #root, .work-canvas-root {
 .work-composer {
   position: relative;
   box-sizing: border-box;
-  width: min(680px, calc(100% - 440px));
+  width: min(680px, 100%);
   margin-inline: auto;
   pointer-events: auto;
   max-width: 680px;
@@ -1693,11 +1748,12 @@ html, body, #root, .work-canvas-root {
 /* Shared picker/popover and ProviderSetupModal styles live in ./work-picker.css */
 
 @media (max-width: 759px), (max-height: 559px) {
-  .work-composer {
-    width: min(680px, calc(100% - 62px));
-  }
   .work-composer-dock {
     left: 40px;
+    right: 12px;
+  }
+  .work-canvas-root.has-minimap .work-composer-dock {
+    right: 12px;
   }
   .work-canvas-root .react-flow__minimap {
     display: none;

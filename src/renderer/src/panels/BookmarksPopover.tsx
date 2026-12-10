@@ -3,12 +3,12 @@ import { findBookmark, hasBookmarkUrl, normalizeBookmarkUrl, type BookmarkFolder
 import type { AppState, ID, OverlayMode } from '../../../shared/types'
 import { activeTab, dispatch, displayHost } from '../api'
 import { Favicon, Icon } from '../icons'
+import { placePopover } from './Popover'
 import '../top-chrome.css'
 
 const POPOVER_WIDTH = 280
 const EDITOR_WIDTH = 320
 const GAP = 4
-const EDGE = 8
 
 type BookmarksPopoverMode = Extract<OverlayMode, { kind: 'bookmarks-popover' }>
 type BookmarkEditorMode = Extract<OverlayMode, { kind: 'bookmark-editor' }>
@@ -77,10 +77,7 @@ function BookmarksListPopover({ state, mode, close }: { state: AppState; mode: B
     /^https?:/.test(activeUrl) && !hasBookmarkUrl(profile?.bookmarks, profile?.otherBookmarks, activeUrl)
 
   const preferRight = mode.section === 'other' || mode.section === 'overflow' || mode.anchor.x > window.innerWidth / 2
-  const wantedX = preferRight ? mode.anchor.x + mode.anchor.width - POPOVER_WIDTH : mode.anchor.x
-  const left = Math.max(EDGE, Math.min(wantedX, window.innerWidth - POPOVER_WIDTH - EDGE))
-  const top = Math.min(mode.anchor.y + mode.anchor.height + GAP, Math.max(EDGE, window.innerHeight - 160))
-  const maxHeight = Math.max(140, window.innerHeight - top - EDGE)
+  const popoverStyle = placePopover(mode.anchor, POPOVER_WIDTH, preferRight, GAP)
 
   const submitFolder = (event: FormEvent) => {
     event.preventDefault()
@@ -104,7 +101,7 @@ function BookmarksListPopover({ state, mode, close }: { state: AppState; mode: B
         className="bookmarks-popover"
         role="dialog"
         aria-label={currentTitle}
-        style={{ left, top, width: POPOVER_WIDTH, maxHeight }}
+        style={popoverStyle}
       >
         <div className="bookmarks-popover-head">
           {path.length > 0 ? (
@@ -242,10 +239,7 @@ function BookmarkEditorCard({ state, mode, close }: { state: AppState; mode: Boo
   const canSave = isFolder ? title.trim().length > 0 : resolvedUrl.length > 0
 
   const alignRight = mode.anchor.x > window.innerWidth / 2
-  const wantedX = alignRight ? mode.anchor.x + mode.anchor.width - EDITOR_WIDTH : mode.anchor.x
-  const left = Math.max(EDGE, Math.min(wantedX, window.innerWidth - EDITOR_WIDTH - EDGE))
-  const top = Math.min(mode.anchor.y + mode.anchor.height + GAP, Math.max(EDGE, window.innerHeight - 220))
-  const maxHeight = Math.max(140, window.innerHeight - top - EDGE)
+  const editorStyle = placePopover(mode.anchor, EDITOR_WIDTH, alignRight, GAP)
 
   const handleSave = (event: FormEvent) => {
     event.preventDefault()
@@ -274,7 +268,7 @@ function BookmarkEditorCard({ state, mode, close }: { state: AppState; mode: Boo
   return (
     <>
       <div className="scrim clear" onMouseDown={close} />
-      <form className="bookmark-editor" style={{ left, top, width: EDITOR_WIDTH, maxHeight, overflowY: 'auto' }} onSubmit={handleSave}>
+      <form className="bookmark-editor" style={{ ...editorStyle, overflowY: 'auto' }} onSubmit={handleSave}>
         <div className="bookmark-editor-title">{mode.bookmarkId ? (isFolder ? 'Edit Folder' : 'Edit Bookmark') : 'Add Bookmark'}</div>
 
         <label className="bookmark-editor-field">

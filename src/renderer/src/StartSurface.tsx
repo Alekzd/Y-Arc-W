@@ -41,8 +41,11 @@ function ShortcutKbd({ id }: { id: CommandId }) {
 }
 
 export function StartSurface({ state, rect }: { state: AppState; rect: Rect }) {
+  const space = activeSpace(state)
   const charcoal = (state.settings.chromeStyle ?? 'charcoal') === 'charcoal'
-  const sea = !charcoal && activeSpace(state).background !== 'sea'
+  const sea = !charcoal && space.background !== 'sea'
+  const seaPhase = space.seaPhase ?? 'sunrise'
+  const darkSea = !charcoal && space.background === 'sea' && (seaPhase === 'night' || seaPhase === 'dawn')
   const bar = commandBarPlace({ size: { width: window.innerWidth, height: window.innerHeight }, content: rect })
   const blankDrag = useBlankWindowDrag({
     disabled: state.fullscreen,
@@ -53,11 +56,16 @@ export function StartSurface({ state, rect }: { state: AppState; rect: Rect }) {
     top: rect.y,
     width: rect.width,
     height: rect.height,
-    ...(charcoal ? ({ '--sea-ink': 'var(--text-2)', '--white': 'var(--text)' } as CSSProperties) : undefined)
+    ...(charcoal
+      ? ({ '--sea-ink': 'var(--text-2)', '--white': 'var(--text)' } as CSSProperties)
+      : darkSea
+        ? ({ '--sea-ink': 'var(--sea-light-text)' } as CSSProperties)
+        : undefined)
   }
   return (
     <div
       className="start-surface"
+      data-sea-phase={!charcoal && space.background === 'sea' ? seaPhase : undefined}
       style={surfaceStyle}
       onPointerDown={blankDrag.onPointerDown}
       onDoubleClick={blankDrag.onDoubleClick}

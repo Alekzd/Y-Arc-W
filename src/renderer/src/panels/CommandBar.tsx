@@ -132,7 +132,7 @@ export function CommandBar({ state, mode, close }: { state: AppState; mode: Extr
   return (
     <div
       className={cx('panel command', mode.place && 'placed')}
-      style={mode.place ? ({ left: mode.place.x, top: mode.place.y, width: mode.place.width, '--bar-top': `${mode.place.y}px` } as CSSProperties) : undefined}
+      style={mode.place ? ({ left: mode.place.x, top: Math.max(8, mode.place.y), width: mode.place.width, '--bar-top': `${Math.max(8, mode.place.y)}px` } as CSSProperties) : undefined}
       onMouseDown={(event) => event.stopPropagation()}
     >
       <div className="field">

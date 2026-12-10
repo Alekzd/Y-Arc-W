@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { BOOKMARK_BAR_HEIGHT, TOP_TOOLBAR_HEIGHT, topChromeHeight } from '../../src/shared/bookmarks.ts'
 import {
+  SIDEBAR_OVERLAY_SHADOW_PAD,
   TOP_TOOLBAR_REVEAL_SHADOW_PAD,
   compactOverlayBounds,
   isSidebarAutoHidden,
@@ -144,18 +145,44 @@ describe('compactOverlayBounds for floating reveal overlays', () => {
       { sidebarWidth: 260, sidebarRight: false, topToolbar: true, compactModePolicy: 'sidebar' },
       { sidebarRevealed: true, topToolbarRevealed: false },
       TOP_TOOLBAR_HEIGHT,
-      pad
+      SIDEBAR_OVERLAY_SHADOW_PAD
     )
-    assert.deepEqual(sidebarOnlyPolicyRect, { x: 0, y: TOP_TOOLBAR_HEIGHT, width: 268, height: 800 - TOP_TOOLBAR_HEIGHT })
+    assert.deepEqual(sidebarOnlyPolicyRect, {
+      x: 0,
+      y: TOP_TOOLBAR_HEIGHT,
+      width: 260 + SIDEBAR_OVERLAY_SHADOW_PAD,
+      height: 800 - TOP_TOOLBAR_HEIGHT
+    })
+
+    const bookmarkOnlyDockedTop = topChromeHeight({ topToolbar: false, bookmarkBar: true, compactModePolicy: 'sidebar' }, 0, true)
+    const bookmarkBarOnlyRect = compactOverlayBounds(
+      size,
+      { sidebarWidth: 260, sidebarRight: false, topToolbar: false, compactModePolicy: 'sidebar' },
+      { sidebarRevealed: true, topToolbarRevealed: false },
+      TOP_TOOLBAR_HEIGHT + BOOKMARK_BAR_HEIGHT,
+      SIDEBAR_OVERLAY_SHADOW_PAD,
+      bookmarkOnlyDockedTop
+    )
+    assert.deepEqual(bookmarkBarOnlyRect, {
+      x: 0,
+      y: bookmarkOnlyDockedTop,
+      width: 260 + SIDEBAR_OVERLAY_SHADOW_PAD,
+      height: 800 - bookmarkOnlyDockedTop
+    })
 
     const bothPolicyRect = compactOverlayBounds(
       size,
       { sidebarWidth: 260, sidebarRight: true, topToolbar: true, compactModePolicy: 'both' },
       { sidebarRevealed: true, topToolbarRevealed: false },
       TOP_TOOLBAR_HEIGHT,
-      pad
+      SIDEBAR_OVERLAY_SHADOW_PAD
     )
-    assert.deepEqual(bothPolicyRect, { x: 1280 - 268, y: 0, width: 268, height: 800 })
+    assert.deepEqual(bothPolicyRect, {
+      x: 1280 - (260 + SIDEBAR_OVERLAY_SHADOW_PAD),
+      y: 0,
+      width: 260 + SIDEBAR_OVERLAY_SHADOW_PAD,
+      height: 800
+    })
   })
 
   test('expands overlay to full window when both bars are revealed or tab drag is active', () => {

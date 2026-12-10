@@ -48,7 +48,7 @@ export function SharePicker({ mode }: { mode: Mode }) {
             </button>
           ))
         ) : (
-          <p className="muted">No windows to share.</p>
+          <p className="muted">{tab === 'screen' ? 'No screens to share.' : 'No windows to share.'}</p>
         )}
       </div>
       <footer className="intro-footer">

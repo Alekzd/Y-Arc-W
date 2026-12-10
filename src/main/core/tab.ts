@@ -1,5 +1,6 @@
 import {
   BrowserWindow,
+  nativeImage,
   WebContentsView,
   type BrowserWindowConstructorOptions,
   type ContextMenuParams,
@@ -191,13 +192,21 @@ export class LiveTab {
     wc.on('page-title-updated', (_e, title) => this.host.onTabChanged(this, { title }))
     wc.on('page-favicon-updated', (_e, icons) => {
       const asked = ++this.latestFaviconRequest
-      void faviconData(this.session, icons[0]).then((data) => {
+      const candidates = icons.slice(0, 4)
+      void (async () => {
+        let favicon: string | undefined
+        for (const candidate of candidates) {
+          if (asked !== this.latestFaviconRequest || wc.isDestroyed()) return
+          const data = await faviconData(this.session, candidate)
+          if (data) {
+            favicon = data
+            break
+          }
+        }
         if (asked !== this.latestFaviconRequest || wc.isDestroyed()) return
-        // Not for incognito: the sidebar would fetch the URL through the default, persistent session.
-        const favicon = data ?? (this.session.isPersistent() && /^https:/i.test(icons[0] ?? '') ? icons[0] : undefined)
         this.favicon = favicon
         this.host.onTabChanged(this, { favicon })
-      })
+      })()
     })
     wc.on('did-start-loading', () => this.host.onTabChanged(this, {}))
     wc.on('did-stop-loading', () => {
@@ -322,6 +331,8 @@ function wirePopup(win: BrowserWindow, session: Session): void {
 
 /** Each data: URL is stored with its tab and sent to the UI with every update. */
 export const FAVICON_MAX = 16_000
+const FAVICON_FETCH_MAX = 512 * 1024
+const SVG_DRAWABLE_RE = /<(?:path|circle|rect|ellipse|polygon|polyline|line|text|image|use)\b/i
 const IMAGE_TYPES: Record<string, string> = { ico: 'image/x-icon', png: 'image/png', svg: 'image/svg+xml', gif: 'image/gif', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp' }
 const REJECTED_FAVICON_MIMES = new Set(['text/html', 'application/xhtml+xml', 'application/json', 'text/plain', 'application/javascript', 'text/css'])
 const EXPLICIT_IMAGE_MIMES = new Set(['image/png', 'image/x-icon', 'image/vnd.microsoft.icon', 'image/jpeg', 'image/webp', 'image/gif', 'image/svg+xml'])
@@ -380,10 +391,55 @@ function looksLikeTextOrHtmlPayload(body: Buffer): boolean {
   return head.startsWith('<!') || head.startsWith('<html') || head.startsWith('<head') || head.startsWith('<body') || head.startsWith('{')
 }
 
+function isValidSvgPayload(svgText: string): boolean {
+  return /<svg\b/i.test(svgText) && SVG_DRAWABLE_RE.test(svgText)
+}
+
+function validateDataImageUrl(url: string): string | undefined {
+  const match = /^data:(image\/[a-z0-9.+-]+)(;[^,]*)?,(.*)$/i.exec(url)
+  if (!match) return undefined
+  const mime = match[1].toLowerCase()
+  const params = (match[2] ?? '').toLowerCase()
+  const payload = match[3] ?? ''
+  if (!payload) return undefined
+  const isBase64 = params.split(';').includes('base64')
+  let buf: Buffer
+  try {
+    if (isBase64) {
+      const cleaned = payload.replace(/\s+/g, '')
+      if (!cleaned) return undefined
+      buf = Buffer.from(cleaned, 'base64')
+    } else {
+      buf = Buffer.from(decodeURIComponent(payload), 'utf8')
+    }
+  } catch {
+    return undefined
+  }
+  if (buf.length === 0) return undefined
+  if (mime === 'image/svg+xml') {
+    if (url.length > FAVICON_MAX * 1.4) return undefined
+    return isValidSvgPayload(buf.toString('utf8')) ? url : undefined
+  }
+  const img = nativeImage.createFromBuffer(buf)
+  if (!img.isEmpty()) {
+    const { width, height } = img.getSize()
+    if (width <= 1 || height <= 1) return undefined
+    if (url.length > FAVICON_MAX * 1.4) {
+      const resized = img.resize({ width: 32, height: 32 }).toPNG()
+      if (resized.length === 0 || resized.length > FAVICON_MAX) return undefined
+      return `data:image/png;base64,${resized.toString('base64')}`
+    }
+    return url
+  }
+  if (mime === 'image/png' || mime === 'image/jpeg' || mime === 'image/jpg') return undefined
+  if (buf.length < 16 || url.length > FAVICON_MAX * 1.4) return undefined
+  return url
+}
+
 /** With the tab's own session (in memory for incognito), so YARC's UI never loads anything from the network itself. */
 export async function faviconData(session: Session, url: string | undefined, signal?: AbortSignal): Promise<string | undefined> {
   if (!url) return undefined
-  if (/^data:image\//i.test(url)) return url.length <= FAVICON_MAX * 1.4 ? url : undefined
+  if (/^data:image\//i.test(url)) return validateDataImageUrl(url)
   if (!/^https?:/i.test(url) || isBlockedMetadataHost(url)) return undefined
   if (signal?.aborted) return undefined
   try {
@@ -413,9 +469,28 @@ export async function faviconData(session: Session, url: string | undefined, sig
       await res.body?.cancel().catch(() => {})
       return undefined
     }
-    const body = await readFaviconBody(res, FAVICON_MAX)
-    if (!body) return undefined
+    const maxRead = type === 'image/svg+xml' ? FAVICON_MAX : FAVICON_FETCH_MAX
+    const body = await readFaviconBody(res, maxRead)
+    if (!body || body.length === 0) return undefined
     if (!EXPLICIT_IMAGE_MIMES.has(rawType) && looksLikeTextOrHtmlPayload(body)) return undefined
+    if (type === 'image/svg+xml') {
+      if (!isValidSvgPayload(body.toString('utf8'))) return undefined
+      return `data:${type};base64,${body.toString('base64')}`
+    }
+    const img = nativeImage.createFromBuffer(body)
+    if (!img.isEmpty()) {
+      const { width, height } = img.getSize()
+      if (width <= 1 || height <= 1) return undefined
+      if (body.length > FAVICON_MAX) {
+        const resized = img.resize({ width: 32, height: 32 }).toPNG()
+        if (resized.length === 0 || resized.length > FAVICON_MAX) return undefined
+        return `data:image/png;base64,${resized.toString('base64')}`
+      }
+      return `data:${type};base64,${body.toString('base64')}`
+    }
+    if (body.length > FAVICON_MAX) return undefined
+    if (type === 'image/png' || type === 'image/jpeg' || type === 'image/jpg') return undefined
+    if (body.length < 16) return undefined
     return `data:${type};base64,${body.toString('base64')}`
   } catch {
     return undefined

@@ -5,6 +5,7 @@ import { cleanAmbientSite, matchesAmbientSite } from '../../src/shared/bends.ts'
 import {
   buildSpaceThemePackV1,
   DEFAULT_GRAIN_OPACITY,
+  resolveSpaceChromeTheme,
   THEME_PACK_ID_RE,
   validateSpaceChromeTheme
 } from '../../src/shared/chrome-theme.ts'
@@ -87,6 +88,13 @@ describe('theme-picker pure helpers', () => {
     assert.equal(triadic.length, 3)
     assert.ok(Math.abs(triadic[1].x - (0.1 + 1 / 3)) < 0.002)
     assert.ok(Math.abs(triadic[2].x - (0.1 + 2 / 3)) < 0.002)
+
+    // darkMode = true uses the dark lightness curve for generated harmony dots.
+    const darkAnchor: ThemeDot[] = [{ id: 'dot-1', color: colorFromCanvasPoint(0.2, 0.5, true), x: 0.2, y: 0.5 }]
+    const lightHarmony = applyHarmony(darkAnchor, 'complementary', false)
+    const darkHarmony = applyHarmony(darkAnchor, 'complementary', true)
+    assert.equal(darkHarmony[1].color, colorFromCanvasPoint(darkHarmony[1].x, darkHarmony[1].y, true))
+    assert.notEqual(darkHarmony[1].color, lightHarmony[1].color)
   })
 
   test('intensityToGrainContrast and grainContrastToIntensity map [0, 1] accurately', () => {
@@ -200,6 +208,58 @@ describe('theme-picker pure helpers', () => {
     assert.equal(legacyDraft.dots.length, 2)
     assert.equal(legacyDraft.dots[0].color, '#7c6cf2')
     assert.equal(legacyDraft.dots[1].color, '#3fa7d6')
+
+    // Reopening a dark theme without picker.dots maps stop colors using darkMode curve.
+    const darkColor = colorFromCanvasPoint(0.4, 0.5, true)
+    const reopenedDark = chromeThemeToDraft(
+      {
+        color: darkColor,
+        chromeTheme: {
+          gradient: { kind: 'solid', stops: [{ color: darkColor, pos: 0 }] }
+        }
+      },
+      'space',
+      true
+    )
+    assert.ok(Math.abs(reopenedDark.dots[0].y - 0.5) < 0.03, `expected y ~0.5 in darkMode, got ${reopenedDark.dots[0].y}`)
+
+    // Mica / Acrylic cap default opaque stop alpha for translucency while preserving explicit < 1 glassOpacity.
+    const micaDefault = resolveSpaceChromeTheme(
+      {
+        color: '#221f42',
+        appearance: 'dark',
+        chromeTheme: {
+          gradient: {
+            kind: 'linear',
+            angle: 160,
+            stops: [
+              { color: '#292352', pos: 0 },
+              { color: '#0e1022', pos: 1 }
+            ]
+          },
+          backdrop: 'mica'
+        }
+      },
+      'space',
+      true
+    )
+    assert.match(micaDefault.gradientCss, /\/ 0\.72\)/)
+    assert.match(micaDefault.cssVars['--sg-c0'], /\/ 0\.72\)/)
+
+    const acrylicDefault = resolveSpaceChromeTheme(
+      {
+        color: '#221f42',
+        appearance: 'dark',
+        chromeTheme: {
+          gradient: { kind: 'solid', stops: [{ color: '#292352', pos: 0 }] },
+          backdrop: 'acrylic'
+        }
+      },
+      'space',
+      true
+    )
+    assert.match(acrylicDefault.gradientCss, /\/ 0\.55\)/)
+    assert.match(acrylicDefault.cssVars['--sg-c0'], /\/ 0\.55\)/)
   })
 })
 

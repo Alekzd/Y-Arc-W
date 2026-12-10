@@ -64,9 +64,9 @@ function systemPrefersDark(): boolean {
   return typeof matchMedia === 'function' ? matchMedia('(prefers-color-scheme: dark)').matches : false
 }
 
-function buildInitialDraft(targetSpace: Space, chromeStyle: ChromeStyle): ThemePickerDraft {
+function buildInitialDraft(targetSpace: Space, chromeStyle: ChromeStyle, darkMode: boolean): ThemePickerDraft {
   if (chromeStyle === 'charcoal') {
-    const base = chromeThemeToDraft(targetSpace, 'charcoal')
+    const base = chromeThemeToDraft(targetSpace, 'charcoal', darkMode)
     return {
       ...base,
       chromeStyle: 'charcoal',
@@ -75,7 +75,7 @@ function buildInitialDraft(targetSpace: Space, chromeStyle: ChromeStyle): ThemeP
       packId: undefined
     }
   }
-  const base = chromeThemeToDraft(targetSpace, 'space')
+  const base = chromeThemeToDraft(targetSpace, 'space', darkMode)
   return {
     ...base,
     chromeStyle: 'space',
@@ -100,13 +100,16 @@ export function ThemePicker({ state, spaceId, close }: { state: AppState; spaceI
     seaPhase: targetSpace.seaPhase ?? ''
   })
 
-  const [draft, setDraft] = useState<ThemePickerDraft>(() =>
-    buildInitialDraft(targetSpace, (state.settings.chromeStyle ?? 'charcoal') as ChromeStyle)
-  )
+  const [isSystemDark, setIsSystemDark] = useState(systemPrefersDark)
+  const [draft, setDraft] = useState<ThemePickerDraft>(() => {
+    const settingsDark =
+      state.settings.theme === 'dark' ? true : state.settings.theme === 'light' ? false : systemPrefersDark()
+    const initialDark = targetSpace.appearance ? targetSpace.appearance === 'dark' : settingsDark
+    return buildInitialDraft(targetSpace, (state.settings.chromeStyle ?? 'charcoal') as ChromeStyle, initialDark)
+  })
   const [selectedDotId, setSelectedDotId] = useState<string>(() => draft.dots[0]?.id ?? '')
   const [harmonyMode, setHarmonyMode] = useState<HarmonyMode>('complementary')
   const [carouselPage, setCarouselPage] = useState(0)
-  const [isSystemDark, setIsSystemDark] = useState(systemPrefersDark)
 
   const [isDragging, setIsDragging] = useState(false)
   const pickerRef = useRef<HTMLElement>(null)
@@ -299,21 +302,26 @@ export function ThemePicker({ state, spaceId, close }: { state: AppState; spaceI
 
   const totalPages = SWATCH_PAGES.length
   const activePage = Math.min(carouselPage, totalPages - 1)
-  const darkMode = draft.appearance ? draft.appearance === 'dark' : isSystemDark
+  const settingsDark = state.settings.theme === 'dark' ? true : state.settings.theme === 'light' ? false : isSystemDark
+  const darkMode = draft.appearance ? draft.appearance === 'dark' : settingsDark
   const selectedDot = draft.dots.find((d: ThemeDot) => d.id === selectedDotId) ?? draft.dots[0]
 
-  const canvasStyle = useMemo<CSSProperties>(() => {
+  const { canvasStyle, canvasDark } = useMemo<{ canvasStyle: CSSProperties; canvasDark: boolean }>(() => {
     if (draft.dots.length === 0) {
       const base = darkMode ? '#09090b' : '#ebecf0'
       return {
-        '--tp-angle': '160deg',
-        '--tp-c0': base,
-        '--tp-c1': base,
-        '--tp-c2': base,
-        '--tp-p0': '0%',
-        '--tp-p1': '50%',
-        '--tp-p2': '100%'
-      } as CSSProperties
+        canvasDark: darkMode,
+        canvasStyle: {
+          '--tp-angle': '160deg',
+          '--tp-c0': base,
+          '--tp-c1': base,
+          '--tp-c2': base,
+          '--tp-p0': '0%',
+          '--tp-p1': '50%',
+          '--tp-p2': '100%',
+          '--tp-canvas-ink': darkMode ? '#f1eff6' : '#1d1b22'
+        } as CSSProperties
+      }
     }
     const normalized: ThemePickerDraft = {
       ...draft,
@@ -332,15 +340,20 @@ export function ThemePicker({ state, spaceId, close }: { state: AppState; spaceI
       'space',
       darkMode
     )
+    const isCanvasDark = resolved.appearance === 'dark'
     return {
-      '--tp-angle': resolved.cssVars['--sg-angle'],
-      '--tp-c0': resolved.cssVars['--sg-c0'],
-      '--tp-c1': resolved.cssVars['--sg-c1'],
-      '--tp-c2': resolved.cssVars['--sg-c2'],
-      '--tp-p0': resolved.cssVars['--sg-p0'],
-      '--tp-p1': resolved.cssVars['--sg-p1'],
-      '--tp-p2': resolved.cssVars['--sg-p2']
-    } as CSSProperties
+      canvasDark: isCanvasDark,
+      canvasStyle: {
+        '--tp-angle': resolved.cssVars['--sg-angle'],
+        '--tp-c0': resolved.cssVars['--sg-c0'],
+        '--tp-c1': resolved.cssVars['--sg-c1'],
+        '--tp-c2': resolved.cssVars['--sg-c2'],
+        '--tp-p0': resolved.cssVars['--sg-p0'],
+        '--tp-p1': resolved.cssVars['--sg-p1'],
+        '--tp-p2': resolved.cssVars['--sg-p2'],
+        '--tp-canvas-ink': isCanvasDark ? '#f1eff6' : '#1d1b22'
+      } as CSSProperties
+    }
   }, [draft, darkMode])
 
   const pointFromPointer = (clientX: number, clientY: number): { x: number; y: number } | undefined => {
@@ -356,7 +369,7 @@ export function ThemePicker({ state, spaceId, close }: { state: AppState; spaceI
 
   const updateDotAtPoint = (dotId: string, x: number, y: number, immediate = false) => {
     const cur = latestDraftRef.current
-    const color = colorFromCanvasPoint(x, y, cur.appearance ? cur.appearance === 'dark' : isSystemDark)
+    const color = colorFromCanvasPoint(x, y, cur.appearance ? cur.appearance === 'dark' : settingsDark)
     const dots = cur.dots.map((dot: ThemeDot) => (dot.id === dotId ? { ...dot, x, y, color } : dot))
     const nextDraft: ThemePickerDraft = {
       ...cur,
@@ -522,7 +535,7 @@ export function ThemePicker({ state, spaceId, close }: { state: AppState; spaceI
       draft.dots.length > 0
         ? draft.dots
         : [{ id: nextDotId(), x: 0.35, y: 0.45, color: colorFromCanvasPoint(0.35, 0.45, darkMode) }]
-    const nextDots = applyHarmony(seedDots, nextMode)
+    const nextDots = applyHarmony(seedDots, nextMode, darkMode)
     const nextKind: ChromeGradientKind = nextDots.length <= 1 ? 'solid' : 'linear'
     if (!nextDots.some((d: ThemeDot) => d.id === selectedDotId)) setSelectedDotId(nextDots[0]?.id ?? '')
     commitDraftImmediate(
@@ -605,6 +618,7 @@ export function ThemePicker({ state, spaceId, close }: { state: AppState; spaceI
         ref={canvasRef}
         className={cx('tp-canvas', isDragging && 'is-dragging')}
         data-testid="theme-canvas"
+        data-canvas-dark={canvasDark ? 'true' : 'false'}
         style={canvasStyle}
         onPointerDown={handleCanvasPointerDown}
         onPointerMove={handleCanvasPointerMove}
@@ -782,6 +796,7 @@ function WavyIntensitySlider({
   const amplitude = 1.2 + clamped * 7.8
   const thumbX = minX + clamped * (maxX - minX)
   const thumbY = centerY + Math.sin((thumbX - minX) * omega) * amplitude
+  const thumbPct = (thumbX / 200) * 100
 
   const trackPath = useMemo(
     () => buildSineWavePath(minX, maxX, centerY, amplitude, omega, minX),
@@ -848,11 +863,17 @@ function WavyIntensitySlider({
         }
       }}
     >
-      <svg className="tp-wavy-svg" viewBox="0 0 200 36" preserveAspectRatio="none" aria-hidden="true">
-        <path className="tp-wavy-track" d={trackPath} />
-        <path className="tp-wavy-active" d={activePath} />
-        <circle className="tp-wavy-thumb" cx={thumbX} cy={thumbY} r={5.5} />
-      </svg>
+      <div className="tp-wavy-inner">
+        <svg className="tp-wavy-svg" viewBox="0 0 200 36" preserveAspectRatio="none" aria-hidden="true">
+          <path className="tp-wavy-track" d={trackPath} />
+          <path className="tp-wavy-active" d={activePath} />
+        </svg>
+        <span
+          className="tp-wavy-thumb"
+          style={{ left: `${thumbPct}%`, top: `${thumbY}px` }}
+          aria-hidden="true"
+        />
+      </div>
     </div>
   )
 }

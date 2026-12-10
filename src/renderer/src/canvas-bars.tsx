@@ -61,6 +61,7 @@ export function StyleBar({
   selectionOnScreen,
   style,
   dark,
+  aiOpen = false,
   onRestyle,
   onMarkLines,
   onAddLink
@@ -70,6 +71,7 @@ export function StyleBar({
   selectionOnScreen: Box | undefined
   style: Style
   dark: boolean
+  aiOpen?: boolean
   onRestyle: (next: Partial<Style>) => void
   onMarkLines: (kind: ListKind) => void
   onAddLink: (address: string) => void
@@ -82,7 +84,8 @@ export function StyleBar({
     const page = bar.current?.offsetParent
     if (!bar.current || !page || !selectionOnScreen) return setBesideSelection(undefined)
     const barSize = { width: bar.current.offsetWidth, height: bar.current.offsetHeight }
-    const spot = placeBarBy(selectionOnScreen, barSize, { width: page.clientWidth, height: page.clientHeight - ROOM_FOR_TOOLBAR })
+    const availableWidth = Math.max(0, page.clientWidth - (aiOpen ? 392 : 0))
+    const spot = placeBarBy(selectionOnScreen, barSize, { width: availableWidth, height: page.clientHeight - ROOM_FOR_TOOLBAR })
     setBesideSelection((current) => (current?.x === spot.x && current.y === spot.y ? current : spot))
   })
 

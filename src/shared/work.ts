@@ -438,12 +438,17 @@ export const WORK_NODE_DIMENSIONS: Record<WorkNodeKind, { width: number; height:
 }
 
 const WORK_NODE_MAX_HEIGHTS: Record<WorkNodeKind, number> = {
-  objective: 380,
+  objective: 560,
   card: 440,
-  checklist: 480,
+  checklist: 520,
   table: 500,
   draft: 460,
   live_page: 320
+}
+
+export interface WorkNodeSizeEstimateOptions {
+  latestReplyText?: string
+  hasActions?: boolean
 }
 
 function wrappedLineCount(text: string, capacity: number): number {
@@ -469,7 +474,10 @@ function wrappedLineCount(text: string, capacity: number): number {
   return count
 }
 
-export function estimateWorkNodeSize(node: Pick<WorkNode, 'kind' | 'position' | 'data'>): { width: number; height: number } {
+export function estimateWorkNodeSize(
+  node: Pick<WorkNode, 'kind' | 'position' | 'data'>,
+  options?: WorkNodeSizeEstimateOptions
+): { width: number; height: number } {
   const base = WORK_NODE_DIMENSIONS[node.kind]
   const width = Math.max(base.width, node.position.width ?? 0)
   const contentWidth = base.width - 26
@@ -479,10 +487,16 @@ export function estimateWorkNodeSize(node: Pick<WorkNode, 'kind' | 'position' | 
     case 'objective': {
       const presetHeight = data.presetId ? 20 : 0
       const promptHeight = wrappedLineCount(data.prompt, contentWidth / 8) * 19
+      const replyText = options?.latestReplyText?.trim()
+      const replyHeight = replyText
+        ? 42 + Math.min(78, wrappedLineCount(replyText, (contentWidth - 20) / 7.5) * 18)
+        : 0
+      const hasActions = options?.hasActions ?? Boolean(data.status === 'running' || (data.logs?.length ?? 0) > 0 || replyText)
+      const actionsHeight = hasActions ? 36 : 0
       const logsHeight = data.logs?.length
         ? 30 + Math.min(140, wrappedLineCount(data.logs.slice(-20).join('\n'), contentWidth / 7) * 16)
         : 0
-      height = 120 + presetHeight + promptHeight + logsHeight
+      height = 120 + presetHeight + promptHeight + replyHeight + actionsHeight + logsHeight
       break
     }
     case 'card': {
