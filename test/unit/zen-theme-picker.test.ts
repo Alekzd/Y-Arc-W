@@ -243,8 +243,8 @@ describe('theme-picker pure helpers', () => {
       'space',
       true
     )
-    assert.match(micaDefault.gradientCss, /\/ 0\.72\)/)
-    assert.match(micaDefault.cssVars['--sg-c0'], /\/ 0\.72\)/)
+    assert.match(micaDefault.gradientCss, /\/ 0\.88\)/)
+    assert.match(micaDefault.cssVars['--sg-c0'], /\/ 0\.88\)/)
 
     const acrylicDefault = resolveSpaceChromeTheme(
       {
@@ -258,8 +258,22 @@ describe('theme-picker pure helpers', () => {
       'space',
       true
     )
-    assert.match(acrylicDefault.gradientCss, /\/ 0\.55\)/)
-    assert.match(acrylicDefault.cssVars['--sg-c0'], /\/ 0\.55\)/)
+    assert.match(acrylicDefault.gradientCss, /\/ 0\.78\)/)
+    assert.match(acrylicDefault.cssVars['--sg-c0'], /\/ 0\.78\)/)
+
+    const micaLightDefault = resolveSpaceChromeTheme(
+      {
+        color: '#dfe3f8',
+        appearance: 'light',
+        chromeTheme: {
+          gradient: { kind: 'solid', stops: [{ color: '#dfe3f8', pos: 0 }] },
+          backdrop: 'mica'
+        }
+      },
+      'space',
+      false
+    )
+    assert.match(micaLightDefault.gradientCss, /\/ 0\.78\)/)
   })
 })
 

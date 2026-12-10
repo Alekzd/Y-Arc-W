@@ -484,9 +484,13 @@ export function resolveSpaceChromeTheme(
     const stopAlpha =
       glassOpacity >= 0.999
         ? backdrop === 'mica'
-          ? 0.72
+          ? appearance === 'dark'
+            ? 0.88
+            : 0.78
           : backdrop === 'acrylic'
-            ? 0.55
+            ? appearance === 'dark'
+              ? 0.78
+              : 0.62
             : glassOpacity
         : glassOpacity
 

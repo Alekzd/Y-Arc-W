@@ -127,6 +127,8 @@
   --float-hover: rgb(45 45 52 / 0.95);
   --float-text: #f1eff6;
   --tile: rgb(255 255 255 / 0.1);
+  --favorite-active-bg: color-mix(in oklab, var(--accent) 8%, var(--active));
+  --favorite-active-ring: color-mix(in oklab, var(--accent) 36%, transparent);
   --space-strong: oklch(from var(--space) clamp(0.30, l * 0.67, 0.48) c h);
   --folder-icon: var(--text);
   --vibrant-1: color-mix(in srgb, var(--space) 74%, transparent);
@@ -202,16 +204,18 @@
   --active: rgb(255 255 255 / 0.14);
   --active-shadow: 0 1px 2px rgb(0 0 0 / 0.32);
   --line: rgb(255 255 255 / 0.09);
-  --favicon-edge: drop-shadow(0 0 0.65px rgb(255 255 255 / 0.48));
+  --favicon-edge: drop-shadow(0 0 0.5px rgb(255 255 255 / 0.16));
   --panel: #151519;
   --panel-line: rgb(255 255 255 / 0.09);
   --field: rgb(255 255 255 / 0.06);
-  --accent: oklch(from var(--space) clamp(0.66, l, 0.84) c h);
-  --space-strong: oklch(from var(--space) clamp(0.62, l, 0.76) c h);
+  --accent: oklch(from var(--space) clamp(0.56, l, 0.72) c h);
+  --space-strong: oklch(from var(--space) clamp(0.52, l, 0.68) c h);
   --shadow-lg: 0 24px 64px rgb(0 0 0 / 0.62), 0 2px 8px rgb(0 0 0 / 0.36);
   --urlfield: rgb(0 0 0 / 0.28);
   --scrim: rgb(0 0 0 / 0.42);
   --tile: rgb(255 255 255 / 0.06);
+  --favorite-active-bg: color-mix(in oklab, var(--accent) 16%, rgb(255 255 255 / 0.06));
+  --favorite-active-ring: color-mix(in oklab, var(--accent) 44%, transparent);
   --vibrant-1: color-mix(in srgb, color-mix(in oklab, var(--space) 20%, #0c0c0f) 88%, transparent);
   --vibrant-2: color-mix(in srgb, color-mix(in oklab, var(--space-2) 14%, #070709) 92%, transparent);
   --gold: #f5c451;
@@ -227,12 +231,14 @@
   --active: rgb(255 255 255 / 0.13);
   --active-shadow: 0 1px 2px rgb(0 0 0 / 0.36);
   --line: rgb(255 255 255 / 0.08);
-  --favicon-edge: drop-shadow(0 0 0.65px rgb(255 255 255 / 0.48));
+  --favicon-edge: drop-shadow(0 0 0.5px rgb(255 255 255 / 0.16));
   --panel: #121216;
   --panel-line: rgb(255 255 255 / 0.09);
   --field: rgb(255 255 255 / 0.06);
   --urlfield: #141418;
   --tile: #18181d;
+  --favorite-active-bg: color-mix(in oklab, var(--accent) 16%, var(--tile));
+  --favorite-active-ring: color-mix(in oklab, var(--accent) 44%, transparent);
   --vibrant-1: rgb(9 9 11 / 0.94);
   --vibrant-2: rgb(9 9 11 / 0.96);
 }
