@@ -87,6 +87,11 @@ body.has-radial-theme .sidebar.floating {
   animation: slide-in var(--duration-slide) var(--ease);
 }
 
+.sidebar.right.arriving,
+.sidebar-right .sidebar.arriving {
+  animation-name: slide-in-from-right;
+}
+
 @keyframes slide-in {
   from {
     transform: translateX(-24px);
@@ -190,7 +195,7 @@ body.has-radial-theme .sidebar.floating {
 }
 
 .urlbar:hover {
-  background: color-mix(in oklab, var(--urlfield) 80%, var(--text-3));
+  background: var(--urlfield-hover);
 }
 
 .urlbar .host {

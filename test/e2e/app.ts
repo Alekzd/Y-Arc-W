@@ -55,6 +55,11 @@ async function startServer(): Promise<void> {
     if (req.url === '/never-loads') return
     const redirectElsewhere = () => res.writeHead(302, { Location: `${otherSite()}/agent-redirected` }).end()
     if (req.url === '/agent-slow-page') return void setTimeout(() => res.end('<!doctype html><title>slow</title><p>agent-slow-page'), 3000)
+    if (req.url === '/slow-back-page') {
+      res.setHeader('content-type', 'text/html')
+      res.setHeader('cache-control', 'no-store')
+      return void setTimeout(() => res.end(page('slow-back-page')), 1000)
+    }
     if (req.url === '/redirect-elsewhere') return redirectElsewhere()
     if (req.url === '/slow-redirect-elsewhere') return void setTimeout(redirectElsewhere, SLOW_REDIRECT_MS)
     if (req.url === '/feed.xml') {

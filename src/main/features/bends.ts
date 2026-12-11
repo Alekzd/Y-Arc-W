@@ -50,6 +50,7 @@ export class Bends implements BendHost {
   private readonly consoles = new Map<string, ConsoleLine[]>()
   private readonly lastRuns = new Map<string, { ok: boolean; ms: number; error?: string }>()
   private readonly approvals = new WeakMap<Bend, string>()
+  private readonly onThemeUpdated = (): void => this.refresh()
 
   constructor(readonly browser: Browser) {
     this.store = new BendStore(join(app.getPath('userData'), 'Bends'))
@@ -57,7 +58,12 @@ export class Bends implements BendHost {
     this.local = this.store.local()
     this.index()
     serveBends(this)
-    nativeTheme.on('updated', () => this.refresh())
+    nativeTheme.on('updated', this.onThemeUpdated)
+  }
+
+  public dispose(): void {
+    nativeTheme.off('updated', this.onThemeUpdated)
+    this.flush()
   }
 
   all(): Bend[] {
@@ -245,6 +251,7 @@ export class Bends implements BendHost {
 
   refresh(...changed: (Bend | undefined)[]): void {
     for (const page of this.pages) {
+      if (page.isDestroyed() || !page.mainFrame) continue
       const url = page.mainFrame.url
       const touched = !changed.length || changed.some((bend) => bend && (this.shown.get(page)?.includes(bend.id) || matchesSite(bend.sites, url)))
       if (touched) refreshBends(page)

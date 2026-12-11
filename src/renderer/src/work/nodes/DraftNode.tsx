@@ -13,6 +13,7 @@ export function DraftNode({ data, selected }: NodeProps<DraftFlowNode>) {
   const [draftText, setDraftText] = useState(nodeData.content)
   const [copied, setCopied] = useState(false)
   const copiedTimerRef = useRef<number | undefined>(undefined)
+  const textareaRef = useRef<HTMLTextAreaElement>(null)
   const editingRef = useRef(editing)
   const draftTextRef = useRef(draftText)
   const latestContentRef = useRef(nodeData.content)
@@ -39,6 +40,7 @@ export function DraftNode({ data, selected }: NodeProps<DraftFlowNode>) {
 
   useEffect(() => {
     editingRef.current = editing
+    if (editing) textareaRef.current?.focus()
   }, [editing])
 
   useEffect(() => {
@@ -173,6 +175,7 @@ export function DraftNode({ data, selected }: NodeProps<DraftFlowNode>) {
       {editing ? (
         <div className="work-draft-edit-wrap">
           <textarea
+            ref={textareaRef}
             className="work-draft-editor nodrag nowheel"
             aria-label="Draft content"
             maxLength={WORK_MAX_DRAFT_CHARS}
@@ -185,6 +188,7 @@ export function DraftNode({ data, selected }: NodeProps<DraftFlowNode>) {
             }}
             onKeyDown={(event) => {
               event.stopPropagation()
+              if (event.nativeEvent.isComposing || event.keyCode === 229) return
               if (event.key === 'Escape') {
                 event.preventDefault()
                 handleCancel()

@@ -71,6 +71,19 @@ export const WorkChatDrawer = memo(function WorkChatDrawer({
     return () => clearTimeout(copyTimerRef.current)
   }, [])
 
+  useEffect(() => {
+    if (!open) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      if (event.isComposing || event.keyCode === 229) return
+      event.preventDefault()
+      event.stopPropagation()
+      onClose()
+    }
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
+  }, [open, onClose])
+
   if (!open) return null
 
   const handleSync = async () => {

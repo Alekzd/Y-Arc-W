@@ -247,3 +247,27 @@ test('a long two-finger swipe never commits before fingers lift, cancels when pu
   await expect.poll(() => urlOf(id)).toBe(`${base}/swipe-hold`)
   await expect.poll(() => pageX(id)).toBe(restingX)
 })
+
+test('committed two-finger back swipe finishes its settle animation immediately before a slow page finishes loading', async () => {
+  const id = await tabThatCanGoBack('slow-back-page')
+  const restingX = await pageX(id)
+  await waitPastMomentum()
+
+  await slideFingers(id, 40, 12)
+  await expect.poll(() => slidBy(id, restingX)).toBeGreaterThanOrEqual(70)
+
+  const releasedAt = Date.now()
+  await liftFingers(id)
+
+  // Animation must settle back to restingX cleanly (~110ms) WITHOUT waiting for the 1000ms server response.
+  await expect.poll(() => pageX(id), { timeout: 600 }).toBe(restingX)
+  const settledMs = Date.now() - releasedAt
+  expect(settledMs).toBeLessThan(600)
+  // The slow destination has not finished loading yet when the animation ends.
+  expect((await state()).live[id]?.url).toBe(`${base}/next-slow-back-page`)
+
+  // Afterwards, navigation finishes cleanly onto /slow-back-page without disturbing restingX.
+  await expect.poll(() => urlOf(id), { timeout: 5000 }).toBe(`${base}/slow-back-page`)
+  await expect.poll(async () => (await state()).live[id], { timeout: 5000 }).toMatchObject({ url: `${base}/slow-back-page`, loading: false })
+  expect(await pageX(id)).toBe(restingX)
+})

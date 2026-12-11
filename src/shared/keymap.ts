@@ -140,7 +140,7 @@ export const BINDINGS: Binding[] = [
   { id: 'find', title: 'Find in Page', ...both('Mod+F'), palette: true },
   { id: 'findNext', title: 'Find Next', ...both('Mod+G', 'F3') },
   { id: 'findPrev', title: 'Find Previous', ...both('Mod+Shift+G', 'Shift+F3') },
-  { id: 'history', title: 'Show History', ...both('Mod+Y'), palette: true },
+  { id: 'history', title: 'Show History', mac: ['Cmd+Y'], other: ['Ctrl+H'], palette: true },
   { id: 'downloads', title: 'Show Downloads', mac: ['Cmd+Shift+J'], other: ['Ctrl+J'], palette: true },
   { id: 'library', title: 'Open Library', mac: ['Cmd+Shift+L'], other: ['Ctrl+Shift+L'], palette: true, alias: 'Archive' },
   { id: 'devtools', title: 'Developer Tools', mac: ['Cmd+Alt+I', 'F12'], other: ['Ctrl+Shift+I', 'F12'], palette: true },

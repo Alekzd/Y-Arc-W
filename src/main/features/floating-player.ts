@@ -58,8 +58,12 @@ export class FloatingPlayer {
     } catch {
       return false
     }
+    if (this.disposing || attempt !== this.latestOpen) {
+      if (!wc.isDestroyed()) void wc.removeInsertedCSS(key).catch(() => {})
+      return false
+    }
     const size = await liftVideo(wc)
-    if (!size || attempt !== this.latestOpen || !wanted() || wc.isDestroyed()) {
+    if (this.disposing || !size || attempt !== this.latestOpen || !wanted() || wc.isDestroyed()) {
       if (this.tab !== tab) void lowerVideo(wc)
       if (!wc.isDestroyed()) void wc.removeInsertedCSS(key).catch(() => {})
       return false
@@ -75,6 +79,7 @@ export class FloatingPlayer {
   }
 
   release(nextTab?: LiveTab): LiveTab | undefined {
+    ++this.latestOpen
     const tab = this.tab
     this.tab = undefined
     this.drag = undefined
@@ -97,6 +102,7 @@ export class FloatingPlayer {
   /** Once no window is left. Until then the panel is hidden and reused: on macOS a GPU frame reaching a destroyed panel crashes Chromium. */
   dispose(): void {
     this.disposing = true
+    ++this.latestOpen
     try {
       this.release()
       const win = this.window
@@ -177,6 +183,7 @@ export class FloatingPlayer {
       }
     })
     win.on('closed', () => {
+      const controls = this.controls
       clearInterval(this.keepLifted)
       this.keepLifted = undefined
       this.drag = undefined
@@ -185,6 +192,7 @@ export class FloatingPlayer {
       this.win = undefined
       this.controls = undefined
       this.ready = false
+      if (controls && !controls.webContents.isDestroyed()) controls.webContents.close()
     })
     return win
   }

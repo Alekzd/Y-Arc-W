@@ -160,6 +160,7 @@ export class WorkPages {
     }
     const found = this.findById(canvasId)
     if (!found) return false
+    if (!this.browser.cur?.open) return false
     const hadCompact = this.browser.cur.compactActive
     const hadSidebarVisible = this.browser.state.settings.sidebarVisible
     const splitTabId = this.splitTabs.get(canvasId)
@@ -239,6 +240,7 @@ export class WorkPages {
       if (!win) return
       this.browser.inWin(win, () => {
         if (this.browser.space.activeItemId === pairedTabId) {
+          this.browser.closeFindIfOpen(this.browser.activeTab())
           this.browser.space.activeItemId = canvasId
           this.browser.relayout()
         }
@@ -517,18 +519,20 @@ export class WorkPages {
         label: 'Delete All Work Canvases in Space…',
         click: () => {
           void (async () => {
-            const canvases = this.browser.work.listCanvases(found.profileId, found.snapshot.canvas.spaceId)
-            if (canvases.length === 0) return
-            const { response } = await dialog.showMessageBox(this.browser.window.win, {
-              type: 'warning',
-              buttons: ['Delete All', 'Cancel'],
-              defaultId: 1,
-              cancelId: 1,
-              message: `Delete all ${canvases.length} Work Canvases in this space?`,
-              detail: 'This permanently deletes their boards, nodes, and conversation history.'
-            })
-            if (response !== 0) return
-            this.deleteMany(canvases.map((c) => c.id))
+            try {
+              const canvases = this.browser.work.listCanvases(found.profileId, found.snapshot.canvas.spaceId)
+              if (canvases.length === 0 || this.browser.window.win.isDestroyed()) return
+              const { response } = await dialog.showMessageBox(this.browser.window.win, {
+                type: 'warning',
+                buttons: ['Delete All', 'Cancel'],
+                defaultId: 1,
+                cancelId: 1,
+                message: `Delete all ${canvases.length} Work Canvases in this space?`,
+                detail: 'This permanently deletes their boards, nodes, and conversation history.'
+              })
+              if (response !== 0) return
+              this.deleteMany(canvases.map((c) => c.id))
+            } catch {}
           })()
         }
       })

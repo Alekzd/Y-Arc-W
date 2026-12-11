@@ -28,6 +28,7 @@ export function Library({ state, close, initialTab }: { state: AppState; close: 
   const counts: Partial<Record<Tab, number>> = { archive: state.archive.length, downloads: state.downloads.length, spaces: state.spaces.length, bends: state.bends?.rows?.length }
   const arrowed = useRef(false)
   const onNavKey = (event: KeyboardEvent) => {
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
     event.preventDefault()
     const next = TABS[(TABS.findIndex((entry) => entry.id === tab) + (event.key === 'ArrowDown' ? 1 : TABS.length - 1)) % TABS.length]

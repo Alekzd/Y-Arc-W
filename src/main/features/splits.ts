@@ -16,14 +16,27 @@ export class Splits {
     const active = space.activeItemId
     const found = findItem(this.browser.state, id)
     if (!found) return
-    if (found.loc.kind !== 'favorite' && found.loc.spaceId !== space.id) this.browser.tabs.moveToSpace(id, space.id)
-    if (at && findItem(this.browser.state, at.target) && at.target !== id) return this.placeInSplit(id, at.target, at.side)
-    if (!active || active === id || !findItem(this.browser.state, active)) return this.browser.activate(id)
-    const activeSplit = splitOf(space.splits, active)
-    if (activeSplit && !paneIds(activeSplit.root).includes(id) && paneIds(activeSplit.root).length >= MAX_PANES) {
-      this.browser.toast(`Split View holds up to ${MAX_PANES} tabs`)
-      return
+    if (found.loc.kind === 'favorite' && found.loc.profileId !== space.profileId) return
+    const visible = new Set(spaceItems(this.browser.state, space).map((item) => item.id))
+    if (at && findItem(this.browser.state, at.target) && at.target !== id) {
+      if (!visible.has(at.target)) return
+      const targetSplit = splitOf(space.splits, at.target)
+      if (targetSplit && !paneIds(targetSplit.root).includes(id) && paneIds(targetSplit.root).length >= MAX_PANES) {
+        this.browser.toast(`Split View holds up to ${MAX_PANES} tabs`)
+        return
+      }
+      if (found.loc.kind !== 'favorite' && found.loc.spaceId !== space.id) this.browser.tabs.moveToSpace(id, space.id)
+      return this.placeInSplit(id, at.target, at.side)
     }
+    if (active && active !== id && findItem(this.browser.state, active)) {
+      const activeSplit = splitOf(space.splits, active)
+      if (activeSplit && !paneIds(activeSplit.root).includes(id) && paneIds(activeSplit.root).length >= MAX_PANES) {
+        this.browser.toast(`Split View holds up to ${MAX_PANES} tabs`)
+        return
+      }
+    }
+    if (found.loc.kind !== 'favorite' && found.loc.spaceId !== space.id) this.browser.tabs.moveToSpace(id, space.id)
+    if (!active || active === id || !findItem(this.browser.state, active)) return this.browser.activate(id)
     this.showSplit(space, appendPaneIn(space.splits, active, id, newId()), id)
   }
 
@@ -50,16 +63,17 @@ export class Splits {
     const ids = paneIds(root)
     if (ids.some((id) => !visible.has(id))) return
     let nextSplits = space.splits
-    for (const id of ids) {
-      nextSplits = removeFromSplits(nextSplits, id)
-      this.browser.workPages.clearSplitForTab(id)
-    }
+    for (const id of ids) nextSplits = removeFromSplits(nextSplits, id)
     nextSplits = [...nextSplits, { id: newId(), root }]
     this.showSplit(space, nextSplits, ids[0])
   }
 
   showSplit(space: Space, splits: Split[], id: ID): void {
     space.splits = splits
+    const split = splitOf(space.splits, id)
+    if (split) {
+      for (const paneId of paneIds(split.root)) this.browser.workPages.clearSplitForTab(paneId)
+    }
     Object.assign(space, gatherSplit(space, id))
     this.browser.activate(id)
     this.browser.tourEvent('split')

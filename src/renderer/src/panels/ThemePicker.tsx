@@ -94,10 +94,12 @@ export function ThemePicker({ state, spaceId, close }: { state: AppState; spaceI
     spaceId: ID
     color: string
     seaPhase: SeaPhase | ''
+    background: string
   }>({
     spaceId: targetSpace.id,
     color: targetSpace.color,
-    seaPhase: targetSpace.seaPhase ?? ''
+    seaPhase: targetSpace.seaPhase ?? '',
+    background: targetSpace.background ?? ''
   })
 
   const [isSystemDark, setIsSystemDark] = useState(systemPrefersDark)
@@ -154,7 +156,7 @@ export function ThemePicker({ state, spaceId, close }: { state: AppState; spaceI
         color2: undefined,
         chromeTheme: null,
         seaPhase: initialRef.current.seaPhase,
-        background: '',
+        ...(initialRef.current.background === 'sea' ? { background: '' } : {}),
         appearance: nextDraft.appearance ?? '',
         chromeStyle: 'charcoal'
       })
@@ -174,7 +176,7 @@ export function ThemePicker({ state, spaceId, close }: { state: AppState; spaceI
       color2: normalized.dots[1]?.color,
       chromeTheme,
       seaPhase: initialRef.current.seaPhase,
-      background: '',
+      ...(initialRef.current.background === 'sea' ? { background: '' } : {}),
       appearance: normalized.appearance ?? '',
       chromeStyle: 'space'
     })
@@ -188,7 +190,7 @@ export function ThemePicker({ state, spaceId, close }: { state: AppState; spaceI
         color: initialRef.current.color,
         color2: '',
         appearance: nextDraft.appearance ?? '',
-        background: '',
+        ...(initialRef.current.background === 'sea' ? { background: '' } : {}),
         chromeTheme: null,
         chromeStyle: 'charcoal'
       })
@@ -207,7 +209,7 @@ export function ThemePicker({ state, spaceId, close }: { state: AppState; spaceI
       color: normalized.dots[0].color,
       color2: normalized.dots[1]?.color ?? '',
       appearance: normalized.appearance ?? '',
-      background: '',
+      ...(initialRef.current.background === 'sea' ? { background: '' } : {}),
       chromeTheme,
       chromeStyle: 'space'
     })
@@ -476,18 +478,19 @@ export function ThemePicker({ state, spaceId, close }: { state: AppState; spaceI
   }
 
   const addColorDot = () => {
-    if (draft.dots.length >= MAX_DOTS) return
-    const anchor = selectedDot ?? draft.dots[0]
+    const cur = latestDraftRef.current
+    if (cur.dots.length >= MAX_DOTS) return
+    const anchor = cur.dots.find((d: ThemeDot) => d.id === selectedDotId) ?? cur.dots[0]
     const x = anchor ? clamp(((anchor.x + 0.28) % 0.86) + 0.07, 0.08, 0.92) : 0.5
     const y = anchor ? clamp(1 - anchor.y * 0.7 - 0.15, 0.12, 0.88) : 0.45
     const color = colorFromCanvasPoint(x, y, darkMode)
     const id = nextDotId()
-    const dots = [...draft.dots, { id, color, x, y }]
+    const dots = [...cur.dots, { id, color, x, y }]
     const gradientKind: ChromeGradientKind = dots.length <= 1 ? 'solid' : 'linear'
     setSelectedDotId(id)
     commitDraftImmediate(
       {
-        ...draft,
+        ...cur,
         chromeStyle: 'space',
         packId: undefined,
         gradientKind,
@@ -498,14 +501,15 @@ export function ThemePicker({ state, spaceId, close }: { state: AppState; spaceI
   }
 
   const removeColorDot = () => {
-    if (draft.dots.length <= MIN_DOTS) return
-    const removeId = selectedDot?.id ?? draft.dots[draft.dots.length - 1].id
-    const dots = draft.dots.filter((d: ThemeDot) => d.id !== removeId)
+    const cur = latestDraftRef.current
+    if (cur.dots.length <= MIN_DOTS) return
+    const removeId = cur.dots.find((d: ThemeDot) => d.id === selectedDotId)?.id ?? cur.dots[cur.dots.length - 1].id
+    const dots = cur.dots.filter((d: ThemeDot) => d.id !== removeId)
     setSelectedDotId(dots[0]?.id ?? '')
     if (dots.length === 0) {
       commitDraftImmediate(
         {
-          ...draft,
+          ...cur,
           chromeStyle: 'charcoal',
           gradientKind: 'solid',
           packId: undefined,
@@ -517,7 +521,7 @@ export function ThemePicker({ state, spaceId, close }: { state: AppState; spaceI
     }
     commitDraftImmediate(
       {
-        ...draft,
+        ...cur,
         chromeStyle: 'space',
         gradientKind: dots.length <= 1 ? 'solid' : 'linear',
         packId: undefined,
@@ -528,19 +532,20 @@ export function ThemePicker({ state, spaceId, close }: { state: AppState; spaceI
   }
 
   const cycleHarmony = () => {
+    const cur = latestDraftRef.current
     const idx = HARMONY_MODES.indexOf(harmonyMode)
     const nextMode = HARMONY_MODES[(idx + 1) % HARMONY_MODES.length]
     setHarmonyMode(nextMode)
     const seedDots =
-      draft.dots.length > 0
-        ? draft.dots
+      cur.dots.length > 0
+        ? cur.dots
         : [{ id: nextDotId(), x: 0.35, y: 0.45, color: colorFromCanvasPoint(0.35, 0.45, darkMode) }]
     const nextDots = applyHarmony(seedDots, nextMode, darkMode)
     const nextKind: ChromeGradientKind = nextDots.length <= 1 ? 'solid' : 'linear'
     if (!nextDots.some((d: ThemeDot) => d.id === selectedDotId)) setSelectedDotId(nextDots[0]?.id ?? '')
     commitDraftImmediate(
       {
-        ...draft,
+        ...cur,
         chromeStyle: 'space',
         packId: undefined,
         gradientKind: nextKind,
@@ -551,15 +556,16 @@ export function ThemePicker({ state, spaceId, close }: { state: AppState; spaceI
   }
 
   const selectQuickSwatch = (hex: string) => {
+    const cur = latestDraftRef.current
     const pt = pointFromHexColor(hex, darkMode)
-    const targetId = selectedDot?.id ?? draft.dots[0]?.id
+    const targetId = cur.dots.find((d: ThemeDot) => d.id === selectedDotId)?.id ?? cur.dots[0]?.id
     const dots = targetId
-      ? draft.dots.map((d: ThemeDot) => (d.id === targetId ? { ...d, color: hex, x: pt.x, y: pt.y } : d))
+      ? cur.dots.map((d: ThemeDot) => (d.id === targetId ? { ...d, color: hex, x: pt.x, y: pt.y } : d))
       : [{ id: nextDotId(), color: hex, x: pt.x, y: pt.y }]
     if (!targetId) setSelectedDotId(dots[0].id)
     commitDraftImmediate(
       {
-        ...draft,
+        ...cur,
         chromeStyle: 'space',
         gradientKind: dots.length <= 1 ? 'solid' : 'linear',
         packId: undefined,

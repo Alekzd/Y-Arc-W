@@ -124,8 +124,9 @@ export class History {
         this.db
           .prepare(
             `INSERT INTO urls (url, title, visit_count, last_visit) VALUES (?, ?, 1, ?)
-             ON CONFLICT(url) DO UPDATE SET visit_count = visit_count + 1, last_visit = excluded.last_visit,
-               title = CASE WHEN excluded.title != '' THEN excluded.title ELSE urls.title END`
+             ON CONFLICT(url) DO UPDATE SET visit_count = visit_count + 1,
+               last_visit = MAX(urls.last_visit, excluded.last_visit),
+               title = CASE WHEN excluded.title != '' AND excluded.last_visit >= urls.last_visit THEN excluded.title ELSE urls.title END`
           )
           .run(url, title, time)
         changed = true
@@ -146,6 +147,7 @@ export class History {
 
   /** Pages starting with the query come first, then the most visited; the caller ranks them. */
   search(query: string, limit = 100): HistoryEntry[] {
+    if (this.closed) return []
     const trimmed = query.trim()
     const words = trimmed.split(/\s+/).filter(Boolean)
     if (!words.length) return []
@@ -202,6 +204,7 @@ export class History {
 
   /** `device`: only that device's visits ('' is this computer's); every device's without it. */
   recent(limit = 200, offset = 0, query = '', device?: string): RecentVisit[] {
+    if (this.closed) return []
     if (query && hasNonAscii(query)) {
       if (limit <= 0) return []
       const lowerQuery = query.toLocaleLowerCase()
@@ -239,6 +242,7 @@ export class History {
 
   /** The other devices with visits here. */
   devices(): string[] {
+    if (this.closed) return []
     const rows = this.db.prepare("SELECT DISTINCT device FROM visits WHERE device != ''").all() as { device: string }[]
     return rows.map((row) => row.device)
   }
@@ -253,6 +257,7 @@ export class History {
 
   /** Returns how many were new: a visit already here (same page, same moment) is skipped. */
   import(visits: ImportedVisit[]): number {
+    if (this.closed) return 0
     const insert = this.db.prepare('INSERT OR IGNORE INTO visits (url, time) VALUES (?, ?)')
     const upsert = this.db.prepare(
       `INSERT INTO urls (url, title, visit_count, last_visit) VALUES (?, ?, 1, ?)
@@ -273,6 +278,7 @@ export class History {
   }
 
   deleteUrl(url: string): void {
+    if (this.closed) return
     this.transaction(() => {
       this.db.prepare('DELETE FROM visits WHERE url = ?').run(url)
       this.db.prepare('DELETE FROM urls WHERE url = ?').run(url)
@@ -286,6 +292,7 @@ export class History {
   }
 
   clear(): void {
+    if (this.closed) return
     this.transaction(() => {
       this.db.exec('DELETE FROM visits; DELETE FROM urls;')
       if (!this.linked) return
@@ -308,10 +315,11 @@ export class History {
   }
 
   link(folderId: string): void {
+    if (this.closed) return
     this.transaction(() => {
       if (this.meta('folder') !== folderId) {
         this.forgetSync()
-        this.db.exec('UPDATE visits SET synced = 0')
+        this.db.exec("UPDATE visits SET synced = 0 WHERE device = ''")
         this.setMeta('folder', folderId)
       }
     })
@@ -319,6 +327,7 @@ export class History {
   }
 
   unlink(): void {
+    if (this.closed) return
     this.linked = false
     this.transaction(() => this.forgetSync())
   }
@@ -329,6 +338,7 @@ export class History {
   }
 
   outbox(limit: number): Outbox {
+    if (this.closed) return { records: [], visitIds: [], lastEventId: 0 }
     const visits = this.db
       .prepare(
         `SELECT v.id, v.url, v.time, u.title FROM visits v LEFT JOIN urls u ON u.url = v.url
@@ -352,6 +362,7 @@ export class History {
   }
 
   markSent(outbox: Outbox): void {
+    if (this.closed) return
     const mark = this.db.prepare('UPDATE visits SET synced = 1 WHERE id = ?')
     this.transaction(() => {
       for (const id of outbox.visitIds) mark.run(id)

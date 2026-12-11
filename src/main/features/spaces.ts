@@ -1,11 +1,12 @@
 import type { Action } from '../../shared/actions'
 import { normalizeHexColor, validateSeaPhase, validateSpaceChromeTheme } from '../../shared/chrome-theme'
 import { cleanLiveSource, liveFolderName } from '../../shared/live-folders'
-import { containsNode, findCanvas, findFolder, findInPinned, findItem, profileOfItem, spaceCanvases, spaceItems } from '../../shared/tree'
+import { containsNode, findCanvas, findFolder, findInPinned, findItem, profileOfItem, spaceCanvases, spaceItems, walkPinned } from '../../shared/tree'
 import type { ID, LiveSource, PinnedFolder, PinnedNode, Space } from '../../shared/types'
 import { nativeTheme } from 'electron'
 import type { Browser } from '../browser'
 import { newId, SPACE_COLORS } from '../core/store'
+import { abortSwipe } from '../core/swipe-nav'
 import { applyView } from './window-state'
 import { applySidebar, deletedProfileKeys, type SidebarMap } from '../sync/sidebar-map'
 import { foldLinkedSpaces } from '../sync/space-link'
@@ -21,8 +22,25 @@ export class Spaces {
   switchSpace(id: ID): void {
     const space = this.browser.store.space(id)
     if (!space) return
+    if (id !== this.browser.state.activeSpaceId) {
+      const prevTab = this.browser.activeTab()
+      this.browser.closeFindIfOpen(prevTab)
+      if (prevTab && !prevTab.destroyed) abortSwipe(prevTab.wc)
+      this.browser.clearFullscreenTab(this.browser.cur)
+    }
     this.browser.closePeek()
     this.browser.state.activeSpaceId = id
+    const nextActive = this.resolveSpaceActiveItem(space)
+    space.activeItemId = nextActive
+    if (nextActive) this.browser.activate(nextActive)
+    else {
+      this.browser.relayout()
+      this.browser.focusWhatIsShown()
+    }
+    this.browser.bends.refresh()
+  }
+
+  private resolveSpaceActiveItem(space: Space): ID | undefined {
     const items = spaceItems(this.browser.state, space)
     const activeId = space.activeItemId
     const belongsToSpace =
@@ -30,25 +48,15 @@ export class Spaces {
       (items.some((item) => item.id === activeId) ||
         spaceCanvases(space).some((canvas) => canvas.id === activeId) ||
         this.browser.work.getCanvasMeta(space.profileId, activeId)?.spaceId === space.id)
-    if (activeId && belongsToSpace) this.browser.activate(activeId)
-    else {
-      const itemIds = new Set(items.map((item) => item.id))
-      const mru = this.browser.tabs.mru
-      const fallback =
-        mru.find((itemId) => itemIds.has(itemId) && this.browser.live.has(itemId)) ??
-        mru.find((itemId) => itemIds.has(itemId)) ??
-        space.today[0]?.id ??
-        items[0]?.id
-      if (fallback) {
-        space.activeItemId = fallback
-        this.browser.activate(fallback)
-      } else {
-        space.activeItemId = undefined
-        this.browser.relayout()
-        this.browser.focusWhatIsShown()
-      }
-    }
-    this.browser.bends.refresh()
+    if (belongsToSpace) return activeId
+    const itemIds = new Set(items.map((item) => item.id))
+    const mru = this.browser.tabs.mru
+    return (
+      mru.find((itemId) => itemIds.has(itemId) && this.browser.live.has(itemId)) ??
+      mru.find((itemId) => itemIds.has(itemId)) ??
+      space.today[0]?.id ??
+      items[0]?.id
+    )
   }
 
   reorderSpace(id: ID, toIndex: number): void {
@@ -63,7 +71,10 @@ export class Spaces {
   }
 
   createSpace(action: Extract<Action, { type: 'createSpace' }>): void {
-    let profileId = action.profileId && action.profileId !== 'new' ? action.profileId : undefined
+    let profileId =
+      action.profileId && action.profileId !== 'new' && this.browser.store.profile(action.profileId)
+        ? action.profileId
+        : undefined
     if (!profileId) {
       profileId = newId()
       this.browser.state.profiles.push({ id: profileId, name: action.profileName || action.name, favorites: [] })
@@ -72,8 +83,8 @@ export class Spaces {
       id: newId(),
       name: action.name || 'New Space',
       emoji: action.emoji,
-      color: action.color || SPACE_COLORS[this.browser.state.spaces.length % SPACE_COLORS.length],
-      color2: action.color2 || undefined,
+      color: normalizeHexColor(action.color) || SPACE_COLORS[this.browser.state.spaces.length % SPACE_COLORS.length],
+      color2: action.color2 ? normalizeHexColor(action.color2) : undefined,
       appearance: action.appearance,
       background: action.background || undefined,
       chromeTheme: action.chromeTheme ? validateSpaceChromeTheme(action.chromeTheme) : undefined,
@@ -128,7 +139,7 @@ export class Spaces {
     // A page keeps its profile's session: one whose space moved to another profile reopens there.
     for (const id of itemsBefore) if (!itemsNow.has(id) || profileOfItem(state, id) !== profileBefore.get(id)) browser.dropLive(id)
     browser.tabs.mru = browser.tabs.mru.filter((id) => itemsNow.has(id))
-    if (browser.cur) applyView(state, browser.cur.view)
+    if (browser.cur) applyView(state, browser.cur.view, (space, id) => browser.work.getCanvasMeta(space.profileId, id)?.spaceId === space.id)
     browser.adblock.sync(state.settings)
     nativeTheme.themeSource = state.settings.theme
     browser.relayout()
@@ -273,15 +284,31 @@ export class Spaces {
     if (action.profileId && action.profileId !== space.profileId && this.browser.store.profile(action.profileId)) {
       const prevProfileId = space.profileId
       this.browser.workPool.closeSpace(space.id)
+      for (const meta of this.browser.work.listCanvases(prevProfileId, space.id)) {
+        this.browser.workPages.clearSplit(meta.id)
+      }
       this.browser.workPages.dropSpace(space.id)
       this.browser.work.moveSpaceCanvases(prevProfileId, action.profileId, space.id)
       for (const canvas of spaceCanvases(space)) this.browser.canvases.moveFiles(canvas.id, prevProfileId, action.profileId)
-      for (const item of spaceItems(this.browser.state, space)) this.browser.dropLive(item.id)
+      for (const node of walkPinned(space.pinned)) if (node.kind === 'tab') this.browser.dropLive(node.id)
+      for (const item of space.today) this.browser.dropLive(item.id)
       space.profileId = action.profileId
+      if (!this.browser.state.spaces.some((other) => other.profileId === prevProfileId)) {
+        const prevProfile = this.browser.store.profile(prevProfileId)
+        for (const favorite of prevProfile?.favorites ?? []) this.browser.dropLive(favorite.id)
+      }
       space.splits = []
-      if (space.id === this.browser.space.id && space.activeItemId) {
-        this.browser.activate(space.activeItemId)
+      space.activeItemId = this.resolveSpaceActiveItem(space)
+      if (space.id === this.browser.space.id) {
+        if (space.activeItemId) {
+          this.browser.activate(space.activeItemId)
+          if (chromeStyleChanged) this.relayoutOtherWindows()
+          this.browser.bends.refresh()
+          return
+        }
         if (chromeStyleChanged) this.relayoutOtherWindows()
+        this.browser.relayout()
+        this.browser.focusWhatIsShown()
         this.browser.bends.refresh()
         return
       }

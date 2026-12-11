@@ -1,10 +1,7 @@
 // Never used for web pages. Runs sandboxed: everything it imports is bundled into it (electron.vite.config.ts).
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
 import { injectBrowserAction } from 'electron-chrome-extensions/browser-action'
-import type { ThemePackV1 } from '../shared/chrome-theme'
 import { IPC, type ArcApi } from '../shared/ipc'
-
-const THEME_PACKS_GET_CHANNEL = 'arc:theme-packs-get'
 
 function listen<T>(channel: string, cb: (value: T) => void): () => void {
   const handler = (_e: IpcRendererEvent, value: T) => cb(value)
@@ -12,7 +9,7 @@ function listen<T>(channel: string, cb: (value: T) => void): () => void {
   return () => ipcRenderer.off(channel, handler)
 }
 
-const api: ArcApi & { themePacksGet(id: string): Promise<{ pack: ThemePackV1 } | null> } = {
+const api: ArcApi = {
   platform: process.platform,
   getState: () => ipcRenderer.invoke(IPC.getState),
   getOverlay: () => ipcRenderer.invoke(IPC.getOverlay),
@@ -92,7 +89,7 @@ const api: ArcApi & { themePacksGet(id: string): Promise<{ pack: ThemePackV1 } |
   workT3SetBinding: (patch) => ipcRenderer.invoke(IPC.workT3SetBinding, patch),
   workRunT3: (req) => ipcRenderer.invoke(IPC.workRunT3, req),
   themePacksList: () => ipcRenderer.invoke(IPC.themePacksList),
-  themePacksGet: (id) => ipcRenderer.invoke(THEME_PACKS_GET_CHANNEL, id),
+  themePacksGet: (id) => ipcRenderer.invoke(IPC.themePacksGet, id),
   themePacksImport: (rawJson) => ipcRenderer.invoke(IPC.themePacksImport, rawJson),
   themePacksExport: (id, spaceId) => ipcRenderer.invoke(IPC.themePacksExport, id, spaceId),
   themePacksDelete: (id) => ipcRenderer.invoke(IPC.themePacksDelete, id),

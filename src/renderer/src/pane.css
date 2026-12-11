@@ -99,16 +99,6 @@
   justify-content: flex-end;
 }
 
-.pane-end::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  right: 100%;
-  width: 24px;
-  pointer-events: none;
-}
-
 @container (max-width: 220px) {
   .pane-nav .icon-btn:nth-child(-n+2) {
     display: none;

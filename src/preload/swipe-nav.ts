@@ -122,7 +122,7 @@ function onWheel(e: WheelEvent): void {
   // Chrome's rule for scroll-wheel swipes: one that turns mostly vertical is a scroll after all.
   if (Math.abs(g.y) > 1.5 * Math.abs(g.x) && Math.abs(g.y) > 30) return cancel(g)
   // After the page's own handlers: one that cancels the scroll keeps the gesture for itself.
-  setTimeout(() => {
+  queueMicrotask(() => {
     if (g.over || !g.step || g !== gesture) return
     if (e.defaultPrevented) return cancel(g)
     g.frame ||= requestAnimationFrame(() => {

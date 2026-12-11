@@ -812,7 +812,7 @@ export function buildSpaceThemePackV1(input: {
         resolvedFallback: primary
       }
 
-  const mods = input.defaultMods?.filter((mod) => typeof mod === 'string' && SAFE_ID.test(mod))
+  const mods = input.defaultMods?.filter((mod) => typeof mod === 'string' && SAFE_ID.test(mod)).slice(0, 32)
   return validateThemePackV1({
     schemaVersion: 1,
     id: packId,

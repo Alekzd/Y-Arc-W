@@ -243,15 +243,22 @@ export function placePaneIn(splits: Split[], target: ID, added: ID, side: Side, 
   return split ? rest.map((sp) => (sp === split ? { ...sp, root } : sp)) : [...rest, { id: newId, root }]
 }
 
-function cut(rect: Rect, dir: SplitGroup['dir'], sizes: number[], gap: number): Rect[] {
+function groupWeights(sizes: number[], count: number): number[] {
+  if (count <= 0) return []
+  return sizes.length === count && sizes.every((s) => Number.isFinite(s) && s >= 0) ? sizes : Array<number>(count).fill(1 / count)
+}
+
+function cut(rect: Rect, dir: SplitGroup['dir'], sizes: number[], gap: number, count = sizes.length): Rect[] {
+  const weights = groupWeights(sizes, count)
+  if (weights.length === 0) return []
   const row = dir === 'row'
   const length = row ? rect.width : rect.height
   const start = row ? rect.x : rect.y
-  const total = Math.max(0, length - gap * (sizes.length - 1))
+  const total = Math.max(0, length - gap * (weights.length - 1))
   const end = start + length
   let at = start
-  return sizes.map((s, i) => {
-    const len = Math.max(0, i === sizes.length - 1 ? end - at : Math.round(total * s))
+  return weights.map((s, i) => {
+    const len = Math.max(0, i === weights.length - 1 ? end - at : Math.round(total * s))
     const r = row ? { x: at, y: rect.y, width: len, height: rect.height } : { x: rect.x, y: at, width: rect.width, height: len }
     at = Math.min(end, at + len + gap)
     return r
@@ -260,7 +267,7 @@ function cut(rect: Rect, dir: SplitGroup['dir'], sizes: number[], gap: number): 
 
 export function layoutPanes(root: SplitNode, rect: Rect, gap = SPLIT_GAP): { id: ID; rect: Rect }[] {
   if (isPane(root)) return [{ id: root.itemId, rect }]
-  const rects = cut(rect, root.dir, root.sizes, gap)
+  const rects = cut(rect, root.dir, root.sizes, gap, root.children.length)
   return root.children.flatMap((c, i) => layoutPanes(c, rects[i], gap))
 }
 
@@ -280,14 +287,15 @@ export interface Divider {
 export function dividers(root: SplitGroup, rect: Rect, gap = SPLIT_GAP): Divider[] {
   const out: Divider[] = []
   const visit = (group: SplitGroup, r: Rect, path: number[]) => {
-    const rects = cut(r, group.dir, group.sizes, gap)
+    const weights = groupWeights(group.sizes, group.children.length)
+    const rects = cut(r, group.dir, weights, gap, group.children.length)
     rects.forEach((cr, i) => {
       if (i < rects.length - 1) {
         const gapRect = group.dir === 'row' ? { x: cr.x + cr.width, y: cr.y, width: gap, height: cr.height } : { x: cr.x, y: cr.y + cr.height, width: cr.width, height: gap }
-        out.push({ path, index: i, dir: group.dir, rect: gapRect, group: r, sizes: group.sizes })
+        out.push({ path, index: i, dir: group.dir, rect: gapRect, group: r, sizes: weights })
       }
       const child = group.children[i]
-      if (!isPane(child)) visit(child, cr, [...path, i])
+      if (child && !isPane(child)) visit(child, cr, [...path, i])
     })
   }
   visit(root, rect, [])
@@ -327,8 +335,8 @@ export function sideAt(rect: Rect, x: number, y: number): Side {
 
 /** The half of a pane a tab dropped on `side` would take. */
 export function previewRect(rect: Rect, side: Side, gap = SPLIT_GAP): Rect {
-  const w = Math.round((rect.width - gap) / 2)
-  const h = Math.round((rect.height - gap) / 2)
+  const w = Math.max(0, Math.round((rect.width - gap) / 2))
+  const h = Math.max(0, Math.round((rect.height - gap) / 2))
   switch (side) {
     case 'left':
       return { ...rect, width: w }

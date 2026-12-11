@@ -153,7 +153,11 @@ export class LittleWindow implements TabHost {
   private layout(): void {
     if (!this.tab || this.released) return
     const [w, h] = this.win.getContentSize()
-    this.tab.view.setBounds({ x: 0, y: TOOLBAR_HEIGHT, width: w, height: h - TOOLBAR_HEIGHT })
+    if (this.tab.fullscreen || this.win.isFullScreen()) {
+      this.tab.view.setBounds({ x: 0, y: 0, width: w, height: h })
+    } else {
+      this.tab.view.setBounds({ x: 0, y: TOOLBAR_HEIGHT, width: w, height: h - TOOLBAR_HEIGHT })
+    }
   }
 
   private push(): void {
@@ -262,6 +266,7 @@ export class LittleWindow implements TabHost {
   }
 
   onTabFullscreen(_tab: LiveTab, on: boolean): void {
+    if (this.win.isDestroyed()) return
     this.win.setFullScreen(on)
     this.browser.syncPrompts()
     if (on && this.tab) this.tab.view.setBounds({ x: 0, y: 0, ...sizeOf(this.win) })

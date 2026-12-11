@@ -96,7 +96,7 @@ export function resolveSystemContextMenuClientPoint(params: {
   contentBounds: Rect
 }): { x: number; y: number } | undefined {
   const { rawPoint, convertedDipPoint, cursorDipPoint, contentBounds } = params
-  if (rawPoint.x < 0 && rawPoint.y < 0) return undefined
+  if (rawPoint.x === -1 && rawPoint.y === -1) return undefined
 
   const dist = (a: { x: number; y: number }, b: { x: number; y: number }) => Math.hypot(a.x - b.x, a.y - b.y)
 

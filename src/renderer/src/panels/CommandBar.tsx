@@ -29,7 +29,7 @@ const isTabResult = (result: SearchResult) => result.kind === 'tab' || result.ki
 export function CommandBar({ state, mode, close }: { state: AppState; mode: Extract<OverlayMode, { kind: 'command' }>; close: () => void }) {
   const [query, setQuery] = useState(mode.initial ?? '')
   const [local, setLocal] = useState<SearchResult[]>([])
-  const [suggestions, setSuggestions] = useState<string[]>([])
+  const [suggestions, setSuggestions] = useState<{ query: string; items: string[] }>({ query: '', items: [] })
   const [sel, setSel] = useState(0)
   const [suffix, setSuffix] = useState('')
   const [site, setSite] = useState<{ site: SiteSearch; backspaceRestores: string }>()
@@ -53,7 +53,7 @@ export function CommandBar({ state, mode, close }: { state: AppState; mode: Extr
       setLocal(found)
       setSel(0)
     })
-    const suggestTimer = setTimeout(() => void arc.suggest(query).then((fetched) => alive && setSuggestions(fetched)), 120)
+    const suggestTimer = setTimeout(() => void arc.suggest(query).then((items) => alive && setSuggestions({ query, items })), 120)
     return () => {
       alive = false
       clearTimeout(suggestTimer)
@@ -66,9 +66,12 @@ export function CommandBar({ state, mode, close }: { state: AppState; mode: Extr
       return words ? [{ kind: 'suggestion', id: 'site', title: words, subtitle: `Search ${site.site.name}`, url: siteSearchUrl(site.site, words) } satisfies SearchResult] : []
     }
     const seen = new Set(local.map((result) => result.title.toLowerCase()))
-    const extra: SearchResult[] = suggestions
-      .filter((suggestion) => !seen.has(suggestion.toLowerCase()))
-      .map((suggestion) => ({ kind: 'suggestion', id: `sug:${suggestion}`, title: suggestion, url: suggestion, subtitle: '' }))
+    const extra: SearchResult[] =
+      suggestions.query === query
+        ? suggestions.items
+            .filter((suggestion) => !seen.has(suggestion.toLowerCase()))
+            .map((suggestion) => ({ kind: 'suggestion', id: `sug:${suggestion}`, title: suggestion, url: suggestion, subtitle: '' }))
+        : []
     const suggested = local.filter((result) => result.section).length
     return [...local, ...extra].slice(0, MAX_RESULTS + suggested)
   }, [local, suggestions, site, query])
@@ -153,7 +156,6 @@ export function CommandBar({ state, mode, close }: { state: AppState; mode: Extr
           spellCheck={false}
           onCompositionStart={() => {
             composing.current = true
-            setSuffix('')
           }}
           onCompositionEnd={() => {
             composing.current = false
@@ -191,19 +193,21 @@ export function CommandBar({ state, mode, close }: { state: AppState; mode: Extr
               typing.current = false
               setQuery(site.backspaceRestores)
               setSite(undefined)
-            } else if (
-              (event.key === 'ArrowRight' || event.key === 'End') &&
-              !event.shiftKey &&
-              suffix &&
-              input.current?.selectionStart === query.length &&
-              input.current?.selectionEnd === query.length + suffix.length
-            ) {
-              event.preventDefault()
+            } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a' && suffix) {
+              typing.current = false
+              setQuery(query + suffix)
+              setSuffix('')
+            } else if ((event.key === 'ArrowRight' || event.key === 'End') && !event.shiftKey && suffix) {
               typing.current = false
               const accepted = query + suffix
-              setQuery(accepted)
-              setSuffix('')
-              input.current.setSelectionRange(accepted.length, accepted.length)
+              if (input.current?.selectionEnd === accepted.length) {
+                event.preventDefault()
+                setQuery(accepted)
+                setSuffix('')
+                input.current.setSelectionRange(accepted.length, accepted.length)
+              } else {
+                setSuffix('')
+              }
             } else if (event.key === 'ArrowLeft' || event.key === 'Home') {
               typing.current = false
               if (suffix) setSuffix('')

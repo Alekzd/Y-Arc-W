@@ -105,7 +105,14 @@ export function TopToolbar({ state, floating }: { state: AppState; floating?: bo
       onBlur={
         floating
           ? (event) => {
-              if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+              const related = event.relatedTarget as Node | null
+              if (
+                !event.currentTarget.contains(related) &&
+                !event.currentTarget.closest('.floating-top-chrome')?.contains(related) &&
+                !event.currentTarget.closest('[inert]') &&
+                !(related instanceof Element && related.closest('.popover, .panel.command')) &&
+                !document.querySelector('.popover, .panel.command')
+              ) {
                 dispatch({ type: 'command', id: 'topToolbarUnpin', keepOverlay: true })
               }
             }

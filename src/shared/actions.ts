@@ -182,7 +182,6 @@ export type Action =
   | { type: 'workOpen'; id: ID }
   | { type: 'workRename'; id: ID; title: string }
   | { type: 'workDuplicate'; id: ID }
-  | { type: 'workMoveToSpace'; id: ID; spaceId: ID }
   | { type: 'workDelete'; id: ID }
   | { type: 'workDeleteMany'; ids: ID[] }
   | { type: 'workMenu'; id: ID }

@@ -44,10 +44,13 @@ body.page-index.has-radial-theme {
   background: var(--space-gradient-radial-smooth);
 }
 
-body.page-index.has-multistop-theme:not(.sea-space),
+body.page-index.has-multistop-theme:not(.sea-space) {
+  background: var(--space-gradient);
+}
+
 body.has-multistop-theme:not(.sea-space) .sidebar.floating,
 body.has-radial-theme.has-multistop-theme:not(.sea-space) .sidebar.floating {
-  background: var(--space-gradient);
+  background-image: var(--space-gradient);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -57,7 +60,7 @@ body.has-radial-theme.has-multistop-theme:not(.sea-space) .sidebar.floating {
   }
 }
 
-body.page-index.vibrant:not(.has-custom-theme) {
+body.page-index.vibrant:not(.sea-space):not(.has-custom-theme) {
   background: linear-gradient(170deg, var(--vibrant-1) 0%, var(--vibrant-2) 100%);
 }
 

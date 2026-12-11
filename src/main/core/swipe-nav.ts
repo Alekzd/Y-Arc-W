@@ -8,6 +8,7 @@ const PRELOAD = join(__dirname, '../preload/swipe-nav.js')
 const COMMIT_PX = 200
 /** At the commit point the page has uncovered half of the 140-point shield behind it, as far as Chrome's comes in. */
 const SLIDE = 70 / COMMIT_PX
+const COMMIT_SETTLE_MS = 110
 
 export type SwipeStep = 'back' | 'forward'
 
@@ -15,7 +16,8 @@ export type SwipeStep = 'back' | 'forward'
 export interface SwipeStage {
   /** `progress` reaches 1 where letting go goes. */
   show(page: WebContents, step: SwipeStep, offset: number, progress: number): void
-  hide(page: WebContents): void
+  /** Returns true if a visible settle animation will run and invoke `onDone` when finished; false if nothing is sliding. */
+  hide(page: WebContents, opts?: { durationMs?: number; onDone?: () => void }): boolean
 }
 
 interface SwipeReport {
@@ -105,8 +107,8 @@ function watchLift(page: WebContents): void {
     }
   })
   page.on('blur', () => abortSwipe(page))
-  page.on('did-start-navigation', (_e, _url, isInPlace, isMainFrame) => {
-    if (isMainFrame && !isInPlace) abortSwipe(page)
+  page.on('did-start-navigation', (details) => {
+    if (details.isMainFrame && !details.isSameDocument) abortSwipe(page)
   })
   page.on('render-process-gone', () => abortSwipe(page))
   page.once('destroyed', () => {
@@ -120,11 +122,19 @@ function watchLift(page: WebContents): void {
 function release(page: WebContents, r: SwipeReport): void {
   swiping.delete(page)
   ended.set(page, r.id)
-  stage?.hide(page)
   if (!page.isDestroyed()) page.send(PAGE_IPC.swipeEnd)
-  if (r.dx < COMMIT_PX || !canStep(page, r.step)) return
-  if (r.step === 'back') page.navigationHistory.goBack()
-  else page.navigationHistory.goForward()
+  const commit = r.dx >= COMMIT_PX && canStep(page, r.step)
+  const go = () => {
+    if (page.isDestroyed() || !canStep(page, r.step)) return
+    if (r.step === 'back') page.navigationHistory.goBack()
+    else page.navigationHistory.goForward()
+  }
+  if (!commit) {
+    stage?.hide(page)
+    return
+  }
+  const animated = stage?.hide(page, { durationMs: COMMIT_SETTLE_MS, onDone: go }) ?? false
+  if (!animated) go()
 }
 
 function canStep(page: WebContents, step: SwipeStep): boolean {

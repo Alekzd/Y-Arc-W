@@ -211,6 +211,7 @@ export const WorkNodeShell = memo(function WorkNodeShell({
       closeAgentPopover()
     }
     const onKeyDown = (event: KeyboardEvent) => {
+      if (event.isComposing || event.keyCode === 229) return
       if (event.key !== 'Escape') return
       event.preventDefault()
       event.stopPropagation()
@@ -349,6 +350,7 @@ export const WorkNodeShell = memo(function WorkNodeShell({
             onClick={(event) => event.stopPropagation()}
             onKeyDown={(event) => {
               event.stopPropagation()
+              if (event.nativeEvent.isComposing || event.keyCode === 229) return
               if (event.key === 'Enter') {
                 event.preventDefault()
                 skipTitleBlurRef.current = true

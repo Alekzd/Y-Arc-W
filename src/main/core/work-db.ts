@@ -914,7 +914,9 @@ export class WorkDb {
       this.db.exec('COMMIT')
       return result
     } catch (err) {
-      this.db.exec('ROLLBACK')
+      try {
+        if (this.db.isTransaction) this.db.exec('ROLLBACK')
+      } catch {}
       throw err
     }
   }

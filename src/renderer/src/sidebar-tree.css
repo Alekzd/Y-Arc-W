@@ -54,7 +54,7 @@
 }
 
 .favorite:hover {
-  background: color-mix(in oklab, var(--tile) 50%, var(--active));
+  background: var(--tile-hover);
 }
 
 .favorite:active {
@@ -160,7 +160,7 @@
 }
 
 .row.in-split:not(.active) {
-  background: color-mix(in oklab, var(--hover) 60%, transparent);
+  background: color-mix(in oklab, var(--text) 6%, transparent);
 }
 
 .row .title {

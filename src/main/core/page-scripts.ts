@@ -94,7 +94,10 @@ const run = <T>(wc: WebContents, code: string): Promise<T | null> => {
 }
 
 /** Resolves to the key removeInsertedCSS takes. */
-export const styleFloatingVideo = (wc: WebContents): Promise<string> => wc.insertCSS(FLOAT_CSS, { cssOrigin: 'user' })
+export const styleFloatingVideo = (wc: WebContents): Promise<string> => {
+  if (wc.isDestroyed()) return Promise.resolve('')
+  return wc.insertCSS(FLOAT_CSS, { cssOrigin: 'user' }).catch(() => '')
+}
 export const probeMedia = (wc: WebContents) => run<VideoSize | 'audio'>(wc, PROBE)
 export const liftVideo = (wc: WebContents) => run<VideoSize>(wc, LIFT)
 export const lowerVideo = (wc: WebContents) => run<void>(wc, LOWER)
@@ -104,7 +107,13 @@ export const pauseMedia = (wc: WebContents) => run<boolean>(wc, control('m.pause
 export const skipMedia = (wc: WebContents, seconds: number) =>
   run<boolean>(wc, control(`m.currentTime = Math.max(0, Math.min(m.duration || Infinity, m.currentTime + (${Number(seconds) || 0})))`))
 
-export const selectedText = (wc: WebContents): Promise<string> => wc.executeJavaScriptInIsolatedWorld(PICK_WORLD, [{ code: 'getSelection().toString()' }])
+export const selectedText = (wc: WebContents): Promise<string> => {
+  if (wc.isDestroyed()) return Promise.resolve('')
+  return wc.executeJavaScriptInIsolatedWorld(PICK_WORLD, [{ code: 'getSelection().toString()' }]).then(
+    (r) => (typeof r === 'string' ? r : ''),
+    () => ''
+  )
+}
 
 export interface PageViewport {
   width: number
@@ -113,12 +122,20 @@ export interface PageViewport {
   y: number
 }
 
+const EMPTY_VIEWPORT: PageViewport = { width: 0, height: 0, x: 0, y: 0 }
+
 /** `x` and `y` are the scroll position. */
-export const viewportOf = (wc: WebContents): Promise<PageViewport> =>
-  wc.executeJavaScriptInIsolatedWorld(PICK_WORLD, [{ code: '({ width: innerWidth, height: innerHeight, x: scrollX, y: scrollY })' }])
+export const viewportOf = (wc: WebContents): Promise<PageViewport> => {
+  if (wc.isDestroyed()) return Promise.resolve({ ...EMPTY_VIEWPORT })
+  return wc.executeJavaScriptInIsolatedWorld(PICK_WORLD, [{ code: '({ width: innerWidth, height: innerHeight, x: scrollX, y: scrollY })' }]).then(
+    (r) => (r as PageViewport | null) ?? { ...EMPTY_VIEWPORT },
+    () => ({ ...EMPTY_VIEWPORT })
+  )
+}
 
 /** In the page's CSS pixels. Skips elements too small to be worth a capture or nearly as big as the page; `depth` steps out to ancestors. */
 export function elementBoxAt(wc: WebContents, x: number, y: number, depth: number): Promise<{ x: number; y: number; w: number; h: number } | null> {
+  if (wc.isDestroyed()) return Promise.resolve(null)
   const code = `(() => {
       const vw = innerWidth, vh = innerHeight
       const seen = []
@@ -133,13 +150,31 @@ export function elementBoxAt(wc: WebContents, x: number, y: number, depth: numbe
       }
       return seen[Math.min(${Math.max(0, Math.floor(Number(depth) || 0))}, seen.length - 1)] ?? null
     })()`
-  return wc.executeJavaScriptInIsolatedWorld(PICK_WORLD, [{ code }])
+  return wc.executeJavaScriptInIsolatedWorld(PICK_WORLD, [{ code }]).then(
+    (r) => (r ?? null) as { x: number; y: number; w: number; h: number } | null,
+    () => null
+  )
 }
 
 /** The page only draws what's near its viewport, so a crop of the document needs its scroll kept. */
 export function holdScrollAt(wc: WebContents, x: number, y: number): Promise<void> {
-  const to = `scrollTo(${Number(x)}, ${Number(y)})`
-  return wc.executeJavaScriptInIsolatedWorld(SCROLL_WORLD, [{ code: `${to}; addEventListener('scroll', () => ${to}, { passive: true })` }])
+  if (wc.isDestroyed()) return Promise.resolve()
+  const targetX = Number(x) || 0
+  const targetY = Number(y) || 0
+  const code = `(() => {
+    const state = globalThis.__yarcHoldScroll ?? (globalThis.__yarcHoldScroll = { x: ${targetX}, y: ${targetY}, listener: null })
+    state.x = ${targetX}
+    state.y = ${targetY}
+    if (!state.listener) {
+      state.listener = () => scrollTo(state.x, state.y)
+      addEventListener('scroll', state.listener, { passive: true })
+    }
+    scrollTo(state.x, state.y)
+  })()`
+  return wc.executeJavaScriptInIsolatedWorld(SCROLL_WORLD, [{ code }]).then(
+    () => undefined,
+    () => undefined
+  )
 }
 
 export interface ZapTarget {
@@ -211,7 +246,11 @@ const ZAP_TARGET = (x: number, y: number, depth: number): string => `(() => {
 })()`
 
 export function zapTargetAt(wc: WebContents, x: number, y: number, depth: number): Promise<ZapTarget | null> {
-  return wc.executeJavaScriptInIsolatedWorld(PICK_WORLD, [{ code: ZAP_TARGET(Number(x) || 0, Number(y) || 0, Math.max(0, Math.floor(Number(depth) || 0))) }])
+  if (wc.isDestroyed()) return Promise.resolve(null)
+  return wc.executeJavaScriptInIsolatedWorld(PICK_WORLD, [{ code: ZAP_TARGET(Number(x) || 0, Number(y) || 0, Math.max(0, Math.floor(Number(depth) || 0))) }]).then(
+    (r) => (r ?? null) as ZapTarget | null,
+    () => null
+  )
 }
 
 /** The practice page has no preload: this is the only thing YARC says to it, and only while it is the practice page. */

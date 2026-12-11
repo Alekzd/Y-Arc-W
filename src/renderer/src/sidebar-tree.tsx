@@ -27,6 +27,7 @@ export interface Ctx {
   dragging: boolean
   dragTab: TabItem | undefined
   dragCanvasId?: ID
+  dragWorkId?: ID
   selectedIds?: Set<ID>
   onToggleSelect?: (id: ID) => void
   onClearSelect?: () => void
@@ -57,6 +58,11 @@ export function findTab(state: AppState, space: Space, id: ID): TabItem | undefi
   return spaceItems(state, space).find((tab) => tab.id === id)
 }
 
+function favoriteDropSide(event: DragEvent<HTMLElement>): 'before' | 'after' {
+  const rect = event.currentTarget.getBoundingClientRect()
+  return event.clientX < rect.left + rect.width / 2 ? 'before' : 'after'
+}
+
 export function FavoriteTile({ item, index, ctx, onDrop }: { item: TabItem; index: number; ctx: Ctx; onDrop: OnDrop }) {
   const { state, space, hint, setHint } = ctx
   const active = space.activeItemId === item.id
@@ -72,12 +78,16 @@ export function FavoriteTile({ item, index, ctx, onDrop }: { item: TabItem; inde
       draggable
       onDragStart={(event) => startDrag(event, item.id)}
       onDragOver={(event) => {
+        if (ctx.dragWorkId) return
         event.preventDefault()
         event.stopPropagation()
-        const rect = event.currentTarget.getBoundingClientRect()
-        setHint({ id: item.id, pos: event.clientX < rect.left + rect.width / 2 ? 'before' : 'after' })
+        const next = favoriteDropSide(event)
+        if (dropPos !== next) setHint({ id: item.id, pos: next })
       }}
-      onDrop={(event) => onDrop(event, { section: 'favorites', index: dropPos === 'after' ? index + 1 : index })}
+      onDrop={(event) => {
+        if (ctx.dragWorkId) return
+        onDrop(event, { section: 'favorites', index: favoriteDropSide(event) === 'after' ? index + 1 : index })
+      }}
       onMouseDown={(event) => {
         if (event.button === 1) event.preventDefault()
       }}
@@ -158,6 +168,7 @@ function useRowDrop(ctx: Ctx, id: ID, middle: 'into' | 'split' | undefined) {
   const pos = hint && 'id' in hint && hint.id === id ? hint.pos : undefined
   const canSplit = middle === 'split' && !!ctx.dragTab && ctx.dragTab.id !== id
   const onDragOver = (event: DragEvent) => {
+    if (ctx.dragWorkId) return
     event.preventDefault()
     event.stopPropagation()
     const rect = event.currentTarget.getBoundingClientRect()
@@ -208,6 +219,7 @@ function SplitRow({
 }) {
   const { state, space, hint, setHint, dragTab } = ctx
   const items = ids.map((id) => findTab(state, space, id)).filter((item): item is TabItem => !!item)
+  if (!items.length) return null
   const key = ids[0]
   const rowHint = hint && 'id' in hint && hint.id === key ? hint : undefined
   const active = ids.includes(space.activeItemId ?? '')
@@ -219,6 +231,7 @@ function SplitRow({
     <div
       className={cx('row split-row', active && 'active', (reordering || splitting) && rowHint && DROP_CLASS[rowHint.pos])}
       onDragOver={(event) => {
+        if (ctx.dragWorkId) return
         event.preventDefault()
         event.stopPropagation()
         const rect = event.currentTarget.getBoundingClientRect()
@@ -295,7 +308,7 @@ function takeKeyboardFromPage(onLost: () => void): () => void {
   }
 }
 
-function RenameInput({ initial, onDone }: { initial: string; onDone: (value: string | undefined) => void }) {
+export function RenameInput({ initial, onDone }: { initial: string; onDone: (value: string | undefined) => void }) {
   const ref = useRef<HTMLInputElement>(null)
   const doneRef = useRef(false)
   useEffect(() => {

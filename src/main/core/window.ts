@@ -245,6 +245,8 @@ export class MainWindow {
     }
     if (params.phase === 'start') {
       const cursor = screen.getCursorScreenPoint()
+      let fallbackDx: number | undefined
+      let fallbackDy: number | undefined
       if (this.win.isMaximized()) {
         const beforeBounds = this.win.getContentBounds()
         const workArea = screen.getDisplayNearestPoint(cursor).workArea
@@ -257,6 +259,8 @@ export class MainWindow {
           clientY: params.clientY,
           right: params.right
         })
+        fallbackDx = dx
+        fallbackDy = dy
         const placed = clampBoundsToWorkArea(
           {
             x: Math.round(cursor.x - dx),
@@ -267,45 +271,26 @@ export class MainWindow {
           workArea
         )
         this.win.setBounds(placed)
-        if (startNativeWindowsDrag(this.win)) {
-          this.stopWindowDrag(false)
-          return
-        }
-        const actual = this.win.getBounds()
-        this.windowDrag = {
-          dx: cursor.x - actual.x,
-          dy: cursor.y - actual.y,
-          width: actual.width,
-          height: actual.height,
-          startCursorX: cursor.x,
-          startCursorY: cursor.y,
-          osCursorActive: false,
-          startBoundsX: actual.x,
-          startBoundsY: actual.y,
-          startClientX: typeof params.clientX === 'number' && Number.isFinite(params.clientX) ? params.clientX : dx,
-          startClientY: typeof params.clientY === 'number' && Number.isFinite(params.clientY) ? params.clientY : dy
-        }
-      } else {
-        if (startNativeWindowsDrag(this.win)) {
-          this.stopWindowDrag(false)
-          return
-        }
-        const bounds = this.win.getBounds()
-        const dx = cursor.x - bounds.x
-        const dy = cursor.y - bounds.y
-        this.windowDrag = {
-          dx,
-          dy,
-          width: bounds.width,
-          height: bounds.height,
-          startCursorX: cursor.x,
-          startCursorY: cursor.y,
-          osCursorActive: false,
-          startBoundsX: bounds.x,
-          startBoundsY: bounds.y,
-          startClientX: typeof params.clientX === 'number' && Number.isFinite(params.clientX) ? params.clientX : dx,
-          startClientY: typeof params.clientY === 'number' && Number.isFinite(params.clientY) ? params.clientY : dy
-        }
+      }
+      if (startNativeWindowsDrag(this.win)) {
+        this.stopWindowDrag(false)
+        return
+      }
+      const bounds = this.win.getBounds()
+      const dx = cursor.x - bounds.x
+      const dy = cursor.y - bounds.y
+      this.windowDrag = {
+        dx,
+        dy,
+        width: bounds.width,
+        height: bounds.height,
+        startCursorX: cursor.x,
+        startCursorY: cursor.y,
+        osCursorActive: false,
+        startBoundsX: bounds.x,
+        startBoundsY: bounds.y,
+        startClientX: typeof params.clientX === 'number' && Number.isFinite(params.clientX) ? params.clientX : (fallbackDx ?? dx),
+        startClientY: typeof params.clientY === 'number' && Number.isFinite(params.clientY) ? params.clientY : (fallbackDy ?? dy)
       }
       this.startWindowDragPolling()
       return
@@ -428,7 +413,10 @@ export class MainWindow {
     }
     this.shown = next
     if (this.overlayAttached) this.raiseOverlay()
-    else this.prompt?.raise()
+    else {
+      if (this.top) this.win.contentView.addChildView(this.top)
+      this.prompt?.raise()
+    }
     this.agentBar?.raise()
     this.listenForPointer()
   }
@@ -436,7 +424,10 @@ export class MainWindow {
   setTop(view: WebContentsView | undefined, rect?: Rectangle): void {
     if (this.top && this.top !== view) this.win.contentView.removeChildView(this.top)
     this.top = view
-    if (!view) return
+    if (!view) {
+      this.prunePointerStops()
+      return
+    }
     if (rect) view.setBounds(rect)
     this.win.contentView.addChildView(view)
     this.prompt?.raise()
@@ -452,10 +443,33 @@ export class MainWindow {
     this.listenForPointer()
   }
 
+  private prunePointerStops(active?: Set<WebContents>): void {
+    if (!this.pointerStops.size) return
+    if (!active) {
+      active = new Set<WebContents>()
+      if (!this.ui.isDestroyed()) active.add(this.ui)
+      const collect = (views: View[]): void => {
+        for (const view of views) {
+          if (view instanceof WebContentsView && !view.webContents.isDestroyed()) active!.add(view.webContents)
+          collect(view.children)
+        }
+      }
+      if (!this.win.isDestroyed()) collect(this.win.contentView.children)
+    }
+    for (const [wc, stop] of this.pointerStops) {
+      if (active.has(wc)) continue
+      stop()
+      this.pointerStops.delete(wc)
+    }
+  }
+
   private listenForPointer(): void {
-    if (!this.pointerWatch) return
+    if (!this.pointerWatch || this.win.isDestroyed()) return
+    const active = new Set<WebContents>()
     const listen = (wc: WebContents, origin: () => Point): void => {
-      if (this.pointerStops.has(wc) || wc.isDestroyed()) return
+      if (wc.isDestroyed()) return
+      active.add(wc)
+      if (this.pointerStops.has(wc)) return
       const onMouse = (_e: Electron.Event, m: Electron.MouseInputEvent): void => {
         if (m.type === 'mouseLeave') {
           if (this.win.isDestroyed()) return
@@ -503,12 +517,14 @@ export class MainWindow {
     }
     listen(this.ui, () => ({ x: 0, y: 0 }))
     walk(this.win.contentView.children, () => ({ x: 0, y: 0 }))
+    this.prunePointerStops(active)
   }
 
   detach(view: View): void {
     if (this.shown.includes(view)) {
       this.win.contentView.removeChildView(view)
       this.shown = this.shown.filter((v) => v !== view)
+      this.prunePointerStops()
     }
   }
 
@@ -530,6 +546,7 @@ export class MainWindow {
       if (this.overlayAttached) {
         this.win.contentView.removeChildView(this.overlay)
         this.overlayAttached = false
+        this.prunePointerStops()
       }
       return
     }
@@ -538,6 +555,21 @@ export class MainWindow {
     this.raiseOverlay()
     const keepFocus = mode.kind === 'sidebar' || mode.kind === 'notice' || mode.kind === 'peek' || mode.kind === 'split-drop' || mode.kind === 'tour'
     if (!keepFocus) this.overlay.webContents.focus()
+  }
+
+  updateOverlayBounds(mode: OverlayMode, rect: Rectangle | undefined): void {
+    this.overlayMode = mode
+    if (mode.kind === 'none' || !rect) {
+      if (this.overlayAttached) {
+        this.win.contentView.removeChildView(this.overlay)
+        this.overlayAttached = false
+        this.prunePointerStops()
+      }
+      return
+    }
+    this.overlay.setBounds(rect)
+    this.overlayAttached = true
+    this.raiseOverlay()
   }
 
   private raiseOverlay(): void {

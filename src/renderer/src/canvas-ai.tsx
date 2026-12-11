@@ -506,6 +506,15 @@ export function CanvasAiDrawer({
   const t3ProjectRef = useRef(t3ProjectId)
   t3ProjectRef.current = t3ProjectId
   const consumedInitialPromptRef = useRef<string | undefined>(undefined)
+  const copiedTimerRef = useRef<number | undefined>(undefined)
+  const pinnedTimerRef = useRef<number | undefined>(undefined)
+
+  useEffect(() => {
+    return () => {
+      if (copiedTimerRef.current !== undefined) window.clearTimeout(copiedTimerRef.current)
+      if (pinnedTimerRef.current !== undefined) window.clearTimeout(pinnedTimerRef.current)
+    }
+  }, [])
 
   const contextInfo = useMemo(() => extractBoardContext(items, selectedIds), [items, selectedIds])
   const enabledApiProviders = useMemo(() => providers.filter((p) => p.enabled), [providers])
@@ -797,7 +806,7 @@ export function CanvasAiDrawer({
 
   useEffect(() => {
     const clean = initialPrompt?.trim()
-    if (!open || !clean || !providersLoaded) return
+    if (!open || !clean || !providersLoaded || loading) return
     if (consumedInitialPromptRef.current === clean) return
     consumedInitialPromptRef.current = clean
     if (currentSourceReady) {
@@ -805,7 +814,7 @@ export function CanvasAiDrawer({
     } else {
       setInput(clean)
     }
-  }, [open, initialPrompt, providersLoaded, currentSourceReady, sendPrompt])
+  }, [open, initialPrompt, providersLoaded, loading, currentSourceReady, sendPrompt])
 
   if (!open) return null
 
@@ -819,12 +828,14 @@ export function CanvasAiDrawer({
   const handleCopy = (id: string, text: string) => {
     void navigator.clipboard?.writeText(text).catch(() => {})
     setCopiedId(id)
-    setTimeout(() => setCopiedId((cur) => (cur === id ? undefined : cur)), 1400)
+    if (copiedTimerRef.current !== undefined) window.clearTimeout(copiedTimerRef.current)
+    copiedTimerRef.current = window.setTimeout(() => setCopiedId((cur) => (cur === id ? undefined : cur)), 1400)
   }
 
   const handlePinFeedback = (id: string) => {
     setPinnedId(id)
-    setTimeout(() => setPinnedId((cur) => (cur === id ? undefined : cur)), 1400)
+    if (pinnedTimerRef.current !== undefined) window.clearTimeout(pinnedTimerRef.current)
+    pinnedTimerRef.current = window.setTimeout(() => setPinnedId((cur) => (cur === id ? undefined : cur)), 1400)
   }
 
   return (
@@ -833,6 +844,8 @@ export function CanvasAiDrawer({
         className="canvas-ai-drawer"
         aria-label="Canvas AI"
         onPointerDown={(event) => event.stopPropagation()}
+        onCopy={(event) => event.stopPropagation()}
+        onCut={(event) => event.stopPropagation()}
         onKeyDown={(event) => {
           if (event.key === 'Escape') {
             event.stopPropagation()

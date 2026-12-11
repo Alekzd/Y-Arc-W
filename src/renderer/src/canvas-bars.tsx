@@ -1,4 +1,4 @@
-import { Fragment, useLayoutEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { linkAddress, type ListKind } from '../../shared/canvas-notes'
 import { COLORS, TEXT_SIZES, type BoardItem, type Box, type TextItem } from '../../shared/canvas'
 import { cx } from './api'
@@ -90,11 +90,15 @@ export function StyleBar({
   })
 
   const colored = chosen.filter(hasColor)
+  const chosenTexts = chosen.filter((item) => item.kind === 'text')
+  const linkTarget = chosenTexts.length === 1 ? chosenTexts[0].id : undefined
+  useEffect(() => {
+    setLinkFor(undefined)
+    setTypedAddress('')
+  }, [linkTarget])
   if (!DRAWS_IN_COLOR.includes(tool) && !colored.length) return null
   const showFill = tool === 'rect' || tool === 'ellipse' || chosen.some(isShape)
   const showSizes = WRITES.includes(tool) || chosen.some((item) => item.kind === 'text')
-  const chosenTexts = chosen.filter((item) => item.kind === 'text')
-  const linkTarget = chosenTexts.length === 1 ? chosenTexts[0].id : undefined
   const askingForLink = linkTarget !== undefined && linkFor === linkTarget
   const typedAddressIsBad = typedAddress.trim() !== '' && !linkAddress(typedAddress)
   const closeLinkField = () => {
@@ -163,6 +167,7 @@ export function StyleBar({
               value={typedAddress}
               onChange={(event) => setTypedAddress(event.target.value)}
               onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing || event.keyCode === 229) return
                 if (event.key === 'Enter') addTypedLink()
                 if (event.key === 'Escape') closeLinkField()
                 event.stopPropagation()

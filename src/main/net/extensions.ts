@@ -180,8 +180,8 @@ export class Extensions {
     }
     refresh()
     const update = () => updateExtensions(rt.session).catch((err: unknown) => console.warn('[extensions] update failed', err))
-    setTimeout(update, 60_000)
-    setInterval(update, UPDATE_EVERY)
+    setTimeout(update, 60_000).unref()
+    setInterval(update, UPDATE_EVERY).unref()
   }
 
   async remove(profileId: ID, extensionId: string): Promise<void> {
@@ -220,7 +220,7 @@ export class Extensions {
     const ext = this.byProfile.get(tab.profileId)?.library
     if (!ext) return
     ext.removeTab(tab.wc)
-    ext.addTab(tab.wc, win)
+    this.addTab(tab, win)
   }
 
   contextMenuItems(tab: LiveTab, params: ContextMenuParams): MenuItem[] {

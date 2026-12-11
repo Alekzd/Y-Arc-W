@@ -9,7 +9,8 @@ import {
   type PostBody,
   type Result,
   type Session,
-  type WebContents
+  type WebContents,
+  type WebFrameMain
 } from 'electron'
 import { PAGE_IPC } from '../../shared/ipc'
 import type { ID, LiveInfo } from '../../shared/types'
@@ -153,6 +154,7 @@ export class LiveTab {
 
   favicon?: string
   private latestFaviconRequest = 0
+  private faviconAbort?: AbortController
   barColor?: string
   /** Set once the tab has been in a split, so later loads read the bar color again. */
   private sampledFor?: string
@@ -186,6 +188,8 @@ export class LiveTab {
   }
 
   destroy(): void {
+    this.faviconAbort?.abort()
+    this.faviconAbort = undefined
     if (!this.wc.isDestroyed()) this.wc.close()
   }
 
@@ -194,19 +198,22 @@ export class LiveTab {
     wc.on('dom-ready', () => void wc.insertCSS(IGNORE_APP_REGIONS, { cssOrigin: 'user' }).catch(() => {}))
     wc.on('page-title-updated', (_e, title) => this.host.onTabChanged(this, { title }))
     wc.on('page-favicon-updated', (_e, icons) => {
+      this.faviconAbort?.abort()
+      const controller = new AbortController()
+      this.faviconAbort = controller
       const asked = ++this.latestFaviconRequest
       const candidates = icons.slice(0, 4)
       void (async () => {
         let favicon: string | undefined
         for (const candidate of candidates) {
-          if (asked !== this.latestFaviconRequest || wc.isDestroyed()) return
-          const data = await faviconData(this.session, candidate)
+          if (asked !== this.latestFaviconRequest || wc.isDestroyed() || controller.signal.aborted) return
+          const data = await faviconData(this.session, candidate, controller.signal)
           if (data) {
             favicon = data
             break
           }
         }
-        if (asked !== this.latestFaviconRequest || wc.isDestroyed()) return
+        if (asked !== this.latestFaviconRequest || wc.isDestroyed() || controller.signal.aborted) return
         this.favicon = favicon
         this.host.onTabChanged(this, { favicon })
       })()
@@ -239,7 +246,11 @@ export class LiveTab {
       this.fullscreen = false
       this.host.onTabFullscreen(this, false)
     })
-    wc.once('destroyed', () => this.host.onTabDestroyed(this))
+    wc.once('destroyed', () => {
+      this.faviconAbort?.abort()
+      this.faviconAbort = undefined
+      this.host.onTabDestroyed(this)
+    })
     wc.on('render-process-gone', (_e, details) => {
       if (details.reason === 'clean-exit') return
       console.warn('[tab] renderer gone', details.reason)
@@ -249,7 +260,7 @@ export class LiveTab {
     wc.on('input-event', (_e, input) => {
       if (input.type === 'mouseDown') this.host.onPageMouseDown?.(this)
       if (input.type === 'mouseUp') this.lastClick = Date.now()
-      if (input.type === 'mouseDown' || input.type === 'mouseUp' || input.type === 'keyDown' || input.type === 'rawKeyDown' || input.type === 'touchEnd') this.lastActivation = Date.now()
+      if (isActivationInput(input)) this.lastActivation = Date.now()
       if (
         (input.type === 'mouseDown' || input.type === 'mouseUp' || input.type === 'keyDown' || input.type === 'rawKeyDown') &&
         Array.isArray((input as { modifiers?: string[] }).modifiers) &&
@@ -258,7 +269,8 @@ export class LiveTab {
         this.lastShiftInputAt = Date.now()
       }
     })
-    wc.ipc.on(PAGE_IPC.peekLink, (_event, rawUrl: unknown) => {
+    wc.ipc.on(PAGE_IPC.peekLink, (event, rawUrl: unknown) => {
+      if (this.destroyed || !event.senderFrame || event.senderFrame.isDestroyed() || event.senderFrame.top !== wc.mainFrame) return
       if (typeof rawUrl !== 'string' || rawUrl.length > 8192) return
       let parsed: URL
       try {
@@ -272,15 +284,15 @@ export class LiveTab {
     wc.on('will-navigate', (e, url) => {
       if (!WEB_SCHEMES.test(url)) {
         e.preventDefault()
-        void openExternalLink(wc, url, this.userActivated)
+        void openExternalLink(wc, url, this.userActivated, frameUrl(e.initiator) ?? frameUrl(e.frame))
         return
       }
       const clicked = Date.now() - this.lastClick < LINK_CLICK_MS
       if (clicked && this.host.interceptLink?.(this, url)) e.preventDefault()
     })
-    wc.setWindowOpenHandler(({ url, disposition, features, postBody }) => {
+    wc.setWindowOpenHandler(({ url, disposition, features, postBody, referrer }) => {
       if (!WEB_SCHEMES.test(url)) {
-        void openExternalLink(wc, url, this.userActivated)
+        void openExternalLink(wc, url, this.userActivated, referrer?.url || undefined)
         return { action: 'deny' }
       }
       if (!this.userActivated) {
@@ -327,11 +339,26 @@ export function popupTitle(url: string): string {
   return url.length > 80 ? `${url.slice(0, 80)}…` : url
 }
 
+function isActivationInput(input: { type: string }): boolean {
+  return input.type === 'mouseDown' || input.type === 'mouseUp' || input.type === 'keyDown' || input.type === 'rawKeyDown' || input.type === 'touchEnd'
+}
+
+function frameUrl(frame: WebFrameMain | null | undefined): string | undefined {
+  if (!frame || frame.isDestroyed()) return undefined
+  return frame.url || undefined
+}
+
 function wirePopup(win: BrowserWindow, session: Session): void {
   const wc = win.webContents
+  let lastActivation = 0
+  let lastUnrequestedPopup = 0
+  const userActivated = () => Date.now() - lastActivation < USER_ACTIVATION_MS
   const show = () => {
     if (!win.isDestroyed()) win.setTitle(popupTitle(wc.getURL()))
   }
+  wc.on('input-event', (_e, input) => {
+    if (isActivationInput(input)) lastActivation = Date.now()
+  })
   wc.on('page-title-updated', (e) => {
     e.preventDefault()
     show()
@@ -341,13 +368,19 @@ function wirePopup(win: BrowserWindow, session: Session): void {
   wc.on('will-navigate', (e, url) => {
     if (WEB_SCHEMES.test(url)) return
     e.preventDefault()
-    void openExternalLink(wc, url)
+    void openExternalLink(wc, url, userActivated(), frameUrl(e.initiator) ?? frameUrl(e.frame))
   })
   wc.on('dom-ready', () => void wc.insertCSS(IGNORE_APP_REGIONS, { cssOrigin: 'user' }).catch(() => {}))
-  wc.setWindowOpenHandler(({ url }) => {
-    if (WEB_SCHEMES.test(url)) return { action: 'allow', overrideBrowserWindowOptions: popupOptions(session) }
-    void openExternalLink(wc, url)
-    return { action: 'deny' }
+  wc.setWindowOpenHandler(({ url, referrer }) => {
+    if (!WEB_SCHEMES.test(url)) {
+      void openExternalLink(wc, url, userActivated(), referrer?.url || undefined)
+      return { action: 'deny' }
+    }
+    if (!userActivated()) {
+      if (Date.now() - lastUnrequestedPopup < UNREQUESTED_POPUP_MS) return { action: 'deny' }
+      lastUnrequestedPopup = Date.now()
+    }
+    return { action: 'allow', overrideBrowserWindowOptions: popupOptions(session) }
   })
   wc.on('did-create-window', (child) => wirePopup(child, session))
   show()
@@ -375,7 +408,17 @@ function isBlockedMetadataHost(rawUrl: string): boolean {
 
 function isLoopbackHost(rawUrl: string): boolean {
   const host = normalizedHost(rawUrl)
-  return host === 'localhost' || host.endsWith('.localhost') || host === '127.0.0.1' || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host) || host === '::1' || host === '0:0:0:0:0:0:0:1'
+  return (
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host === '127.0.0.1' ||
+    /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host) ||
+    host === '0.0.0.0' ||
+    host === '::' ||
+    host === '::1' ||
+    host === '0:0:0:0:0:0:0:1' ||
+    /^::ffff:(?:7f[0-9a-f]{2}:[0-9a-f]{1,4}|0:0|127\.)/.test(host)
+  )
 }
 
 async function readFaviconBody(res: Response, maxBytes: number): Promise<Buffer | undefined> {

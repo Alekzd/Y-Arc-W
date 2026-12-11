@@ -61,7 +61,8 @@ function FloatingTopToolbarLayer({ state, inert }: { state: AppState; inert?: bo
         onMouseEnter={() => dispatch({ type: 'command', id: 'topToolbarReveal', keepOverlay: true })}
         onFocus={() => dispatch({ type: 'command', id: 'topToolbarPin', keepOverlay: true })}
         onBlur={(event) => {
-          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+          const related = event.relatedTarget as Node | null
+          if (!inert && !event.currentTarget.contains(related) && !(related instanceof Element && related.closest('.popover, .panel.command'))) {
             dispatch({ type: 'command', id: 'topToolbarUnpin', keepOverlay: true })
           }
         }}
@@ -366,6 +367,7 @@ function FindBar({ openTick }: { openTick: number }) {
   const [count, setCount] = useState<{ active: number; matches: number }>()
   const input = useRef<HTMLInputElement>(null)
   const queryRef = useRef('')
+  const composing = useRef(false)
   queryRef.current = query
 
   useEffect(() => {
@@ -391,13 +393,26 @@ function FindBar({ openTick }: { openTick: number }) {
         value={query}
         placeholder="Find in page"
         spellCheck={false}
+        onCompositionStart={() => {
+          composing.current = true
+        }}
+        onCompositionEnd={(event) => {
+          composing.current = false
+          const value = event.currentTarget.value
+          setQuery(value)
+          if (!value) setCount(undefined)
+          dispatch({ type: 'find', query: value })
+        }}
         onChange={(event) => {
-          setQuery(event.target.value)
-          if (!event.target.value) setCount(undefined)
-          dispatch({ type: 'find', query: event.target.value })
+          const value = event.target.value
+          setQuery(value)
+          if (!value) setCount(undefined)
+          if (!composing.current && !(event.nativeEvent as InputEvent).isComposing) {
+            dispatch({ type: 'find', query: value })
+          }
         }}
         onKeyDown={(event) => {
-          if (event.nativeEvent.isComposing || event.keyCode === 229) return
+          if (event.nativeEvent.isComposing || event.keyCode === 229 || composing.current) return
           if (event.key === 'Enter') {
             event.preventDefault()
             if (query) dispatch({ type: 'find', query, forward: !event.shiftKey, findNext: true })
@@ -423,17 +438,19 @@ function FindBar({ openTick }: { openTick: number }) {
 }
 
 function Switcher({ state, order, index }: { state: AppState; order: string[]; index: number }) {
-  const visible = order.slice(0, 8)
+  const items = order
+    .slice(0, 8)
+    .map((id) => ({ id, item: findItem(state, id)?.item }))
+    .filter((entry): entry is { id: string; item: NonNullable<ReturnType<typeof findItem>>['item'] } => !!entry.item)
+  const selectedPosition = items.length > 0 ? index % items.length : -1
   return (
     <>
       <div className="scrim" style={{ background: 'transparent' }} />
       <div className="panel switcher">
-        {visible.map((id, position) => {
-          const item = findItem(state, id)?.item
-          if (!item) return null
+        {items.map(({ id, item }, position) => {
           const live = state.live[id]
           return (
-            <div key={id} className={cx('switch-card', position === index % visible.length && 'sel')}>
+            <div key={id} className={cx('switch-card', position === selectedPosition && 'sel')}>
               <Favicon url={item.url} favicon={live?.favicon ?? item.favicon} />
               <span className="t">{tabTitle(item, live?.title)}</span>
             </div>

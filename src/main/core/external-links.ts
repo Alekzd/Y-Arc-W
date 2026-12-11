@@ -1,8 +1,8 @@
-import { BrowserWindow, dialog, shell, type WebContents } from 'electron'
+import { BrowserWindow, dialog, shell, type Session, type WebContents } from 'electron'
 import { execFile } from 'node:child_process'
 import { externalLinkInfo } from './external-link-info'
 
-const alwaysAllowed = new Set<string>()
+const alwaysAllowed = new WeakMap<Session, Set<string>>()
 /** A page can't stack dialogs by launching links in a loop. */
 const asking = new Set<number>()
 const cancelledAt = new Map<string, number>()
@@ -23,12 +23,15 @@ export function openForEditing(file: string): Promise<OpenedForEditing> {
   return new Promise((resolve) => execFile('open', ['-t', file], (failed) => resolve({ shownInFolder: false, problem: failed?.message ?? '' })))
 }
 
-export async function openExternalLink(from: WebContents, url: string, userActivated = false): Promise<void> {
-  const info = externalLinkInfo(url, from.isDestroyed() ? '' : from.getURL())
+export async function openExternalLink(from: WebContents, url: string, userActivated = false, initiatorUrl?: string): Promise<void> {
+  const sourceUrl = initiatorUrl || (from.isDestroyed() ? '' : from.getURL())
+  const info = externalLinkInfo(url, sourceUrl)
   if (info.blocked) return console.warn('[external] refused', info.scheme)
+  if (from.isDestroyed()) return
+  const session = from.session
   const key = `${info.origin}|${info.scheme}`
-  if (!alwaysAllowed.has(key)) {
-    if (from.isDestroyed() || asking.has(from.id)) return
+  if (!alwaysAllowed.get(session)?.has(key)) {
+    if (asking.has(from.id)) return
     if (!userActivated && Date.now() - (cancelledAt.get(key) ?? 0) < CANCEL_QUIET_MS) return
     const win = BrowserWindow.fromWebContents(from) ?? BrowserWindow.getFocusedWindow()
     const options = {
@@ -56,7 +59,14 @@ export async function openExternalLink(from: WebContents, url: string, userActiv
       cancelledAt.set(key, Date.now())
       return
     }
-    if (checkboxChecked) alwaysAllowed.add(key)
+    if (checkboxChecked && info.origin) {
+      let allowed = alwaysAllowed.get(session)
+      if (!allowed) {
+        allowed = new Set<string>()
+        alwaysAllowed.set(session, allowed)
+      }
+      allowed.add(key)
+    }
   }
   await shell.openExternal(url).catch((err: unknown) => console.warn('[external] no app for', info.scheme, err))
 }

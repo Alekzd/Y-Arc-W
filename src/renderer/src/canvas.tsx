@@ -35,7 +35,7 @@ type Gesture =
 const AI_PROMPT_MARKERS = new Set(['yarc://ai-prompt', 'arc://ai-prompt'])
 
 function isInsideUiChrome(target: EventTarget | null): boolean {
-  return target instanceof Element && !!target.closest('.canvas-ai-drawer, .canvas-find, .toolbar, .style-bar, .board-menu, [role="dialog"]')
+  return target instanceof Element && !!target.closest('.canvas-ai-drawer, .canvas-find, .menu, [role="dialog"]')
 }
 
 function encodeUtf8Base64(text: string): string {
@@ -476,6 +476,22 @@ function BoardView({ loaded }: { loaded: CanvasLoad }) {
     change([...itemsRef.current, item])
   }
 
+  const onPointerCancel = () => {
+    const gesture = gestureRef.current
+    gestureRef.current = undefined
+    if (!gesture) return
+    if (gesture.kind === 'pan') return setPanning(spaceDown.current)
+    if (gesture.kind === 'move') return setGuides([])
+    if (gesture.kind === 'resize') return setItems(gesture.before)
+    if (gesture.kind === 'marquee' || gesture.kind === 'textbox') return setMarquee(undefined)
+    if (gesture.kind === 'create') {
+      setItems(gesture.before)
+      setSelected([])
+      return
+    }
+    if (gesture.kind === 'draw') setDraft(undefined)
+  }
+
   // Chromium reports a trackpad pinch as a wheel event with ctrlKey.
   useEffect(() => {
     const boardElement = boardRef.current
@@ -500,7 +516,7 @@ function BoardView({ loaded }: { loaded: CanvasLoad }) {
       event.preventDefault()
       action()
     }
-    if (event.key === ' ') {
+    if (event.key === ' ' && !commandHeld && !event.altKey && !event.shiftKey) {
       spaceDown.current = true
       return run(() => setPanning(true))
     }
@@ -587,7 +603,7 @@ function BoardView({ loaded }: { loaded: CanvasLoad }) {
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
-        onPointerCancel={onPointerUp}
+        onPointerCancel={onPointerCancel}
         onContextMenu={(event) => {
           event.preventDefault()
           const hit = (event.target as Element).closest('[data-id]')?.getAttribute('data-id')

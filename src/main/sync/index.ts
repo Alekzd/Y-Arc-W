@@ -154,10 +154,10 @@ export class HistorySync {
   }
 
   setUpServer(url: string, username: string, password: string): Promise<void> {
-    const before = this.status
-    const current = this.location
-    const again = before.state === 'locked' && current?.kind === 'server' && current.url === url && current.username === username
     return this.serial(async () => {
+      const before = this.status
+      const current = this.location
+      const again = before.state === 'locked' && current?.kind === 'server' && current.url === url && current.username === username
       try {
         const store = new WebDavStore({ url, username, password })
         const location: RemoteLocation = { kind: 'server', url: store.folderUrl, username }
@@ -233,14 +233,14 @@ export class HistorySync {
   }
 
   connect(password: string, create = false): Promise<void> {
-    const before = this.status
-    if (before.state !== 'setup' && before.state !== 'locked') return Promise.resolve()
-    const location = before.location
-    if (location.kind === 'nearby') return this.connectNearby(password, create)
-    const existing = before.state === 'locked' || before.existing
-    const startOver = create && before.state === 'setup' && before.existing
-    const root = this.rootOf(location)
     return this.serial(async () => {
+      const before = this.status
+      if (before.state !== 'setup' && before.state !== 'locked') return
+      const location = before.location
+      if (location.kind === 'nearby') return this.connectNearby(before, password, create)
+      const existing = before.state === 'locked' || before.existing
+      const startOver = create && before.state === 'setup' && before.existing
+      const root = this.rootOf(location)
       const message = startOver ? 'Starting a new sync…' : existing ? 'Checking the password…' : 'Setting up sync…'
       this.setStatus({ state: 'working', location, message })
       try {
@@ -272,72 +272,73 @@ export class HistorySync {
     removeSyncFiles(root)
   }
 
-  private connectNearby(password: string, create: boolean): Promise<void> {
-    const before = this.status
+  private async connectNearby(
+    before: Extract<HistorySyncStatus, { state: 'setup' | 'locked' }>,
+    password: string,
+    create: boolean
+  ): Promise<void> {
     const location: SyncLocation = { kind: 'nearby' }
     const root = this.nearbyDir
     const fail = (error: string, searched = false) =>
       this.setStatus(before.state === 'locked' ? { ...before, error } : { state: 'setup', location, existing: false, searched, error })
     if (password === '') {
       fail('Nearby sync needs a password: without one, anyone on your network could join it.')
-      return Promise.resolve()
+      return
     }
-    return this.serial(async () => {
-      this.setStatus({ state: 'working', location, message: create ? 'Starting a new sync…' : 'Looking for a computer with this password on your network…' })
-      try {
-        mkdirSync(root, { recursive: true })
-        const pairing = await derivePairingKey(password)
-        const found = { otherSync: false }
-        const startNearby = () => this.startNearby([pairing], () => (found.otherSync = true))
-        await startNearby()
-        const deadline = Date.now() + (create ? 0 : NEARBY_SEARCH)
-        let tried: string | undefined
-        let unlocked: { header: SyncHeader; master: Buffer; keyring: Keyring } | undefined
-        for (;;) {
-          const header = await readHeader(root).catch(() => undefined)
-          if (header && header.check !== tried) {
-            tried = header.check
-            try {
-              unlocked = { header, ...(await unlockHeader(header, password)) }
-              break
-            } catch (error) {
-              if (!(error instanceof SyncCryptoError && error.code === 'wrong-password')) throw error
-            }
+    this.setStatus({ state: 'working', location, message: create ? 'Starting a new sync…' : 'Looking for a computer with this password on your network…' })
+    try {
+      mkdirSync(root, { recursive: true })
+      const pairing = await derivePairingKey(password)
+      const found = { otherSync: false }
+      const startNearby = () => this.startNearby([pairing], () => (found.otherSync = true))
+      await startNearby()
+      const deadline = Date.now() + (create ? 0 : NEARBY_SEARCH)
+      let tried: string | undefined
+      let unlocked: { header: SyncHeader; master: Buffer; keyring: Keyring } | undefined
+      for (;;) {
+        const header = await readHeader(root).catch(() => undefined)
+        if (header && header.check !== tried) {
+          tried = header.check
+          try {
+            unlocked = { header, ...(await unlockHeader(header, password)) }
+            break
+          } catch (error) {
+            if (!(error instanceof SyncCryptoError && error.code === 'wrong-password')) throw error
           }
-          if (found.otherSync && before.state === 'setup') {
-            found.otherSync = false
-            tried = undefined
-            this.emptyNearbyCopy()
-            await startNearby()
-          }
-          if (Date.now() >= deadline) break
-          await new Promise((resolve) => setTimeout(resolve, 1_000))
         }
-        if (!unlocked) {
-          const leftover = await readHeader(root).catch(() => undefined)
-          const wrongPassword = !!leftover && before.state === 'locked'
-          if (!create || wrongPassword) {
-            this.stopNearby()
-            return fail(
-              wrongPassword
-                ? 'Wrong password. Nothing was synced.'
-                : 'No computer with this password found on your network. Open YARC on your other computer with nearby sync on, or start a new sync here.',
-              !wrongPassword
-            )
-          }
-          if (leftover) {
-            this.emptyNearbyCopy()
-            await startNearby()
-          }
-          unlocked = await createHeader(password)
-          writeHeader(root, unlocked.header)
+        if (found.otherSync && before.state === 'setup') {
+          found.otherSync = false
+          tried = undefined
+          this.emptyNearbyCopy()
+          await startNearby()
         }
-        await this.begin(unlocked.header, unlocked.master, unlocked.keyring, password, [pairing])
-      } catch (error) {
-        this.stopNearby()
-        fail((error as Error).message)
+        if (Date.now() >= deadline) break
+        await new Promise((resolve) => setTimeout(resolve, 1_000))
       }
-    }).then(() => this.passSoon())
+      if (!unlocked) {
+        const leftover = await readHeader(root).catch(() => undefined)
+        const wrongPassword = !!leftover && before.state === 'locked'
+        if (!create || wrongPassword) {
+          this.stopNearby()
+          return fail(
+            wrongPassword
+              ? 'Wrong password. Nothing was synced.'
+              : 'No computer with this password found on your network. Open YARC on your other computer with nearby sync on, or start a new sync here.',
+            !wrongPassword
+          )
+        }
+        if (leftover) {
+          this.emptyNearbyCopy()
+          await startNearby()
+        }
+        unlocked = await createHeader(password)
+        writeHeader(root, unlocked.header)
+      }
+      await this.begin(unlocked.header, unlocked.master, unlocked.keyring, password, [pairing])
+    } catch (error) {
+      this.stopNearby()
+      fail((error as Error).message)
+    }
   }
 
   private async begin(header: SyncHeader, master: Buffer, keyring: Keyring, password: string, pairing?: Buffer[]): Promise<void> {
@@ -432,7 +433,9 @@ export class HistorySync {
       this.schedule.stop()
       for (const profile of this.host.profileList) {
         try {
-          this.host.history(profile.id).unlink()
+          const history = this.host.history(profile.id)
+          history.onChange = undefined
+          history.unlink()
         } catch {}
       }
       this.engine = undefined

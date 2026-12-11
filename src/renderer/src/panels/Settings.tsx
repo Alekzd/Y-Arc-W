@@ -53,7 +53,7 @@ export function Settings({ state, section: initial = 'general', close }: { state
   useEffect(() => {
     setSection(initial)
   }, [initial])
-  const current = SECTIONS.find((entry) => entry.id === section)!
+  const current = SECTIONS.find((entry) => entry.id === section) ?? SECTIONS[0]
   const onNavKey = (event: KeyboardEvent) => {
     if (event.nativeEvent.isComposing || event.keyCode === 229) return
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
@@ -110,6 +110,9 @@ function General({ state }: { state: AppState }) {
   const settings = state.settings
   // Local value so the slider stays smooth while main catches up.
   const [width, setWidth] = useState(settings.sidebarWidth)
+  useEffect(() => {
+    setWidth(settings.sidebarWidth)
+  }, [settings.sidebarWidth])
   const space = activeSpace(state)
   const spaceProfile = state.profiles.find((profile) => profile.id === space.profileId)
   const pct = ((width - SIDEBAR_WIDTH.min) / (SIDEBAR_WIDTH.max - SIDEBAR_WIDTH.min)) * 100
@@ -288,12 +291,25 @@ function ChromeModsGroup({ state }: { state: AppState }) {
   const syncedKey = syncedMods.join(',')
   const [localMods, setLocalMods] = useState<ChromeModId[]>(syncedMods)
   const localModsRef = useRef<ChromeModId[]>(syncedMods)
+  const syncedModsRef = useRef<ChromeModId[]>(syncedMods)
+  syncedModsRef.current = syncedMods
   const pendingKeyRef = useRef<string | undefined>(undefined)
+  const pendingTimerRef = useRef<number | undefined>(undefined)
+
+  useEffect(() => {
+    return () => {
+      if (pendingTimerRef.current !== undefined) window.clearTimeout(pendingTimerRef.current)
+    }
+  }, [])
 
   useEffect(() => {
     if (pendingKeyRef.current !== undefined) {
       if (syncedKey !== pendingKeyRef.current) return
       pendingKeyRef.current = undefined
+      if (pendingTimerRef.current !== undefined) {
+        window.clearTimeout(pendingTimerRef.current)
+        pendingTimerRef.current = undefined
+      }
     }
     localModsRef.current = syncedMods
     setLocalMods(syncedMods)
@@ -305,6 +321,13 @@ function ChromeModsGroup({ state }: { state: AppState }) {
     const next = on ? [...new Set([...current, mod])] : current.filter((id) => id !== mod)
     localModsRef.current = next
     pendingKeyRef.current = next.join(',')
+    if (pendingTimerRef.current !== undefined) window.clearTimeout(pendingTimerRef.current)
+    pendingTimerRef.current = window.setTimeout(() => {
+      pendingTimerRef.current = undefined
+      pendingKeyRef.current = undefined
+      localModsRef.current = syncedModsRef.current
+      setLocalMods(syncedModsRef.current)
+    }, 600)
     setLocalMods(next)
     patch({ enabledChromeMods: next })
   }
@@ -581,11 +604,15 @@ function TrafficControl({ state }: { state: AppState }) {
   const routes = state.settings.linkRoutes
   const [match, setMatch] = useState('')
   const [spaceId, setSpaceId] = useState(activeSpace(state).id)
+  const resolvedSpaceId = state.spaces.some((space) => space.id === spaceId) ? spaceId : activeSpace(state).id
+  useEffect(() => {
+    if (!state.spaces.some((space) => space.id === spaceId)) setSpaceId(activeSpace(state).id)
+  }, [state, spaceId])
   const [testUrl, setTestUrl] = useState('')
   const site = cleanMatch(match)
   const add = () => {
     if (!site) return
-    patch({ linkRoutes: [...routes.filter((route) => route.match !== site), { match: site, spaceId }] })
+    patch({ linkRoutes: [...routes.filter((route) => route.match !== site), { match: site, spaceId: resolvedSpaceId }] })
     setMatch('')
   }
   const spaceSelect = (label: string, value: string, onChange: (id: string) => void) => (
@@ -645,7 +672,7 @@ function TrafficControl({ state }: { state: AppState }) {
             }}
           />
           <div className="set-control">
-            {spaceSelect('Space for the new rule', spaceId, setSpaceId)}
+            {spaceSelect('Space for the new rule', resolvedSpaceId, setSpaceId)}
             <button className="btn primary" disabled={!site} onClick={add}>
               Add
             </button>
@@ -886,6 +913,9 @@ const PROFILE_ARCHIVE_OPTIONS: { value: string; label: string }[] = [
 
 function ProfileRow({ profile, state }: { profile: Profile; state: AppState }) {
   const [draft, setDraft] = useState(profile.name)
+  useEffect(() => {
+    setDraft(profile.name)
+  }, [profile.name])
   const spaces = state.spaces.filter((space) => space.profileId === profile.id)
   const archiveValue = profile.archiveAfterHours === undefined ? '' : String(profile.archiveAfterHours)
   const commit = () => {

@@ -541,7 +541,7 @@ export class CliRunner {
       writeFileSync(tempMcpFile, JSON.stringify(mcpConfig, null, 2), { encoding: 'utf8', mode: 0o600 })
     }
 
-    const home = homedir()
+    const home = this.resolveHomeDir()
     const templateVars: Record<string, string> = {
       prompt,
       mcpUrl: preset.mcpInjection === 'none' ? '' : input.mcpUrl,
@@ -555,7 +555,7 @@ export class CliRunner {
 
     const command = expandHomePrefix(renderCliTemplate(preset.command, templateVars), home)
     const args = preset.argsTemplate.map((arg) => expandHomePrefix(renderCliTemplate(arg, templateVars), home))
-    const env: NodeJS.ProcessEnv = { ...process.env }
+    const env: NodeJS.ProcessEnv = { ...this.resolveEnv() }
     if (preset.env) {
       for (const [key, val] of Object.entries(preset.env)) {
         if (preset.mcpInjection === 'none' && (val.includes('{{mcpUrl}}') || val.includes('{{mcpToken}}'))) {
@@ -579,13 +579,14 @@ export class CliRunner {
 
     let child: ChildProcess
     try {
+      const platform = this.resolvePlatform()
       const resolved =
-        process.platform === 'win32' ? resolveWindowsCommand(command, args, env, input.cwd) : { command, args }
+        platform === 'win32' ? resolveWindowsCommand(command, args, env, input.cwd) : { command, args }
       child = spawn(resolved.command, resolved.args, {
         cwd: input.cwd,
         env,
         shell: false,
-        detached: process.platform !== 'win32',
+        detached: platform !== 'win32',
         windowsHide: true,
         stdio: ['ignore', 'pipe', 'pipe']
       })
@@ -676,18 +677,19 @@ export class CliRunner {
     if (!entry || entry.settled) return false
     entry.stopRequested = true
     this.killProcessTree(entry.child)
+    this.finalizeEntry(entry, 'stopped', null)
     return true
   }
 
   stopAll(opts?: { sync?: boolean }): void {
     const sync = opts?.sync === true
-    for (const entry of this.active.values()) {
+    for (const entry of [...this.active.values()]) {
       if (entry.settled) continue
       entry.stopRequested = true
       this.killProcessTree(entry.child, sync)
-      this.removeTempFile(entry.tempMcpFile)
-      entry.tempMcpFile = undefined
+      this.finalizeEntry(entry, 'stopped', null)
     }
+    this.active.clear()
   }
 
   getRun(canvasId: ID): CliRunInfo | null {

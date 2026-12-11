@@ -254,11 +254,12 @@ export function draftToChromeTheme(draft: ThemePickerDraft): SpaceChromeTheme {
   const cos = Math.cos(rad)
   const sin = Math.sin(rad)
 
+  const fallbackColor = dots[0]?.color ?? DEFAULT_FALLBACK_COLOR
   const gradient =
-    dots.length === 1
+    dots.length <= 1
       ? {
           kind: 'solid' as const,
-          stops: [{ color: dots[0].color, pos: 0 }]
+          stops: [{ color: fallbackColor, pos: 0 }]
         }
       : {
           kind: (draft.gradientKind === 'solid' ? 'linear' : draft.gradientKind) as ChromeGradientKind,
@@ -279,7 +280,7 @@ export function draftToChromeTheme(draft: ThemePickerDraft): SpaceChromeTheme {
     lightness,
     glassOpacity,
     backdrop,
-    resolvedFallback: dots[0].color,
+    resolvedFallback: fallbackColor,
     picker: {
       dots: dots.map((dot) => ({ x: dot.x, y: dot.y }))
     }

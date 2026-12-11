@@ -70,12 +70,22 @@ async function fileResponse(file: string): Promise<Response> {
   }
 }
 
+function decodePathname(raw: string): string | undefined {
+  try {
+    return decodeURIComponent(raw)
+  } catch {
+    return undefined
+  }
+}
+
 /** In the default session, the one UI views use; tabs' profile sessions don't have it. */
 export function serveUi(): void {
   const root = rendererRoot()
   protocol.handle(SCHEME, async (req) => {
     const url = new URL(req.url)
-    const file = normalize(join(root, decodeURIComponent(url.pathname)))
+    const pathname = decodePathname(url.pathname)
+    if (pathname === undefined) return notFound()
+    const file = normalize(join(root, pathname))
     if (url.host !== 'ui' || !file.startsWith(root + sep)) return notFound()
     return fileResponse(file)
   })
@@ -89,7 +99,9 @@ export function servePractice(ses: Session): void {
     const url = new URL(req.url)
     if (url.host !== 'practice') return notFound()
     if (url.pathname === '/') return fileResponse(join(root, 'practice.html'))
-    const file = normalize(join(root, decodeURIComponent(url.pathname)))
+    const pathname = decodePathname(url.pathname)
+    if (pathname === undefined) return notFound()
+    const file = normalize(join(root, pathname))
     return file.startsWith(assets) ? fileResponse(file) : notFound()
   })
 }

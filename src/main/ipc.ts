@@ -44,7 +44,6 @@ function withFavicons(browser: Browser, visits: RecentVisit[]): HistoryRow[] {
 
 type Sent = { sender: WebContents }
 
-const THEME_PACKS_GET_CHANNEL = 'arc:theme-packs-get'
 const CANVAS_AI_CONTEXT_MAX_CHARS = 12_000
 const CANVAS_AI_PROMPT_MAX_CHARS = 12_000
 const CANVAS_AI_HISTORY_MAX_TURNS = 8
@@ -571,43 +570,91 @@ export function registerIpc(browsers: Iterable<Browser>): void {
     }
     throw new Error('provider IPC from a view that isn’t UI, a canvas page, or a work canvas page')
   }
+  const uiOrThrow = (event: Sent): Browser => {
+    for (const browser of browsers) {
+      if (browser.ownsUi(event.sender)) {
+        browser.takes(event.sender)
+        return browser
+      }
+    }
+    throw new Error('IPC from a view that isn’t YARC’s shell UI')
+  }
+  const workOrUiBrowser = (event: Sent): Browser => {
+    for (const browser of browsers) {
+      if (browser.ownsUi(event.sender) || !!browser.workPages.pageOf(event.sender)) {
+        browser.takes(event.sender)
+        return browser
+      }
+    }
+    throw new Error('provider IPC from a view that isn’t UI or a work canvas page')
+  }
   const historyOf = (browser: Browser) => browser.profiles.get(browser.space.profileId).history
 
-  handleUi(IPC.action, (event, action: Action) => browserOf(event).dispatch(action))
+  handleUi(IPC.action, (event, action: Action) => {
+    if (!isRecord(action) || typeof action.type !== 'string' || !action.type.trim()) {
+      throw new Error('Invalid action')
+    }
+    return browserOf(event).dispatch(action)
+  })
   handleUi(IPC.getState, (event) => browserOf(event).snapshot())
-  handleUi(IPC.getOverlay, (event) => browserOf(event).window.overlayMode)
-  handleUi(IPC.getToast, (event) => browserOf(event).toasts.showing(event.sender))
-  handleUi(IPC.search, (event, query: string) => search(browserOf(event), String(query)))
-  handleUi(IPC.suggest, (event, query: string) => suggest(browserOf(event), String(query)))
+  handleUi(IPC.getOverlay, (event) => uiOrThrow(event).window.overlayMode)
+  handleUi(IPC.getToast, (event) => uiOrThrow(event).toasts.showing(event.sender))
+  handleUi(IPC.search, (event, query: string) => {
+    if (typeof query !== 'string') throw new Error('query must be a string')
+    return search(uiOrThrow(event), query)
+  })
+  handleUi(IPC.suggest, (event, query: string) => {
+    if (typeof query !== 'string') throw new Error('query must be a string')
+    return suggest(uiOrThrow(event), query)
+  })
   handleUi(IPC.history, (event, query: string, offset: number, device?: string) => {
-    const browser = browserOf(event)
+    if (typeof query !== 'string') throw new Error('query must be a string')
+    const browser = uiOrThrow(event)
     const fromDevice = typeof device === 'string' ? device : undefined
-    return withFavicons(browser, historyOf(browser).recent(200, Math.max(0, Math.floor(Number(offset) || 0)), String(query ?? ''), fromDevice))
+    return withFavicons(browser, historyOf(browser).recent(200, Math.max(0, Math.floor(Number(offset) || 0)), query, fromDevice))
   })
   handleUi(IPC.historyDevices, (event) => {
-    const browser = browserOf(event)
+    const browser = uiOrThrow(event)
     return (browser.main ?? browser).historySync?.historyDevices(historyOf(browser)) ?? []
   })
-  handleUi(IPC.historyDelete, (event, url: string) => historyOf(browserOf(event)).deleteUrl(String(url)))
+  handleUi(IPC.historyDelete, (event, url: string) => {
+    if (typeof url !== 'string' || !url) throw new Error('url must be a non-empty string')
+    return historyOf(uiOrThrow(event)).deleteUrl(url)
+  })
   handleUi(IPC.focus, (event) => event.sender.focus())
-  onUi(IPC.downloadDrag, (event, id: string) => browserOf(event).downloads.drag(String(id), event.sender))
+  onUi(IPC.downloadDrag, (event, id: string) => {
+    if (typeof id !== 'string' || !id) return
+    uiOrThrow(event).downloads.drag(id, event.sender)
+  })
   handleUi(IPC.capturePick, (event, x: number, y: number, depth: number) => {
-    const browser = browserOf(event)
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(depth)) {
+      throw new Error('capturePick coordinates must be finite numbers')
+    }
+    const browser = uiOrThrow(event)
     const tab = browser.activeTab()
     return tab && browser.window.overlayMode.kind === 'capture' ? browser.canvases.pick(tab, x, y, depth) : undefined
   })
   handleUi(IPC.bendPick, (event, x: number, y: number, depth: number) => {
-    const browser = browserOf(event)
-    return browser.bends.screens.pick(browser, Number(x), Number(y), Number(depth))
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(depth)) {
+      throw new Error('bendPick coordinates must be finite numbers')
+    }
+    const browser = uiOrThrow(event)
+    return browser.bends.screens.pick(browser, x, y, depth)
   })
   handleUi(IPC.agentPick, (event, x: number, y: number) => {
-    const browser = browserOf(event)
-    return browser.window.overlayMode.kind === 'agent-note' ? browser.agent?.pick(Number(x), Number(y)) : undefined
+    if (!Number.isFinite(x) || !Number.isFinite(y)) {
+      throw new Error('agentPick coordinates must be finite numbers')
+    }
+    const browser = uiOrThrow(event)
+    return browser.window.overlayMode.kind === 'agent-note' ? browser.agent?.pick(x, y) : undefined
   })
   handleUi(IPC.littleOp, (event, op: LittleOp, at?: LittleAnchor) => {
     for (const little of browserOf(event).openLittles()) if (little.win.webContents === event.sender) return little.op(op, at)
   })
-  handleUi(IPC.floatOp, (event, op: FloatOp) => floatingPlayerOf(event.sender.id)?.op(op))
+  handleUi(IPC.floatOp, (event, op: FloatOp) => {
+    if (!isRecord(op) || typeof op.kind !== 'string') return
+    return floatingPlayerOf(event.sender.id)?.op(op)
+  })
 
   handleUi(IPC.canvasLoad, (event) => {
     const { canvases, page } = canvasOrThrow(event)
@@ -623,15 +670,23 @@ export function registerIpc(browsers: Iterable<Browser>): void {
   })
   handleUi(IPC.canvasOpenUrl, (event, url: string) => {
     const { canvases, page } = canvasOrThrow(event)
-    return canvases.openUrl(page.id, String(url))
+    if (typeof url !== 'string') throw new Error('url must be a string')
+    return canvases.openUrl(page.id, url)
   })
-  handleUi(IPC.canvasSpotlightAction, (event, command: string) => canvasOrThrow(event).canvases.runSpotlightAction(String(command)))
+  handleUi(IPC.canvasSpotlightAction, (event, command: string) => {
+    if (typeof command !== 'string') throw new Error('command must be a string')
+    return canvasOrThrow(event).canvases.runSpotlightAction(command)
+  })
   onUi(IPC.canvasLive, (event, cards: LiveCard[]) => {
     const canvas = canvasOf(event)
     if (canvas && Array.isArray(cards)) canvas.canvases.play(canvas.page, cards.filter(isLiveCard))
   })
   handleUi(IPC.canvasExport, (event, png: Uint8Array, to: 'file' | 'clipboard') => {
     const { canvases, page } = canvasOrThrow(event)
+    if (!(png instanceof Uint8Array) || png.byteLength === 0 || png.byteLength > 32 * 1024 * 1024) {
+      throw new Error('Invalid PNG payload')
+    }
+    if (to !== 'file' && to !== 'clipboard') throw new Error('Invalid export target')
     return canvases.export(page.id, png, to)
   })
   handleUi(IPC.canvasAiChat, (event, req: CanvasAiChatRequest) => {
@@ -686,13 +741,15 @@ export function registerIpc(browsers: Iterable<Browser>): void {
   })
   handleUi(IPC.workOpenUrl, (event, url: string, mode?: 'peek' | 'tab' | 'split') => {
     const { workPages } = workOrThrow(event)
+    if (typeof url !== 'string' || !url.trim()) throw new Error('url must be a non-empty string')
     const cleanMode = mode === 'tab' || mode === 'split' || mode === 'peek' ? mode : 'peek'
-    workPages.openUrl(String(url), cleanMode)
+    workPages.openUrl(url, cleanMode)
   })
   handleUi(IPC.workExport, (event, format: 'markdown' | 'csv', nodeId?: ID) => {
     const { workPages, profileId, canvasId } = workOrThrow(event)
+    if (nodeId !== undefined && typeof nodeId !== 'string') throw new Error('nodeId must be a string')
     const cleanFormat = format === 'csv' ? 'csv' : 'markdown'
-    return workPages.export(profileId, canvasId, cleanFormat, nodeId === undefined ? undefined : String(nodeId))
+    return workPages.export(profileId, canvasId, cleanFormat, nodeId)
   })
   handleUi(IPC.workListPresets, (event) => {
     const browser = canvasOrWorkOrUiBrowser(event)
@@ -701,7 +758,7 @@ export function registerIpc(browsers: Iterable<Browser>): void {
     return runner ? runner.loadPresets() : defaultCliPresetsConfig()
   })
   handleUi(IPC.workSavePresets, (event, config: CliPresetsConfig) => {
-    const browser = canvasOrWorkOrUiBrowser(event)
+    const browser = workOrUiBrowser(event)
     if (browser.incognito) throw new Error('CLI presets cannot be modified in Incognito windows')
     const runner = (browser.main ?? browser).cliRunner
     if (!runner) throw new Error('CLI runner is not configured')
@@ -729,21 +786,21 @@ export function registerIpc(browsers: Iterable<Browser>): void {
     return runner ? runner.listProviders() : { defaultProviderId: '', providers: [], encryptionAvailable: false }
   })
   handleUi(IPC.workSaveApiProvider, (event, input: ApiProviderUpsertInput) => {
-    const browser = canvasOrWorkOrUiBrowser(event)
+    const browser = workOrUiBrowser(event)
     if (browser.incognito) throw new Error('API providers cannot be modified in Incognito windows')
     const runner = (browser.main ?? browser).apiRunner
     if (!runner) throw new Error('API provider store is not configured')
     return runner.saveProvider(assertApiProviderInput(input))
   })
   handleUi(IPC.workDeleteApiProvider, (event, providerId: string) => {
-    const browser = canvasOrWorkOrUiBrowser(event)
+    const browser = workOrUiBrowser(event)
     if (browser.incognito) throw new Error('API providers cannot be modified in Incognito windows')
     const runner = (browser.main ?? browser).apiRunner
     if (!runner) throw new Error('API provider store is not configured')
     return runner.deleteProvider(assertProviderIdArg(providerId))
   })
   handleUi(IPC.workSetDefaultApiProvider, (event, providerId: string) => {
-    const browser = canvasOrWorkOrUiBrowser(event)
+    const browser = workOrUiBrowser(event)
     if (browser.incognito) throw new Error('API providers cannot be modified in Incognito windows')
     const runner = (browser.main ?? browser).apiRunner
     if (!runner) throw new Error('API provider store is not configured')
@@ -809,45 +866,52 @@ export function registerIpc(browsers: Iterable<Browser>): void {
   })
 
   handleUi(IPC.themePacksList, (event) => {
-    const browser = browserOf(event)
+    const browser = uiOrThrow(event)
     return browser.incognito ? [] : (browser.main ?? browser).themePacks.listSummaries()
   })
-  handleUi(THEME_PACKS_GET_CHANNEL, (event, id: string) => {
-    const browser = browserOf(event)
+  handleUi(IPC.themePacksGet, (event, id: string) => {
+    if (typeof id !== 'string') throw new Error('id must be a string')
+    const browser = uiOrThrow(event)
     if (browser.incognito) return null
-    const pack = (browser.main ?? browser).themePacks.get(String(id ?? ''))
+    const pack = (browser.main ?? browser).themePacks.get(id)
     return pack ? { pack } : null
   })
   handleUi(IPC.themePacksImport, (event, rawJson: string) => {
-    const browser = browserOf(event)
+    if (typeof rawJson !== 'string') throw new Error('rawJson must be a string')
+    const browser = uiOrThrow(event)
     if (browser.incognito) return { ok: false as const, error: 'Theme packs cannot be imported in Incognito windows' }
-    const result = (browser.main ?? browser).themePacks.importJson(String(rawJson ?? ''))
+    const result = (browser.main ?? browser).themePacks.importJson(rawJson)
     if (result.ok) browser.emitAll()
     return result
   })
   handleUi(IPC.themePacksExport, (event, id?: string, spaceId?: ID) => {
-    const browser = browserOf(event)
+    if (id !== undefined && typeof id !== 'string') throw new Error('id must be a string')
+    if (spaceId !== undefined && typeof spaceId !== 'string') throw new Error('spaceId must be a string')
+    const browser = uiOrThrow(event)
     if (browser.incognito) return undefined
     const store = (browser.main ?? browser).themePacks
-    if (typeof id === 'string' && id.trim()) return store.exportJson(id.trim())
-    const space = typeof spaceId === 'string' && spaceId.trim() ? browser.store.space(spaceId.trim()) : browser.space
+    if (id?.trim()) return store.exportJson(id.trim())
+    const space = spaceId?.trim() ? browser.store.space(spaceId.trim()) : browser.space
     if (!space) return undefined
     const pack = store.exportSpaceAsPack(space, space.name, browser.state.settings.enabledChromeMods)
     return JSON.stringify(pack, null, 2)
   })
   handleUi(IPC.themePacksDelete, (event, id: string) => {
-    const browser = browserOf(event)
+    if (typeof id !== 'string') throw new Error('id must be a string')
+    const browser = uiOrThrow(event)
     if (browser.incognito) return false
-    const deleted = (browser.main ?? browser).themePacks.delete(String(id ?? ''))
+    const deleted = (browser.main ?? browser).themePacks.delete(id)
     if (deleted) browser.emitAll()
     return deleted
   })
   handleUi(IPC.themePacksApply, (event, id: string, spaceId?: ID) => {
-    const browser = browserOf(event)
+    if (typeof id !== 'string') throw new Error('id must be a string')
+    if (spaceId !== undefined && typeof spaceId !== 'string') throw new Error('spaceId must be a string')
+    const browser = uiOrThrow(event)
     if (browser.incognito) return { ok: false as const, error: 'Theme packs cannot be applied in Incognito windows' }
-    const pack = (browser.main ?? browser).themePacks.get(String(id ?? ''))
+    const pack = (browser.main ?? browser).themePacks.get(id)
     if (!pack) return { ok: false as const, error: 'Theme pack not found' }
-    const space = typeof spaceId === 'string' && spaceId.trim() ? browser.store.space(spaceId.trim()) : browser.space
+    const space = spaceId?.trim() ? browser.store.space(spaceId.trim()) : browser.space
     if (!space) return { ok: false as const, error: 'Space not found' }
     browser.dispatch({ type: 'updateSpace', id: space.id, chromeTheme: { ...pack.theme, packId: pack.id }, chromeStyle: 'space' })
     if (pack.defaultMods) {
@@ -856,7 +920,7 @@ export function registerIpc(browsers: Iterable<Browser>): void {
     return { ok: true as const, pack }
   })
   handleUi(IPC.clearBrowsingData, async (event, raw: unknown) => {
-    const browser = browserOf(event)
+    const browser = uiOrThrow(event)
     const validIds = new Set(browser.state.profiles.map((profile) => profile.id))
     const checked = validateClearBrowsingDataRequest(raw, validIds)
     if (!checked.ok) return { ok: false, cleared: [], error: checked.error }

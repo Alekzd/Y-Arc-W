@@ -101,6 +101,7 @@ export class NearbySync {
       this.server!.once('error', reject)
       this.server!.listen(0, () => resolve())
     })
+    if (this.stopped) return
     this.server.on('error', (err) => console.warn('[nearby] server:', err.message))
     this.port = (this.server.address() as { port: number }).port
 
@@ -115,6 +116,7 @@ export class NearbySync {
         resolve()
       })
     })
+    if (this.stopped) return
     listener.setMulticastLoopback(true)
 
     try {
@@ -193,6 +195,7 @@ export class NearbySync {
   private seen = new Set<string>()
 
   private onBeacon(packet: Buffer, address: string): void {
+    if (this.stopped) return
     const beacon = parseObject<Beacon>(packet)
     if (!beacon || beacon.app !== 'yarc-sync' || beacon.version !== 1 || beacon.instance === this.instance || typeof beacon.group !== 'string' || !this.groups.has(beacon.group)) return
     if (typeof beacon.instance !== 'string' || !/^[0-9a-f]{16}$/.test(beacon.instance) || !isPort(beacon.port)) return
@@ -285,11 +288,13 @@ export class NearbySync {
     socket.on('data', (data) => {
       buffered = Buffer.concat([buffered, data as Buffer])
       while (buffered.length >= 4) {
+        if (socket.destroyed) return
         const length = buffered.readUInt32BE(0)
         if (length > MAX_FRAME) return socket.destroy()
         if (buffered.length < 4 + length) return
         const frame = buffered.subarray(4, 4 + length)
         buffered = buffered.subarray(4 + length)
+        if (buffered.length === 0) buffered = Buffer.alloc(0)
         if (receive) receive(frame)
         else onHello(frame)
       }

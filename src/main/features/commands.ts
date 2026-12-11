@@ -1,5 +1,5 @@
 // What every shortcut, command and UI action does.
-import { app, dialog, nativeTheme, type Event, type Input } from 'electron'
+import { app, dialog, nativeTheme, type Event, type Input, type Menu } from 'electron'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -120,7 +120,6 @@ function letSwitcherSeeRelease(browser: Browser): void {
 }
 
 export function handleInput(browser: Browser, event: Event, input: Input): void {
-  if (input.isComposing) return
   if (browser.cur.switcher && input.type === 'keyUp' && (input.key === 'Control' || input.key === 'Meta')) {
     const target = browser.cur.switcher.order[browser.cur.switcher.index]
     browser.cur.switcher = undefined
@@ -128,6 +127,7 @@ export function handleInput(browser: Browser, event: Event, input: Input): void 
     if (target) browser.activate(target)
     return
   }
+  if (input.isComposing || input.key === 'Process') return
   if (browser.recordingShortcut) return
   if (input.type === 'keyDown' && input.key === 'Escape') {
     if (browser.panelInFront()) {
@@ -139,15 +139,15 @@ export function handleInput(browser: Browser, event: Event, input: Input): void 
       browser.setTopToolbarRevealed(false)
       return
     }
-    if (browser.cur.topToolbarRevealed && !browser.cur.sidebarPinned) {
+    if (browser.cur.topToolbarRevealed && !browser.cur.topToolbarPinned && !browser.cur.topToolbarMenuOpen) {
       event.preventDefault()
       browser.setTopToolbarRevealed(false)
       return
     }
     if (browser.window.overlayMode.kind === 'sidebar' && browser.cur.sidebarReveal && !browser.cur.sidebarPinned && !browser.cur.sidebarMenuOpen) {
       event.preventDefault()
-      browser.cur.sidebarReveal = false
-      browser.setOverlay({ kind: 'none' })
+      browser.setSidebarReveal(false)
+      browser.focusWhatIsShown()
       return
     }
   }
@@ -161,6 +161,10 @@ export function handleInput(browser: Browser, event: Event, input: Input): void 
 const DEVTOOLS_OWN_KEYS = new Set<CommandId>(['find', 'findNext', 'findPrev', 'copyUrl', 'back', 'forward'])
 
 export function handleDevtoolsInput(browser: Browser, event: Event, input: Input): void {
+  if (browser.cur.switcher && input.type === 'keyUp' && (input.key === 'Control' || input.key === 'Meta')) {
+    return handleInput(browser, event, input)
+  }
+  if (input.isComposing || input.key === 'Process') return
   const cmd = commandForInput(input, isMac, browser.state.settings.shortcuts)
   if (cmd && DEVTOOLS_OWN_KEYS.has(cmd as CommandId)) return
   handleInput(browser, event, input)
@@ -174,14 +178,14 @@ export function runCommand(browser: Browser, cmd: CommandId | string): void {
   const findsWithNoPageToSearch = cmd === 'find' && !tab
   if (findsWithNoPageToSearch) return
   const action = Object.hasOwn(COMMAND_ACTIONS, cmd) && COMMAND_ACTIONS[cmd as CommandId]
-  if (action) return void dispatch(browser, action)
+  if (action) return void browser.dispatch(action)
   const space = browser.space
   const num = /^(space|tab)(\d)$/.exec(cmd)
   if (num) {
     const index = Number(num[2]) - 1
     if (num[1] === 'space') {
       const numbered = browser.state.spaces[index]
-      if (numbered) browser.spaces.switchSpace(numbered.id)
+      if (numbered) void browser.dispatch({ type: 'switchSpace', id: numbered.id })
     } else {
       const items = visibleSpaceItems(browser.state, space, browser.live)
       const item = cmd === 'tab9' ? items[items.length - 1] : items[index]
@@ -212,6 +216,7 @@ export function runCommand(browser: Browser, cmd: CommandId | string): void {
       }
       return
     case 'togglePin':
+      if (browser.cur.peek) return
       if (space.activeItemId) browser.tabs.togglePin(space.activeItemId)
       return
     case 'muteTab':
@@ -222,9 +227,11 @@ export function runCommand(browser: Browser, cmd: CommandId | string): void {
       }
       return
     case 'unloadTab':
+      if (browser.cur.peek) return
       if (space.activeItemId && findItem(browser.state, space.activeItemId)) browser.tabs.unload(space.activeItemId)
       return
     case 'flipSplit':
+      if (browser.cur.peek) return
       if (space.activeItemId) browser.splits.flipSplit(space.activeItemId)
       return
     case 'nextTab':
@@ -261,13 +268,19 @@ export function runCommand(browser: Browser, cmd: CommandId | string): void {
       browser.window.sendToOverlay(IPC.find, { step: cmd === 'findNext' ? 1 : -1 })
       return
     case 'duplicate':
-      if (space.activeItemId) return void dispatch(browser, { type: 'duplicate', id: space.activeItemId })
+      if (browser.cur.peek) {
+        if (tab) browser.tabs.newTab(tab.wc.getURL())
+        return
+      }
+      if (space.activeItemId) return void browser.dispatch({ type: 'duplicate', id: space.activeItemId })
       if (tab) browser.tabs.newTab(tab.wc.getURL())
       return
     case 'resetToSaved':
+      if (browser.cur.peek) return
       if (space.activeItemId) browser.tabs.resetToSaved(space.activeItemId)
       return
     case 'splitSeparate':
+      if (browser.cur.peek) return
       if (space.activeItemId) browser.splits.separateFromSplit(space.activeItemId)
       return
     case 'focusPage':
@@ -316,9 +329,24 @@ export function runCommand(browser: Browser, cmd: CommandId | string): void {
 
 const PANE_BAR_ACTIONS = new Set<Action['type']>(['back', 'forward', 'reload', 'stop', 'copyUrl', 'devtools', 'devtoolsPopOut'])
 
+function liveTab(browser: Browser, id: ID): LiveTab | undefined {
+  const tab = browser.live.get(id)
+  return tab && !tab.destroyed ? tab : undefined
+}
+
 function tabFor(browser: Browser, action: Action): LiveTab | undefined {
   const id = PANE_BAR_ACTIONS.has(action.type) && 'id' in action ? action.id : undefined
-  return id ? browser.live.get(id) : browser.activeTab()
+  return id ? liveTab(browser, id) : browser.activeTab()
+}
+
+function popupSidebarMenu(browser: Browser, menu: Menu | undefined): void {
+  if (!menu) return
+  const window = browser.cur
+  if (window.sidebarReveal) browser.setSidebarMenuOpen(true)
+  menu.popup({
+    window: browser.window.win,
+    callback: () => browser.inWin(window, () => browser.setSidebarMenuOpen(false))
+  })
 }
 
 export async function dispatch(browser: Browser, action: Action): Promise<void> {
@@ -344,7 +372,7 @@ export async function dispatch(browser: Browser, action: Action): Promise<void> 
       return browser.tabs.resetToSaved(action.id)
     case 'duplicate': {
       const item = findItem(browser.state, action.id)?.item
-      if (item) browser.tabs.newTab(browser.live.get(action.id)?.wc.getURL() || item.url)
+      if (item) browser.tabs.newTab(liveTab(browser, action.id)?.wc.getURL() || item.url)
       return
     }
     case 'rename': {
@@ -372,7 +400,7 @@ export async function dispatch(browser: Browser, action: Action): Promise<void> 
     case 'newTabInFolder':
       return void browser.tabs.newTabInFolder(action.folderId)
     case 'mute': {
-      const muted = browser.live.get(action.id)
+      const muted = liveTab(browser, action.id)
       if (muted) {
         muted.wc.setAudioMuted(!muted.wc.isAudioMuted())
         if (browser.media.floating.tabId === action.id) browser.media.floating.update()
@@ -440,8 +468,6 @@ export async function dispatch(browser: Browser, action: Action): Promise<void> 
       return browser.spaces.updateSpace(action)
     case 'deleteSpace':
       return browser.spaces.deleteSpace(action.id)
-    case 'reorderSpace':
-      return browser.spaces.reorderSpace(action.id, action.toIndex)
     case 'renameProfile': {
       const profile = browser.store.profile(action.id)
       if (profile) profile.name = action.name
@@ -507,12 +533,8 @@ export async function dispatch(browser: Browser, action: Action): Promise<void> 
     }
     case 'toggleSidebar':
       return toggleSidebar(browser)
-    case 'sidebarReveal': {
-      if (browser.state.settings.sidebarVisible || browser.cur.sidebarReveal === action.show || browser.panelInFront()) return
-      browser.cur.sidebarReveal = action.show
-      const keepTop = browser.cur.topToolbarRevealed
-      return browser.setOverlay(action.show || keepTop ? { kind: 'sidebar' } : { kind: 'none' }, false)
-    }
+    case 'sidebarReveal':
+      return browser.setSidebarReveal(action.show)
     case 'sidebarPin':
       return browser.setSidebarPinned(true)
     case 'sidebarUnpin':
@@ -564,7 +586,7 @@ export async function dispatch(browser: Browser, action: Action): Promise<void> 
       browser.expandPeek(action.op === 'split')
       return
     case 'openInChrome':
-      return openTabInChrome(browser, action.id ? browser.live.get(action.id) : tab, action.id)
+      return openTabInChrome(browser, action.id ? liveTab(browser, action.id) : tab, action.id)
     case 'stopFind':
       tab?.wc.stopFindInPage('keepSelection')
       return browser.setOverlay({ kind: 'none' })
@@ -629,11 +651,14 @@ export async function dispatch(browser: Browser, action: Action): Promise<void> 
     }
     case 'relaunchUpdate':
       return void browser.updater.apply(true)
-    case 'command':
-      if (!action.keepOverlay) browser.setOverlay({ kind: 'none' }, false)
-      return runCommand(browser, action.id)
+    case 'command': {
+      const before = browser.window.overlayMode
+      runCommand(browser, action.id)
+      if (!action.keepOverlay && browser.window.overlayMode === before) browser.setOverlay({ kind: 'none' }, false)
+      return
+    }
     case 'adblockToggleSite':
-      return toggleAdblockOn(browser, action.id ? browser.live.get(action.id) : tab)
+      return toggleAdblockOn(browser, action.id ? liveTab(browser, action.id) : tab)
     case 'sitePermission':
       if (browser.store.profile(action.profileId) && browser.profiles.setSitePermission(action.profileId, action.origin, action.key, action.setting)) browser.emitSoon()
       return
@@ -657,20 +682,25 @@ export async function dispatch(browser: Browser, action: Action): Promise<void> 
       return browser.setOverlay({ kind: 'extensions', profileId: action.profileId, anchor: { ...action.anchor, x: action.anchor.x + origin.x, y: action.anchor.y + origin.y } })
     }
     case 'itemMenu':
-      return buildItemMenu(browser, action.id, action.selectedIds)?.popup({ window: browser.window.win })
+      return popupSidebarMenu(browser, buildItemMenu(browser, action.id, action.selectedIds))
     case 'folderMenu':
-      return buildFolderMenu(browser, action.id)?.popup({ window: browser.window.win })
+      return popupSidebarMenu(browser, buildFolderMenu(browser, action.id))
     case 'canvasMenu':
-      return buildCanvasMenu(browser, action.id)?.popup({ window: browser.window.win })
+      return popupSidebarMenu(browser, buildCanvasMenu(browser, action.id))
     case 'appMenu': {
       const window = browser.cur
       if (window.topToolbarRevealed) browser.setTopToolbarHold('topToolbarMenuOpen', true)
+      if (window.sidebarReveal) browser.setSidebarMenuOpen(true)
       const origin = browser.sidebarOrigin(browser.window.win) ?? { x: 0, y: 0 }
       buildAppMenu(browser).popup({
         window: browser.window.win,
         x: Math.round(Number(action.x) + origin.x),
         y: Math.round(Number(action.y) + origin.y),
-        callback: () => browser.inWin(window, () => browser.setTopToolbarHold('topToolbarMenuOpen', false))
+        callback: () =>
+          browser.inWin(window, () => {
+            browser.setTopToolbarHold('topToolbarMenuOpen', false)
+            browser.setSidebarMenuOpen(false)
+          })
       })
       return
     }
@@ -699,7 +729,7 @@ export async function dispatch(browser: Browser, action: Action): Promise<void> 
       return browser.canvases.capture(page, action.rect, action.to, action.whole)
     }
     case 'spaceMenu':
-      return buildSpaceMenu(browser, action.id)?.popup({ window: browser.window.win })
+      return popupSidebarMenu(browser, buildSpaceMenu(browser, action.id))
     case 'sidebarMenu':
       return browser.showSidebarContextMenu(browser.window.win)
     case 'topToolbarMenu': {
@@ -737,16 +767,12 @@ export async function dispatch(browser: Browser, action: Action): Promise<void> 
       return browser.bookmarks.barMenu(action.profileId)
     case 'bookmarksPopover':
       return browser.bookmarks.openPopover(action.profileId, action.section, action.anchor, action.folderId, action.overflowFrom)
-    case 'workCreate':
-      return void browser.workPages.create(action.title, action.spaceId)
     case 'workOpen':
       return browser.workPages.open(action.id)
     case 'workRename':
       return browser.workPages.rename(action.id, action.title)
     case 'workDuplicate':
       return void browser.workPages.duplicate(action.id)
-    case 'workMoveToSpace':
-      return browser.workPages.moveToSpace(action.id, action.spaceId)
     case 'workDelete':
       return browser.workPages.delete(action.id)
     case 'workDeleteMany':
@@ -779,6 +805,7 @@ function toggleSidebar(browser: Browser): void {
   applyCompactPolicy(settings, nextCompact)
   setViewCompact(browser.cur.view, nextCompact)
   browser.cur.sidebarReveal = false
+  browser.cur.sidebarMenuOpen = false
   browser.cur.topToolbarMenuOpen = false
   browser.setTopToolbarRevealed(false)
   if (browser.window.overlayMode.kind === 'sidebar') browser.setOverlay({ kind: 'none' }, false)

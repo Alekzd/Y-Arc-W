@@ -11,7 +11,7 @@ import { AgentMiniChip, resolveAgentBrand } from './agent-brand'
 import { ExtensionBar } from './ExtensionBar'
 import { Icon } from './icons'
 import { MediaCards } from './media-cards'
-import { DRAG_TYPE, FavoriteTile, findTab, PinnedList, readDrag, SidebarList, startDrag, type Ctx, type DropHint } from './sidebar-tree'
+import { DRAG_TYPE, FavoriteTile, findTab, PinnedList, readDrag, RenameInput, SidebarList, startDrag, type Ctx, type DropHint } from './sidebar-tree'
 import { useBlankWindowDrag } from './useBlankWindowDrag'
 
 const SWIPE_MIN_HORIZONTAL_RATIO = 1.5
@@ -38,8 +38,8 @@ function readDroppedUrl(dataTransfer: DataTransfer): string | undefined {
   return parsed && (parsed.protocol === 'http:' || parsed.protocol === 'https:') ? parsed.href : undefined
 }
 
-function canDropIntoBlankZone(dataTransfer: DataTransfer, dragging: boolean, dragCanvasId: ID | undefined): boolean {
-  if (dragCanvasId) return false
+function canDropIntoBlankZone(dataTransfer: DataTransfer, dragging: boolean, dragCanvasId: ID | undefined, dragWorkId: ID | undefined): boolean {
+  if (dragCanvasId || dragWorkId) return false
   const types = Array.from(dataTransfer.types ?? [])
   if (types.includes(SPACE_DRAG_TYPE)) return false
   return dragging || types.includes(DRAG_TYPE) || types.includes('text/uri-list') || types.includes('text/plain')
@@ -98,7 +98,8 @@ export function Sidebar({ state, floating }: { state: AppState; floating?: boole
   const hasPinnedItems = useMemo(() => space.pinned.some((node) => node.kind !== 'canvas'), [space.pinned])
   const dragTab = dragId ? findTab(state, space, dragId) : undefined
   const dragCanvasId = dragId && canvases.some((canvas) => canvas.id === dragId) ? dragId : undefined
-  const ctx: Ctx = { state, space, edit, setEdit, hint, setHint, dragging, dragTab, dragCanvasId, selectedIds: selectedSet, onToggleSelect: toggleSelect, onClearSelect: clearSelect }
+  const dragWorkId = dragId && (state.workCanvases ?? []).some((c) => c.id === dragId) ? dragId : undefined
+  const ctx: Ctx = { state, space, edit, setEdit, hint, setHint, dragging, dragTab, dragCanvasId, dragWorkId, selectedIds: selectedSet, onToggleSelect: toggleSelect, onClearSelect: clearSelect }
   const { live, url } = activeTab(state, space)
   const favorites = profile?.favorites ?? []
   const hideInlineControls = !!state.settings.topToolbar
@@ -156,6 +157,7 @@ export function Sidebar({ state, floating }: { state: AppState; floating?: boole
     setHint(undefined)
     setDragging(false)
     if (id) {
+      if (dragWorkId === id || (state.workCanvases ?? []).some((c) => c.id === id)) return
       dispatch({ type: 'move', id, to })
       return
     }
@@ -184,6 +186,9 @@ export function Sidebar({ state, floating }: { state: AppState; floating?: boole
         const id = readDrag(event)
         setDragId(id)
         if (id && findTab(state, space, id)) dispatch({ type: 'tabDrag', id })
+      }}
+      onDragLeave={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setHint(undefined)
       }}
       onDragEnd={() => {
         // Fires however the drag ends, even with Escape or outside the window.
@@ -250,19 +255,31 @@ export function Sidebar({ state, floating }: { state: AppState; floating?: boole
       ) : null}
 
       {favorites.length > 0 ? (
-        <div className="favorites" onDragOver={(event) => event.preventDefault()} onDrop={(event) => onDrop(event, { section: 'favorites', index: favorites.length })}>
+        <div
+          className="favorites"
+          onDragOver={(event) => {
+            if (!dragWorkId && !dragCanvasId) event.preventDefault()
+          }}
+          onDrop={(event) => {
+            if (!dragWorkId && !dragCanvasId) onDrop(event, { section: 'favorites', index: favorites.length })
+          }}
+        >
           {favorites.map((favorite, index) => (
             <FavoriteTile key={favorite.id} item={favorite} index={index} ctx={ctx} onDrop={onDrop} />
           ))}
         </div>
-      ) : dragging ? (
+      ) : dragging && !dragWorkId && !dragCanvasId ? (
         <div
           className={cx('favorites-drop', hint && 'section' in hint && hint.section === 'favorites' && 'drop-into')}
           onDragOver={(event) => {
+            if (!canDropIntoBlankZone(event.dataTransfer, dragging, dragCanvasId, dragWorkId)) return
             event.preventDefault()
             setHint({ section: 'favorites' })
           }}
-          onDrop={(event) => onDrop(event, { section: 'favorites', index: 0 })}
+          onDrop={(event) => {
+            if (!canDropIntoBlankZone(event.dataTransfer, dragging, dragCanvasId, dragWorkId)) return
+            onDrop(event, { section: 'favorites', index: 0 })
+          }}
         >
           Drop to add to Favorites
         </div>
@@ -273,7 +290,7 @@ export function Sidebar({ state, floating }: { state: AppState; floating?: boole
         className="scroll"
         onDragOver={(event) => {
           const target = event.target as Element | null
-          if (event.defaultPrevented || target?.closest('.pinned-section, .work-section') || !canDropIntoBlankZone(event.dataTransfer, dragging, dragCanvasId)) {
+          if (event.defaultPrevented || target?.closest('.pinned-section, .work-section') || !canDropIntoBlankZone(event.dataTransfer, dragging, dragCanvasId, dragWorkId)) {
             return
           }
           event.preventDefault()
@@ -286,7 +303,7 @@ export function Sidebar({ state, floating }: { state: AppState; floating?: boole
         }}
         onDrop={(event) => {
           const target = event.target as Element | null
-          if (event.defaultPrevented || target?.closest('.pinned-section, .work-section') || !canDropIntoBlankZone(event.dataTransfer, dragging, dragCanvasId)) {
+          if (event.defaultPrevented || target?.closest('.pinned-section, .work-section') || !canDropIntoBlankZone(event.dataTransfer, dragging, dragCanvasId, dragWorkId)) {
             return
           }
           onDrop(event, { section: 'today', index: space.today.length })
@@ -316,7 +333,7 @@ export function Sidebar({ state, floating }: { state: AppState; floating?: boole
           <div
             className={cx('pinned-header', hint && 'section' in hint && hint.section === 'pinned' && 'drop-into')}
             onDragOver={(event) => {
-              if (!canDropIntoBlankZone(event.dataTransfer, dragging, dragCanvasId)) return
+              if (!canDropIntoBlankZone(event.dataTransfer, dragging, dragCanvasId, dragWorkId)) return
               event.preventDefault()
               event.stopPropagation()
               if (!(hint && 'section' in hint && hint.section === 'pinned')) setHint({ section: 'pinned' })
@@ -327,7 +344,7 @@ export function Sidebar({ state, floating }: { state: AppState; floating?: boole
               }
             }}
             onDrop={(event) => {
-              if (!canDropIntoBlankZone(event.dataTransfer, dragging, dragCanvasId)) return
+              if (!canDropIntoBlankZone(event.dataTransfer, dragging, dragCanvasId, dragWorkId)) return
               onDrop(event, { section: 'pinned', index: space.pinned.length })
             }}
           >
@@ -356,7 +373,7 @@ export function Sidebar({ state, floating }: { state: AppState; floating?: boole
           <div
             className="pinned-section"
             onDragOver={(event) => {
-              if (!canDropIntoBlankZone(event.dataTransfer, dragging, dragCanvasId)) return
+              if (!canDropIntoBlankZone(event.dataTransfer, dragging, dragCanvasId, dragWorkId)) return
               event.preventDefault()
               event.stopPropagation()
               if (!(hint && 'section' in hint && hint.section === 'pinned')) setHint({ section: 'pinned' })
@@ -367,12 +384,12 @@ export function Sidebar({ state, floating }: { state: AppState; floating?: boole
               }
             }}
             onDrop={(event) => {
-              if (!dragCanvasId && canDropIntoBlankZone(event.dataTransfer, dragging, dragCanvasId)) {
+              if (!dragCanvasId && !dragWorkId && canDropIntoBlankZone(event.dataTransfer, dragging, dragCanvasId, dragWorkId)) {
                 onDrop(event, { section: 'pinned', index: space.pinned.length })
               }
             }}
           >
-            {!hasPinnedItems && dragging && !dragCanvasId ? (
+            {!hasPinnedItems && dragging && !dragCanvasId && !dragWorkId ? (
               <div className={cx('row empty-hint', hint && 'section' in hint && hint.section === 'pinned' && 'drop-into')}>Drop here to pin</div>
             ) : null}
             <PinnedList nodes={space.pinned} ctx={ctx} onDrop={onDrop} />
@@ -446,7 +463,7 @@ export function Sidebar({ state, floating }: { state: AppState; floating?: boole
             className={cx('today-drop-zone', hint && 'section' in hint && hint.section === 'today' && 'drop-into')}
             data-testid="sidebar-blank-drop-zone"
             onDragOver={(event) => {
-              if (!canDropIntoBlankZone(event.dataTransfer, dragging, dragCanvasId)) return
+              if (!canDropIntoBlankZone(event.dataTransfer, dragging, dragCanvasId, dragWorkId)) return
               event.preventDefault()
               event.stopPropagation()
               if (!(hint && 'section' in hint && hint.section === 'today')) setHint({ section: 'today' })
@@ -457,7 +474,7 @@ export function Sidebar({ state, floating }: { state: AppState; floating?: boole
               }
             }}
             onDrop={(event) => {
-              if (!canDropIntoBlankZone(event.dataTransfer, dragging, dragCanvasId)) return
+              if (!canDropIntoBlankZone(event.dataTransfer, dragging, dragCanvasId, dragWorkId)) return
               onDrop(event, { section: 'today', index: space.today.length })
             }}
           >
@@ -526,46 +543,6 @@ function SelectionActionBar({
         </button>
       </div>
     </div>
-  )
-}
-
-function WorkRenameInput({ initial, onDone }: { initial: string; onDone: (value: string | undefined) => void }) {
-  const ref = useRef<HTMLInputElement>(null)
-  const doneRef = useRef(false)
-  useEffect(() => {
-    dispatch({ type: 'sidebarPin' })
-    ref.current?.focus()
-    ref.current?.select()
-    let stopListening: (() => void) | undefined
-    let mounted = true
-    void arc.focus().then(() => {
-      if (mounted) stopListening = arc.onBlur(() => ref.current?.blur())
-    })
-    return () => {
-      mounted = false
-      stopListening?.()
-      dispatch({ type: 'sidebarUnpin' })
-    }
-  }, [])
-  const finish = (value: string | undefined, refocus = false) => {
-    if (doneRef.current) return
-    doneRef.current = true
-    onDone(value === initial ? undefined : value)
-    if (refocus) dispatch({ type: 'focusPage' })
-  }
-  return (
-    <input
-      ref={ref}
-      className="rename"
-      defaultValue={initial}
-      onClick={(event) => event.stopPropagation()}
-      onKeyDown={(event) => {
-        if (event.nativeEvent.isComposing || event.keyCode === 229) return
-        if (event.key === 'Enter') finish(event.currentTarget.value, true)
-        if (event.key === 'Escape') finish(undefined, true)
-      }}
-      onBlur={(event) => finish(event.currentTarget.value)}
-    />
   )
 }
 
@@ -770,7 +747,7 @@ function InteractiveBoardRow({
         <Icon name="boardChat" size={16} />
       </span>
       {editing ? (
-        <WorkRenameInput
+        <RenameInput
           initial={node.name}
           onDone={(name) => {
             ctx.setEdit(undefined)
@@ -1004,7 +981,7 @@ function WorkSection({
                   <Icon name="agentFlow" size={16} />
                 </span>
                 {editing ? (
-                  <WorkRenameInput
+                  <RenameInput
                     initial={canvas.title}
                     onDone={(title) => {
                       setEdit(undefined)
@@ -1062,6 +1039,9 @@ function SignInPill({ sync }: { sync: HistorySyncStatus }) {
 
 function UpdatePill({ update }: { update: UpdateStatus }) {
   const [dismissed, setDismissed] = useState(false)
+  useEffect(() => {
+    setDismissed(false)
+  }, [update.state])
   if ((update.state !== 'ready' && update.state !== 'available') || dismissed) return null
   const ready = update.state === 'ready'
   const count = ready ? Math.max(1, update.notes?.length ?? 1) : 1
@@ -1254,6 +1234,9 @@ function BottomBar({ ctx }: { ctx: Ctx }) {
             setSpaceDrop({ id: last.id, pos: 'after' })
           }
         }}
+        onDragLeave={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setSpaceDrop(undefined)
+        }}
         onDrop={(event) => {
           const draggedSpaceId = event.dataTransfer.getData(SPACE_DRAG_TYPE) || draggingSpaceId
           if (!draggedSpaceId || event.target !== event.currentTarget) return
@@ -1311,6 +1294,7 @@ function BottomBar({ ctx }: { ctx: Ctx }) {
                   if (spaceDrop?.id !== space.id || spaceDrop.pos !== pos) setSpaceDrop({ id: space.id, pos })
                   return
                 }
+                if (ctx.dragWorkId) return
                 event.preventDefault()
                 setHint({ section: `space:${space.id}` })
               }}
@@ -1343,7 +1327,7 @@ function BottomBar({ ctx }: { ctx: Ctx }) {
                 }
                 const id = readDrag(event)
                 setHint(undefined)
-                if (id) dispatch({ type: 'moveToSpace', id, spaceId: space.id })
+                if (id && !(state.workCanvases ?? []).some((c) => c.id === id)) dispatch({ type: 'moveToSpace', id, spaceId: space.id })
               }}
             >
               {space.emoji ? <span className="emoji">{space.emoji}</span> : <span className="dot" />}

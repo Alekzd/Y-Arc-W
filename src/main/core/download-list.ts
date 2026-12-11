@@ -1,6 +1,6 @@
 import { app, dialog, shell, type BaseWindow, type NativeImage, type Session, type WebContents } from 'electron'
 import { existsSync } from 'node:fs'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import type { DownloadItemInfo, ID } from '../../shared/types'
 import { hostOf } from '../../shared/url'
 import { DownloadBurst, isDangerous, markFromInternet } from './downloads'
@@ -31,9 +31,10 @@ export class DownloadList {
         this.host.toast(`Blocked more downloads from ${site || 'this page'}`)
         return
       }
+      const filename = basename(item.getFilename()) || 'download'
       const info: DownloadItemInfo = {
         id: newId(),
-        filename: item.getFilename(),
+        filename,
         path: '',
         url: item.getURL(),
         state: 'progressing',
@@ -41,7 +42,7 @@ export class DownloadList {
         total: item.getTotalBytes(),
         startedAt: Date.now()
       }
-      item.setSavePath(this.uniquePath(app.getPath('downloads'), item.getFilename()))
+      item.setSavePath(this.uniquePath(app.getPath('downloads'), filename))
       info.path = item.getSavePath()
       this.active.add(info.id)
       this.items.unshift(info)
@@ -61,7 +62,12 @@ export class DownloadList {
           markFromInternet(info.path, info.url)
           this.host.toast(`Downloaded ${info.filename}`)
           this.host.finished?.(info.path, unasked)
-          void app.getFileIcon(info.path).then((icon) => this.icons.set(info.id, icon), () => undefined)
+          void app.getFileIcon(info.path).then(
+            (icon) => {
+              if (this.items.some((d) => d.id === info.id)) this.icons.set(info.id, icon)
+            },
+            () => undefined
+          )
         } else if (state === 'interrupted') {
           this.host.toast(`Download failed: ${info.filename}`)
         }
@@ -113,10 +119,11 @@ export class DownloadList {
   }
 
   private uniquePath(dir: string, filename: string): string {
-    const dot = filename.lastIndexOf('.')
-    const base = dot > 0 ? filename.slice(0, dot) : filename
-    const ext = dot > 0 ? filename.slice(dot) : ''
-    let candidate = join(dir, filename)
+    const safeName = basename(filename) || 'download'
+    const dot = safeName.lastIndexOf('.')
+    const base = dot > 0 ? safeName.slice(0, dot) : safeName
+    const ext = dot > 0 ? safeName.slice(dot) : ''
+    let candidate = join(dir, safeName)
     for (let i = 1; existsSync(candidate) || this.items.some((d) => this.active.has(d.id) && d.path === candidate); i++) {
       candidate = join(dir, `${base} (${i})${ext}`)
     }

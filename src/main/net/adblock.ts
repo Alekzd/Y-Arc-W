@@ -1,7 +1,7 @@
 // Not enableBlockingInSession(): it registers global IPC handlers per session (a second profile throws).
 import { ElectronBlocker } from '@ghostery/adblocker-electron'
 import { utilityProcess, type HeadersReceivedResponse, type InsertCSSOptions, type IpcMainEvent, type OnBeforeRequestListenerDetails, type OnHeadersReceivedListenerDetails, type Session, type WebContents } from 'electron'
-import { readFile, stat } from 'node:fs/promises'
+import { readFile, rm, stat } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import type { Settings } from '../../shared/types'
@@ -42,14 +42,34 @@ export class AdBlock {
 
   /** Pages load unfiltered until it's ready. Checked hourly: YouTube's fixes go stale within days in an app left open. */
   async load(): Promise<void> {
-    const age = await stat(this.cacheFile).then((info) => Date.now() - info.mtimeMs, () => Infinity)
-    const built = age >= FILTERS_MAX_AGE && (await buildEngine(this.cacheFile))
-    if (age >= FILTERS_MAX_AGE && !built) console.warn('[adblock] could not download filter lists')
-    if (built || !this.engine) {
-      const cached = await readFile(this.cacheFile).catch(() => undefined)
-      if (cached) this.use(ElectronBlocker.deserialize(new Uint8Array(cached)))
+    try {
+      const age = await stat(this.cacheFile).then((info) => Date.now() - info.mtimeMs, () => Infinity)
+      const built = age >= FILTERS_MAX_AGE && (await buildEngine(this.cacheFile))
+      if (age >= FILTERS_MAX_AGE && !built) console.warn('[adblock] could not download filter lists')
+      if (built || !this.engine) {
+        let cached = await readFile(this.cacheFile).catch(() => undefined)
+        if (cached) {
+          try {
+            this.use(ElectronBlocker.deserialize(new Uint8Array(cached)))
+          } catch (err) {
+            console.warn('[adblock] corrupt filter cache, rebuilding:', err)
+            await rm(this.cacheFile, { force: true }).catch(() => {})
+            if (!built && (await buildEngine(this.cacheFile))) {
+              cached = await readFile(this.cacheFile).catch(() => undefined)
+              if (cached) {
+                try {
+                  this.use(ElectronBlocker.deserialize(new Uint8Array(cached)))
+                } catch (rebuildErr) {
+                  console.warn('[adblock] failed to deserialize rebuilt filter cache:', rebuildErr)
+                }
+              }
+            }
+          }
+        }
+      }
+    } finally {
+      setTimeout(() => void this.load(), FILTERS_CHECK_INTERVAL).unref()
     }
-    setTimeout(() => void this.load(), FILTERS_CHECK_INTERVAL).unref()
   }
 
   private use(engine: ElectronBlocker): void {

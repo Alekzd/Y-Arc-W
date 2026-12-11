@@ -1,5 +1,5 @@
 @function --text-on(--fill) {
-  result: oklch(from var(--fill) calc(0.22 + 0.78 * round(up, clamp(0, 0.58 - l, 1), 1)) 0 0);
+  result: oklch(from var(--fill) calc(0.22 + 0.78 * round(up, clamp(0, 0.55 - l, 1), 1)) 0 0);
 }
 
 @property --sg-angle {
@@ -104,7 +104,7 @@
   --bg-2: color-mix(in oklab, var(--space-2) 40%, #e8e4f6);
   --text: #1d1b22;
   --text-2: rgb(29 27 34 / 0.62);
-  --text-3: rgb(29 27 34 / 0.52);
+  --text-3: rgb(29 27 34 / 0.68);
   --hover: rgb(255 255 255 / 0.38);
   --active: rgb(255 255 255 / 0.88);
   --active-shadow: 0 1px 2px rgb(0 0 0 / 0.08), 0 0 0 0.5px rgb(0 0 0 / 0.05);
@@ -118,6 +118,7 @@
   --shadow-lg: 0 24px 64px rgb(20 10 40 / 0.28), 0 2px 8px rgb(20 10 40 / 0.12);
   --agent-edge: 0 0 0 3px var(--accent), 0 0 16px 3px color-mix(in oklab, var(--accent) 45%, transparent);
   --urlfield: rgb(0 0 0 / 0.07);
+  --urlfield-hover: color-mix(in oklab, var(--urlfield) 88%, var(--text));
   --danger: #d33;
   --warning: #d97706;
   --success: #30a46c;
@@ -127,6 +128,7 @@
   --float-hover: rgb(45 45 52 / 0.95);
   --float-text: #f1eff6;
   --tile: rgb(255 255 255 / 0.1);
+  --tile-hover: color-mix(in oklab, var(--tile) 50%, var(--active));
   --favorite-active-bg: color-mix(in oklab, var(--accent) 8%, var(--active));
   --favorite-active-ring: color-mix(in oklab, var(--accent) 36%, transparent);
   --space-strong: oklch(from var(--space) clamp(0.30, l * 0.67, 0.48) c h);
@@ -212,8 +214,11 @@
   --space-strong: oklch(from var(--space) clamp(0.52, l, 0.68) c h);
   --shadow-lg: 0 24px 64px rgb(0 0 0 / 0.62), 0 2px 8px rgb(0 0 0 / 0.36);
   --urlfield: rgb(0 0 0 / 0.28);
+  --urlfield-hover: color-mix(in oklab, var(--urlfield) 86%, var(--text));
+  --danger: #f87171;
   --scrim: rgb(0 0 0 / 0.42);
   --tile: rgb(255 255 255 / 0.06);
+  --tile-hover: color-mix(in oklab, var(--tile) 88%, var(--text));
   --favorite-active-bg: color-mix(in oklab, var(--accent) 16%, rgb(255 255 255 / 0.06));
   --favorite-active-ring: color-mix(in oklab, var(--accent) 44%, transparent);
   --vibrant-1: color-mix(in srgb, color-mix(in oklab, var(--space) 20%, #0c0c0f) 88%, transparent);
@@ -226,7 +231,7 @@
   --bg-2: #09090b;
   --text: #eceef4;
   --text-2: #9ca0ab;
-  --text-3: rgb(156 160 171 / 0.65);
+  --text-3: rgb(156 160 171 / 0.78);
   --hover: rgb(255 255 255 / 0.07);
   --active: rgb(255 255 255 / 0.13);
   --active-shadow: 0 1px 2px rgb(0 0 0 / 0.36);
@@ -236,7 +241,9 @@
   --panel-line: rgb(255 255 255 / 0.09);
   --field: rgb(255 255 255 / 0.06);
   --urlfield: #141418;
+  --urlfield-hover: #1d1d24;
   --tile: #18181d;
+  --tile-hover: #23232b;
   --favorite-active-bg: color-mix(in oklab, var(--accent) 16%, var(--tile));
   --favorite-active-ring: color-mix(in oklab, var(--accent) 44%, transparent);
   --vibrant-1: rgb(9 9 11 / 0.94);
@@ -258,7 +265,9 @@
   --panel-line: rgb(0 0 0 / 0.08);
   --field: rgb(0 0 0 / 0.05);
   --urlfield: #dfe1e7;
+  --urlfield-hover: #d4d7df;
   --tile: rgb(0 0 0 / 0.06);
+  --tile-hover: #d8dae2;
   --vibrant-1: rgb(235 236 240 / 0.9);
   --vibrant-2: rgb(235 236 240 / 0.94);
 }

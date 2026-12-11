@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
+import { PageSwipe } from '../../src/main/features/page-swipe.ts'
 import { Tabs } from '../../src/main/features/tabs.ts'
 import type { Browser } from '../../src/main/browser.ts'
+import { newSplitRoot, placePane, swapPanes } from '../../src/shared/split.ts'
+import { visibleSpaceItems } from '../../src/shared/tree.ts'
 import type { ID, PersistedState, PinnedFolder, PinnedTab, Space, TabItem } from '../../src/shared/types.ts'
 
 function pinnedTab(id: ID, url = `https://${id}.example/`, savedUrl = url): PinnedTab {
@@ -82,6 +85,7 @@ function makeMockBrowser(spaces: Space[], favorites: TabItem[] = []) {
       calls.activate.push(id)
       const owner = state.spaces.find((s) => s.id === state.activeSpaceId) ?? state.spaces[0]
       owner.activeItemId = id
+      calls.changed += 1
     },
     relayout: () => {
       calls.relayout += 1
@@ -216,5 +220,121 @@ describe('Zen 1:1 Tabs behaviors', () => {
     assert.equal(space.pinned.length, 0)
     assert.equal(space.today.length, 1)
     assert.equal(calls.toast.at(-1), 'Unpinned tab')
+  })
+
+  test('moveToSpace keeps replacement active in source space instead of switching to moved tab', () => {
+    const t1 = todayTab('t1')
+    const t2 = todayTab('t2')
+    const s1: Space = { id: 's1', name: 'Source', color: '#336699', profileId: 'p1', pinned: [], today: [t1, t2], splits: [], activeItemId: 't1' }
+    const s2: Space = { id: 's2', name: 'Target', color: '#663399', profileId: 'p1', pinned: [], today: [], splits: [] }
+    const { calls, live, browser } = makeMockBrowser([s1, s2])
+    live.set('t1', { wc: { getURL: () => t1.url } })
+    live.set('t2', { wc: { getURL: () => t2.url } })
+    const tabs = new Tabs(browser)
+    tabs.mru = ['t1', 't2']
+
+    tabs.moveToSpace('t1', 's2')
+
+    assert.deepEqual(s1.today.map((t) => t.id), ['t2'])
+    assert.deepEqual(s2.today.map((t) => t.id), ['t1'])
+    assert.deepEqual(calls.activate, ['t2'])
+    assert.equal(s1.activeItemId, 't2')
+  })
+
+  test('visibleSpaceItems excludes collapsed non-live tabs and includes split partners inside collapsed folders', () => {
+    const t1 = pinnedTab('t1')
+    const t2 = pinnedTab('t2')
+    const t3 = pinnedTab('t3')
+    const outside = todayTab('outside')
+    const collapsed = folder('f1', 'Collapsed', [t1, t2, t3], false)
+    const space: Space = {
+      id: 's1',
+      name: 'Work',
+      color: '#336699',
+      profileId: 'p1',
+      pinned: [collapsed],
+      today: [outside],
+      splits: [{ id: 'sp1', root: newSplitRoot('t1', 't2', 'right') }],
+      activeItemId: 't1'
+    }
+
+    const { state } = makeMockBrowser([space])
+    const visible = visibleSpaceItems(state, space, new Set(['t1'])).map((i) => i.id)
+    assert.deepEqual(visible, ['t1', 't2', 'outside'])
+  })
+
+  test('swapPanes swaps leaf itemIds while preserving split direction and sizes', () => {
+    const two = newSplitRoot('A', 'B', 'right')
+    const swappedTwo = swapPanes(two, 'A', 'B')
+    assert.deepEqual(swappedTwo, { dir: 'row', children: [{ itemId: 'B' }, { itemId: 'A' }], sizes: [0.5, 0.5] })
+
+    const three = placePane(two, 'B', 'C', 'bottom')!
+    const swappedThree = swapPanes(three, 'A', 'C')
+    assert.ok(swappedThree)
+    assert.equal(swappedThree.dir, 'row')
+    assert.deepEqual(swappedThree.sizes, three.sizes)
+    assert.deepEqual(swappedThree.children[0], { itemId: 'C' })
+    const rightCol = swappedThree.children[1]
+    assert.ok('children' in rightCol)
+    assert.equal(rightCol.dir, 'column')
+    assert.deepEqual(rightCol.children, [{ itemId: 'B' }, { itemId: 'A' }])
+  })
+
+  test('PageSwipe.hide finishes settle animation and restores bounds before invoking onDone, and boundsFor tracks layout updates', async () => {
+    const events: string[] = []
+    let bounds = { x: 260, y: 0, width: 1000, height: 800 }
+    const sent: unknown[] = []
+    const view = {
+      getBounds: () => ({ ...bounds }),
+      setBounds: (next: typeof bounds) => {
+        bounds = { ...next }
+        events.push(`bounds:${next.x}`)
+      }
+    }
+    const wc = {} as never
+    const swipe = new PageSwipe((page) =>
+      page === wc
+        ? {
+            tab: { wc, view, destroyed: false } as never,
+            window: {
+              open: true,
+              main: {
+                isShown: () => true,
+                ui: {
+                  send: (_ch: string, payload: unknown) => {
+                    sent.push(payload)
+                    if (payload === null) events.push('overlay:clear')
+                  }
+                }
+              }
+            } as never,
+            relayout: () => events.push('relayout')
+          }
+        : undefined
+    )
+
+    assert.equal(swipe.show(wc, 'back', 80, 1), true)
+    assert.equal(bounds.x, 340)
+
+    const adjusted = swipe.boundsFor(view as never, { x: 300, y: 0, width: 960, height: 800 })
+    assert.equal(adjusted.x, 380)
+
+    let doneAt = -1
+    const animated = swipe.hide(wc, {
+      durationMs: 30,
+      onDone: () => {
+        doneAt = events.length
+        events.push('onDone')
+      }
+    })
+    assert.equal(animated, true)
+    assert.equal(doneAt, -1, 'onDone must wait until settle animation finishes')
+
+    await new Promise((resolve) => setTimeout(resolve, 90))
+    assert.ok(doneAt >= 0, 'onDone must fire once animation completes')
+    assert.equal(bounds.x, 300, 'view must return to updated base x before onDone')
+    assert.equal(sent.at(-1), null, 'swipe overlay must clear before onDone')
+    assert.ok(events.indexOf('overlay:clear') < events.indexOf('onDone'))
+    assert.ok(events.lastIndexOf('bounds:300') < events.indexOf('onDone'))
   })
 })

@@ -1,4 +1,4 @@
-import { paneIds } from './split.ts'
+import { paneIds, splitOf } from './split.ts'
 import type { ID, PersistedState, PinnedCanvas, PinnedFolder, PinnedNode, Space, TabItem } from './types'
 
 export type ItemLocation =
@@ -110,10 +110,15 @@ export function visibleSpaceItems(
 ): TabItem[] {
   const out: TabItem[] = [...favoritesOf(state, space)]
   const peekIds = folderPeekVisibleIds(space, live)
+  const isPeekVisible = (id: ID): boolean => {
+    if (peekIds.has(id)) return true
+    const split = splitOf(space.splits, id)
+    return !!split && paneIds(split.root).some((paneId) => peekIds.has(paneId))
+  }
   const visit = (nodes: PinnedNode[], peekOnly: boolean): void => {
     for (const node of nodes) {
       if (node.kind === 'tab') {
-        if (!peekOnly || peekIds.has(node.id)) out.push(node)
+        if (!peekOnly || isPeekVisible(node.id)) out.push(node)
       } else if (node.kind === 'folder') {
         visit(node.children, peekOnly || !node.open)
       }

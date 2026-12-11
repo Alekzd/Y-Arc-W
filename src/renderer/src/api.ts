@@ -31,12 +31,19 @@ export function useAppState(): AppState | undefined {
   const [state, setState] = useState<AppState>()
   useEffect(() => {
     let alive = true
+    let pushed = false
     const take = (s: AppState) => {
       shortcuts = s.settings.shortcuts
       setState(s)
     }
-    void arc.getState().then((s) => alive && take(s))
-    const off = arc.onState(take)
+    const off = arc.onState((s) => {
+      pushed = true
+      take(s)
+    })
+    void arc.getState().then((s) => {
+      if (!alive || pushed) return
+      take(s)
+    })
     return () => {
       alive = false
       off()
@@ -49,13 +56,25 @@ export function useAppState(): AppState | undefined {
 export function useOverlayMode(): { mode: OverlayMode; opened: number } {
   const [current, setCurrent] = useState<{ mode: OverlayMode; opened: number }>({ mode: { kind: 'none' }, opened: 0 })
   useEffect(() => {
+    let alive = true
+    let pushed = false
     const take = (mode: OverlayMode) =>
       setCurrent((c) => ({
         mode,
         opened: c.opened + Number(mode.kind !== c.mode.kind || mode.kind === 'command' || mode.kind === 'find')
       }))
-    void arc.getOverlay().then(take)
-    return arc.onOverlay(take)
+    const off = arc.onOverlay((mode) => {
+      pushed = true
+      take(mode)
+    })
+    void arc.getOverlay().then((mode) => {
+      if (!alive || pushed) return
+      take(mode)
+    })
+    return () => {
+      alive = false
+      off()
+    }
   }, [])
   return current
 }
@@ -64,14 +83,26 @@ export function useToast(): string | undefined {
   const [text, setText] = useState<string>()
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
   useEffect(() => {
+    let alive = true
+    let pushed = false
     const show = (text: string) => {
       setText(text)
       clearTimeout(timer.current)
       timer.current = setTimeout(() => setText(undefined), TOAST_MS)
     }
-    const off = arc.onToast(show)
-    void arc.getToast().then((sent) => sent && show(sent))
-    return off
+    const off = arc.onToast((sent) => {
+      pushed = true
+      show(sent)
+    })
+    void arc.getToast().then((sent) => {
+      if (!alive || pushed || !sent) return
+      show(sent)
+    })
+    return () => {
+      alive = false
+      clearTimeout(timer.current)
+      off()
+    }
   }, [])
   return text
 }

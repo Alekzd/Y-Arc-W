@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import type { Node, NodeProps } from '@xyflow/react'
 import type { WorkObjectiveData } from '../../../../shared/work'
 import { estimateWorkNodeSize } from '../../../../shared/work'
@@ -24,6 +24,8 @@ export function ObjectiveNode({ data, selected }: NodeProps<ObjectiveFlowNode>) 
   const nodeData = workNode.data as WorkObjectiveData
   const [logsOpen, setLogsOpen] = useState(false)
   const [stopping, setStopping] = useState(false)
+  const latestRevisionRef = useRef(workNode.revision)
+  latestRevisionRef.current = workNode.revision
   const logs = nodeData.logs ?? []
   const tailLogs = logs.slice(-20)
   const isRunning = nodeData.status === 'running'
@@ -45,7 +47,7 @@ export function ObjectiveNode({ data, selected }: NodeProps<ObjectiveFlowNode>) 
           id: workNode.id,
           kind: 'objective',
           title: workNode.title,
-          expectedRevision: workNode.revision,
+          expectedRevision: latestRevisionRef.current,
           data: { ...nodeData, status: 'stopped' }
         })
       }
@@ -55,7 +57,7 @@ export function ObjectiveNode({ data, selected }: NodeProps<ObjectiveFlowNode>) 
           id: workNode.id,
           kind: 'objective',
           title: workNode.title,
-          expectedRevision: workNode.revision,
+          expectedRevision: latestRevisionRef.current,
           data: { ...nodeData, status: 'stopped' }
         }).catch(() => {})
       }

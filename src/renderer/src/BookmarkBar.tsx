@@ -85,7 +85,7 @@ export function BookmarkBar({ state, floating }: { state: AppState; floating?: b
     const observer = new ResizeObserver(() => recomputeRef.current())
     observer.observe(track)
     return () => observer.disconnect()
-  }, [])
+  }, [profile?.id])
 
   if (!profile) return null
 

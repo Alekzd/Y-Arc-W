@@ -1240,9 +1240,13 @@ function WorkCanvasInner() {
 
   useEffect(() => {
     if (!nodesInitialized || !pendingFitRef.current) return
-    const opts = pendingFitRef.current
-    pendingFitRef.current = null
-    void fitView(opts)
+    const raf = requestAnimationFrame(() => {
+      const opts = pendingFitRef.current
+      if (!opts) return
+      pendingFitRef.current = null
+      void fitView(opts)
+    })
+    return () => cancelAnimationFrame(raf)
   }, [nodesInitialized, fitTick, fitView])
 
   const commitTitle = useCallback(() => {
@@ -1283,19 +1287,6 @@ function WorkCanvasInner() {
   }, [regionDrag])
 
   useEffect(() => {
-    const onKeyDownCapture = (event: KeyboardEvent) => {
-      if (event.key !== 'Backspace' && event.key !== 'Delete') return
-      const target = event.target
-      if (!(target instanceof Element)) return
-      if (
-        event.isComposing ||
-        event.keyCode === 229 ||
-        target.closest('.react-flow__node button, .work-chat-drawer, .work-composer, .work-modal-backdrop, [role="dialog"], .work-agent-popover')
-      ) {
-        event.stopPropagation()
-      }
-    }
-
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.isComposing || event.keyCode === 229) return
       const target = event.target as HTMLElement | null
@@ -1311,6 +1302,7 @@ function WorkCanvasInner() {
       }
 
       if (event.key === 'Escape') {
+        if (addMenuOpen || agentPopoverOpen || chatDrawerOpen || document.querySelector('.work-agent-popover')) return
         setRegionDrag(null)
         setCanvasTool((curr) => (curr === 'region' || curr === 'select' ? 'pan' : curr))
         setConfirmClear(false)
@@ -1368,13 +1360,11 @@ function WorkCanvasInner() {
         void fitView(FIT_VIEW_OPTIONS)
       }
     }
-    window.addEventListener('keydown', onKeyDownCapture, true)
     window.addEventListener('keydown', onKeyDown)
     return () => {
-      window.removeEventListener('keydown', onKeyDownCapture, true)
       window.removeEventListener('keydown', onKeyDown)
     }
-  }, [fitView, handleClearSelection, setNodes, zoomIn, zoomOut])
+  }, [addMenuOpen, agentPopoverOpen, chatDrawerOpen, fitView, handleClearSelection, setNodes, zoomIn, zoomOut])
 
   const handleAddNode = async (kind: WorkNodeKind) => {
     setAddMenuOpen(false)
@@ -1737,9 +1727,11 @@ function WorkCanvasInner() {
             onChange={(event) => setTitleDraft(event.target.value)}
             onBlur={commitTitle}
             onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing || event.keyCode === 229) return
               if (event.key === 'Enter') {
                 event.currentTarget.blur()
               } else if (event.key === 'Escape') {
+                titleDraftRef.current = snapshot.canvas.title
                 setTitleDraft(snapshot.canvas.title)
                 event.currentTarget.blur()
               }
@@ -1959,7 +1951,18 @@ function WorkCanvasInner() {
         ) : null}
       </div>
 
-      <div className="work-canvas-stage" ref={stageRef}>
+      <div
+        className="work-canvas-stage"
+        ref={stageRef}
+        onKeyDownCapture={(event) => {
+          if (event.key !== 'Backspace' && event.key !== 'Delete') return
+          if (event.nativeEvent.isComposing || event.keyCode === 229) return
+          const target = event.target
+          if (target instanceof Element && target.closest('.react-flow__node button')) {
+            event.stopPropagation()
+          }
+        }}
+      >
         <WorkNodeClusterContext.Provider value={clusterContextValue}>
           <ReactFlow<WorkFlowNode, WorkFlowEdge>
             nodes={nodes}

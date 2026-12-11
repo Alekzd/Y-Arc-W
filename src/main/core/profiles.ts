@@ -95,8 +95,8 @@ export class Profiles {
   /** False for a setting the settings page can't make. */
   setSitePermission(profileId: ID, origin: string, key: string, setting: 'allow' | 'block' | 'reset'): boolean {
     if (typeof origin !== 'string' || typeof key !== 'string') return false
-    const settable = permissionOrigin(origin) === origin && (PERMISSION_KEYS as readonly string[]).includes(key) && ['allow', 'block'].includes(setting)
-    if (setting !== 'reset' && !settable) return false
+    if (permissionOrigin(origin) !== origin || !(PERMISSION_KEYS as readonly string[]).includes(key)) return false
+    if (setting !== 'allow' && setting !== 'block' && setting !== 'reset') return false
     const decisions = this.decisions(profileId)
     if (setting === 'reset') decisions.reset(origin, key)
     else decisions.set(origin, key, setting)
@@ -213,7 +213,10 @@ export class Profiles {
     this.runtimes.delete(id)
     if (this.incognito) return void (await rt?.session.clearData())
     rmSync(this.permissionsFile(id), { force: true })
-    this.keepSessionCookies(id).forget()
+    this.sessionCookies.get(id)?.forget()
+    if (!this.sessionCookies.has(id)) {
+      rmSync(join(this.dir(id), 'session-cookies.json'), { force: true })
+    }
     this.sessionCookies.delete(id)
     Profiles.markDeleted(id)
     await (rt?.session ?? session.fromPartition(Profiles.partition(id))).clearData()
@@ -248,12 +251,20 @@ export class Profiles {
       return
     }
     const userData = app.getPath('userData')
+    const remaining: string[] = []
     for (const id of Array.isArray(ids) ? ids : []) {
       if (typeof id !== 'string' || !/^[\w-]+$/.test(id)) continue
-      rmSync(join(userData, 'Partitions', `profile-${id}`), { recursive: true, force: true })
-      rmSync(join(userData, 'Profiles', id), { recursive: true, force: true })
+      try {
+        rmSync(join(userData, 'Partitions', `profile-${id}`), { recursive: true, force: true })
+        rmSync(join(userData, 'Profiles', id), { recursive: true, force: true })
+      } catch {
+        remaining.push(id)
+      }
     }
-    rmSync(file, { force: true })
+    try {
+      if (remaining.length > 0) writeFileSync(file, JSON.stringify(remaining), { mode: 0o600 })
+      else rmSync(file, { force: true })
+    } catch {}
   }
 
   closeAll(): void {

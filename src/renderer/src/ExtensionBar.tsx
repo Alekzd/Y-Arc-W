@@ -28,13 +28,17 @@ export function useBrowserActions(partition: string, enabled = true): Set<string
   const [ids, setIds] = useState<Set<string>>(new Set())
   useEffect(() => {
     // Before the profile's extensions start, the library drops the subscription for good.
-    if (!enabled) return
+    if (!enabled) {
+      setIds((prev) => (prev.size ? new Set() : prev))
+      return
+    }
+    const api = browserAction()
+    if (!api) return
     const onUpdate = (state: ActionState) => {
       setIds(new Set(state.actions.map((action) => action.id)))
       // A standalone button only redraws when one of its attributes changes.
-      for (const button of document.querySelectorAll<HTMLButtonElement & { update(): void }>('button[is="browser-action"]')) button.update()
+      for (const button of document.querySelectorAll<HTMLButtonElement & { update?: () => void }>('button[is="browser-action"]')) button.update?.()
     }
-    const api = browserAction()
     api.addEventListener('update', onUpdate)
     api.addObserver(partition)
     void api.getState(partition)

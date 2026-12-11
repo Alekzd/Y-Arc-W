@@ -54,8 +54,9 @@ export function useCanvasFind(board: Board) {
     }
   }, [query === undefined])
 
-  const found = matches[current] === undefined ? undefined : { current: matches[current], others: matches.filter((id) => id !== matches[current]) }
-  return { query, matches, current, found, input, search, step, close }
+  const activeIndex = matches.length ? Math.min(current, matches.length - 1) : 0
+  const found = matches[activeIndex] === undefined ? undefined : { current: matches[activeIndex], others: matches.filter((id) => id !== matches[activeIndex]) }
+  return { query, matches, current: activeIndex, found, input, search, step, close }
 }
 
 export function FindBar({ find }: { find: ReturnType<typeof useCanvasFind> }) {

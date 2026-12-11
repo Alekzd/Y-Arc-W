@@ -60,9 +60,9 @@ export function parseClearSiteInput(raw: unknown): string | undefined | null {
 
 /** Matches a Chromium cookie domain (with or without leading dot) against a target hostname. */
 export function cookieMatchesHost(cookieDomain: string | undefined, hostname: string): boolean {
-  const target = hostname.trim().toLowerCase().replace(/\.$/, '')
+  const target = hostname.trim().toLowerCase().replace(/\.$/, '').replace(/^\[|\]$/g, '')
   if (!target || typeof cookieDomain !== 'string') return false
-  const normalized = cookieDomain.trim().toLowerCase().replace(/^\.+/, '').replace(/\.$/, '')
+  const normalized = cookieDomain.trim().toLowerCase().replace(/^\.+/, '').replace(/\.$/, '').replace(/^\[|\]$/g, '')
   if (!normalized) return false
   return target === normalized || target.endsWith(`.${normalized}`)
 }

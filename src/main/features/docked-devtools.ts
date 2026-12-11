@@ -4,6 +4,7 @@ import type { LiveTab } from '../core/tab'
 
 interface Docked {
   view: WebContentsView
+  opened: Promise<void>
   settle: () => void
   onOpened: () => void
   onClosed: () => void
@@ -30,6 +31,8 @@ export class DockedDevtools {
   }
 
   open(tab: LiveTab): Promise<void> {
+    if (tab.destroyed) return Promise.resolve()
+    if (this.docked.has(tab)) return this.docked.get(tab)!.opened
     const opened = this.dock(tab)
     this.onChange(tab)
     return opened
@@ -53,7 +56,7 @@ export class DockedDevtools {
       settle()
       this.forget(tab, view)
     }
-    this.docked.set(tab, { view, settle, onOpened, onClosed, onDestroyed })
+    this.docked.set(tab, { view, opened, settle, onOpened, onClosed, onDestroyed })
     tab.wc.once('devtools-opened', onOpened)
     tab.wc.once('devtools-closed', onClosed)
     tab.wc.once('destroyed', onDestroyed)
@@ -79,9 +82,16 @@ export class DockedDevtools {
 
   // Chromium hit-tests the page as it is laid out now, so inspect before docking narrows it.
   async inspect(tab: LiveTab, x: number, y: number): Promise<void> {
-    if (this.docked.has(tab) || tab.wc.isDevToolsOpened()) return tab.wc.inspectElement(x, y)
-    await this.dock(tab)
     if (tab.destroyed) return
+    if (this.docked.has(tab)) {
+      await this.docked.get(tab)!.opened
+      if (tab.destroyed || !this.docked.has(tab)) return
+      tab.wc.inspectElement(x, y)
+      return
+    }
+    if (tab.wc.isDevToolsOpened()) return tab.wc.inspectElement(x, y)
+    await this.dock(tab)
+    if (tab.destroyed || !this.docked.has(tab)) return
     tab.wc.inspectElement(x, y)
     this.onChange(tab)
   }

@@ -41,6 +41,17 @@ export class SessionCookieJar {
     const key = cookieKey(cookie)
     // A session cookie replaced by one with an expiry is no longer ours to keep.
     if (removed || !cookie.session) return this.cookies.delete(key)
+    const prev = this.cookies.get(key)
+    if (
+      prev &&
+      prev.value === cookie.value &&
+      !!prev.secure === !!cookie.secure &&
+      !!prev.httpOnly === !!cookie.httpOnly &&
+      !!prev.hostOnly === !!cookie.hostOnly &&
+      prev.sameSite === cookie.sameSite
+    ) {
+      return false
+    }
     this.cookies.set(key, cookie)
     return true
   }
@@ -100,11 +111,16 @@ export class SessionCookies {
   private dirty = false
   private timer: ReturnType<typeof setTimeout> | undefined
   private stopped = false
+  private generation = 0
+  private restoring = new Set<string>()
   private readonly session: Session
   private readonly file: string
   private readonly cipher: Cipher | undefined
   private readonly onChanged = (_e: unknown, cookie: Cookie, _cause: string, removed: boolean) => {
-    if (this.jar.apply(cookie, removed)) this.changed()
+    if (this.stopped) return
+    if (this.jar.apply(cookie, removed) && !this.restoring.has(cookieKey(cookie))) {
+      this.changed()
+    }
   }
 
   constructor(session: Session, file: string, cipher?: Cipher) {
@@ -116,7 +132,8 @@ export class SessionCookies {
 
   /** Call before the profile's pages load. */
   async restore(): Promise<void> {
-    if (!existsSync(this.file)) return
+    const gen = this.generation
+    if (this.stopped || !existsSync(this.file)) return
     let text = ''
     try {
       text = readFileSync(this.file, 'utf8')
@@ -126,11 +143,17 @@ export class SessionCookies {
     const saved = decodeCookies(text, this.cipher)
     await Promise.all(
       saved.map(async (c) => {
+        const key = cookieKey(c)
+        this.restoring.add(key)
         try {
           await this.session.cookies.set(setDetailsFor(c))
+          if (this.stopped || this.generation !== gen) return
           // Kept even if the change event comes after a quick quit.
           this.jar.apply({ ...c, session: true }, false)
-        } catch {}
+        } catch {
+        } finally {
+          this.restoring.delete(key)
+        }
       })
     )
   }
@@ -152,15 +175,18 @@ export class SessionCookies {
   /** Clears persisted session cookies (all or for one host) while keeping the listener active for future logins. */
   clear(hostname?: string): void {
     if (this.stopped) return
-    clearTimeout(this.timer)
-    this.timer = undefined
+    this.generation++
     if (!hostname) {
+      clearTimeout(this.timer)
+      this.timer = undefined
       this.jar.clear()
       this.dirty = false
       rmSync(this.file, { force: true })
       return
     }
     if (this.jar.clear(hostname)) {
+      clearTimeout(this.timer)
+      this.timer = undefined
       this.dirty = true
       this.save()
     }
@@ -168,7 +194,9 @@ export class SessionCookies {
 
   forget(): void {
     this.stopped = true
+    this.generation++
     clearTimeout(this.timer)
+    this.timer = undefined
     this.session.cookies.off('changed', this.onChanged)
     rmSync(this.file, { force: true })
   }

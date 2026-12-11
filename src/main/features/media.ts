@@ -39,6 +39,7 @@ export class Media implements FloatingHost {
     this.floating.dispose()
     this.state = mediaState.emptyMedia()
     this.onScreen.clear()
+    this.videoTabs.clear()
   }
 
   sync(nowOnScreen: Set<ID>): void {
@@ -61,8 +62,10 @@ export class Media implements FloatingHost {
     }
     if (this.floating.tabId !== id) return
     // Same-page navigations (YouTube's next video) aren't `navigated` and keep the video.
-    if (navigated) this.change(mediaState.closed(this.state, id))
-    else this.floating.update()
+    if (navigated) {
+      this.videoTabs.delete(id)
+      this.change(mediaState.closed(this.state, id))
+    } else this.floating.update()
   }
 
   gone(id: ID): void {

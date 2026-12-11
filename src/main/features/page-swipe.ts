@@ -1,10 +1,10 @@
-import type { Rectangle, WebContents } from 'electron'
-import { IPC } from '../../shared/ipc'
+import type { Rectangle, View, WebContents } from 'electron'
+import { IPC } from '../../shared/ipc.ts'
 import type { SwipeStep } from '../core/swipe-nav'
 import type { LiveTab } from '../core/tab'
 import type { MainWindow } from '../core/window'
 
-const SETTLE_MS = 200
+const CANCEL_SETTLE_MS = 180
 
 export interface SwipeTarget {
   tab: LiveTab
@@ -18,6 +18,7 @@ interface Swipe extends SwipeTarget {
   offset: number
   progress: number
   timer?: ReturnType<typeof setTimeout>
+  onDone?: () => void
 }
 
 export class PageSwipe {
@@ -30,6 +31,7 @@ export class PageSwipe {
 
   /** Slides a tab's page `offset` toward where the swipe goes, uncovering the arrow behind it; false if this browser doesn't show it. */
   show(page: WebContents, step: SwipeStep, offset: number, progress: number): boolean {
+    if (this.current?.tab.wc === page && this.current.onDone) this.end()
     const swipe = this.current?.tab.wc === page ? this.current : this.start(page)
     if (!swipe) return false
     clearTimeout(swipe.timer)
@@ -38,19 +40,35 @@ export class PageSwipe {
     return true
   }
 
-  hide(page: WebContents): void {
+  hide(page: WebContents, opts?: { durationMs?: number; onDone?: () => void }): boolean {
     const swipe = this.current
-    if (swipe?.tab.wc !== page) return
+    if (swipe?.tab.wc !== page) return false
     clearTimeout(swipe.timer)
+    swipe.onDone = opts?.onDone
+    const duration = opts?.durationMs ?? CANCEL_SETTLE_MS
+    if (swipe.offset <= 0.5 || duration <= 0) {
+      this.end()
+      return true
+    }
     const { offset, progress } = swipe
-    const started = Date.now()
+    const started = performance.now()
     const settle = () => {
-      const remaining = (1 - Math.min(1, (Date.now() - started) / SETTLE_MS)) ** 2
+      const t = Math.min(1, (performance.now() - started) / duration)
+      const remaining = (1 - t) ** 2
       if (remaining === 0 || swipe.tab.destroyed || !swipe.window.open) return this.end()
       this.slide(swipe, offset * remaining, progress * remaining)
-      swipe.timer = setTimeout(settle, 16)
+      swipe.timer = setTimeout(settle, 8)
     }
-    settle()
+    swipe.timer = setTimeout(settle, 8)
+    return true
+  }
+
+  boundsFor(view: View, rect: Rectangle): Rectangle {
+    if (this.current && this.current.tab.view === view) {
+      this.current.base = rect
+      return { ...rect, x: rect.x + Math.round(this.current.step === 'back' ? this.current.offset : -this.current.offset) }
+    }
+    return rect
   }
 
   private start(page: WebContents): Swipe | undefined {
@@ -74,10 +92,16 @@ export class PageSwipe {
   private end(): void {
     const swipe = this.current
     if (!swipe) return
+    const onDone = swipe.onDone
     clearTimeout(swipe.timer)
     this.current = undefined
-    if (!swipe.window.open) return
-    swipe.window.main.ui.send(IPC.swipe, null)
-    if (!swipe.tab.destroyed) swipe.relayout()
+    if (swipe.window.open) {
+      swipe.window.main.ui.send(IPC.swipe, null)
+      if (!swipe.tab.destroyed) {
+        if (swipe.window.main.isShown(swipe.tab.view)) swipe.tab.view.setBounds(swipe.base)
+        else swipe.relayout()
+      }
+    }
+    onDone?.()
   }
 }

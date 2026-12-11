@@ -100,7 +100,7 @@ export function useBoard(loaded: CanvasLoad, boardRef: RefObject<HTMLDivElement 
   })
 
   useLayoutEffect(() => {
-    if (!fitBoard.current || itemsRef.current.some((item) => item.kind === 'text' && !item.width)) return
+    if (!fitBoard.current) return
     fitBoard.current = false
     reveal(boundsOf(itemsRef.current))
   })

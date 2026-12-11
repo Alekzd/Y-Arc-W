@@ -107,6 +107,7 @@ export class WorkService {
   private readonly dbs = new Map<ID, WorkDb>()
   private readonly cliRuns = new Map<ID, TrackedCliRun>()
   private readonly startingCanvases = new Map<ID, StartingRun>()
+  private readonly runSpaces = new Map<string, ID>()
   private cliHost: WorkCliHost | undefined
 
   constructor(
@@ -268,6 +269,7 @@ export class WorkService {
       t3Binding: opts.t3Binding
     }
     this.cliRuns.set(canvasId, tracked)
+    this.runSpaces.set(run.runId, spaceId)
     const now = run.startedAt || Date.now()
     const db = this.db(profileId)
     if (db.getCanvasMeta(canvasId)) {
@@ -406,7 +408,7 @@ export class WorkService {
         this.attachedTabBlock(spaceId, req.attachedTabIds),
         'User request:\n'
       ].filter(Boolean).join('\n\n')
-      const fullPrompt = header + truncateUtf16Safe(prompt, CLI_MAX_PROMPT_CHARS - header.length)
+      const fullPrompt = header + truncateUtf16Safe(prompt, Math.max(0, CLI_MAX_PROMPT_CHARS - header.length))
 
       const binding = this.getT3Binding(profileId, canvasId)
       const projectId = req.projectId?.trim() ?? binding?.projectId ?? this.t3Bridge.getCatalog().defaultProjectId
@@ -451,7 +453,10 @@ export class WorkService {
     const binding = this.dbs.get(profileId)?.getT3Binding(canvasId)
     if (binding && T3_THREAD_IDENTITY.every((key) => binding[key] === activeBinding[key])) {
       const updated = this.setT3Binding(profileId, canvasId, { threadId })
-      if (updated && tracked) tracked.t3Binding = updated
+      if (updated) {
+        if (start) start.t3Binding = updated
+        if (tracked) tracked.t3Binding = updated
+      }
     }
   }
 
@@ -521,6 +526,17 @@ export class WorkService {
         tracked.t3AssistantSynced = true
         if (existingById.has(`${tracked.run.runId}:assistant`)) {
           placeholderRemoved = db.deleteMessage(canvasId, `${tracked.run.runId}:assistant`) || placeholderRemoved
+        }
+      }
+    }
+    if (mapped.length > 0) {
+      for (const existing of existingMessages) {
+        if (
+          existing.threadId === threadId &&
+          existing.runId &&
+          (existing.id.endsWith(':user') || existing.id.endsWith(':assistant'))
+        ) {
+          placeholderRemoved = db.deleteMessage(canvasId, existing.id) || placeholderRemoved
         }
       }
     }
@@ -758,8 +774,10 @@ export class WorkService {
   }
 
   onCliCleanup(run: CliRunInfo): void {
+    const rememberedSpaceId = this.runSpaces.get(run.runId)
+    this.runSpaces.delete(run.runId)
     if (run.status !== 'stopped') return
-    const spaceId = this.dbs.get(run.profileId)?.getCanvasMeta(run.canvasId)?.spaceId
+    const spaceId = this.dbs.get(run.profileId)?.getCanvasMeta(run.canvasId)?.spaceId ?? rememberedSpaceId
     if (!spaceId) {
       this.clearCanvasRuns(run.canvasId)
       return
@@ -893,9 +911,9 @@ export class WorkService {
       const snapshot = this.getCanvas(fromProfileId, meta.id)
       if (!snapshot) continue
       this.db(toProfileId).importCanvasSnapshot(snapshot, toProfileId, this.getT3Binding(fromProfileId, meta.id))
+      this.db(fromProfileId).deleteCanvas(meta.id)
       movedIds.push(meta.id)
     }
-    this.db(fromProfileId).deleteSpaceCanvases(spaceId)
     for (const id of movedIds) this.onChanged?.(toProfileId, id)
     return movedIds
   }
@@ -905,7 +923,10 @@ export class WorkService {
       const meta = this.db(fromProfileId).moveCanvasSpace(canvasId, targetSpaceId)
       if (meta) {
         const tracked = this.cliRuns.get(canvasId)
-        if (tracked) tracked.spaceId = targetSpaceId
+        if (tracked) {
+          tracked.spaceId = targetSpaceId
+          this.runSpaces.set(tracked.run.runId, targetSpaceId)
+        }
         this.onChanged?.(fromProfileId, canvasId)
       }
       return meta
@@ -1138,6 +1159,7 @@ export class WorkService {
       if (tracked.flushTimer) clearTimeout(tracked.flushTimer)
     }
     this.cliRuns.clear()
+    this.runSpaces.clear()
     for (const db of this.dbs.values()) {
       db.close()
     }

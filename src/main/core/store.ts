@@ -66,32 +66,43 @@ export function defaultState(): PersistedState {
 
 export function normalize(raw: Partial<PersistedState>): PersistedState {
   const base = defaultState()
-  const profiles = raw.profiles?.length ? raw.profiles : base.profiles
-  const spaces = (raw.spaces?.length ? raw.spaces : base.spaces).map((s) => ({
+  const src = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}
+  const validProfiles = Array.isArray(src.profiles)
+    ? src.profiles.filter((p): p is Profile => !!p && typeof p === 'object' && typeof (p as Profile).id === 'string' && (p as Profile).id.length > 0)
+    : []
+  const profiles = validProfiles.length ? validProfiles : base.profiles
+  const validSpaces = Array.isArray(src.spaces)
+    ? src.spaces.filter((s): s is Space => !!s && typeof s === 'object' && typeof (s as Space).id === 'string' && (s as Space).id.length > 0)
+    : []
+  const spaces = (validSpaces.length ? validSpaces : base.spaces).map((s) => ({
     ...s,
-    pinned: s.pinned ?? [],
-    today: s.today ?? [],
-    splits: (s.splits ?? []).flatMap((sp) => upgradeSplit(sp) ?? []),
+    pinned: Array.isArray(s.pinned) ? s.pinned : [],
+    today: Array.isArray(s.today) ? s.today : [],
+    splits: (Array.isArray(s.splits) ? s.splits : []).flatMap((sp) => upgradeSplit(sp) ?? []),
     profileId: profiles.some((p) => p.id === s.profileId) ? s.profileId : profiles[0].id
   }))
-  const settings = { ...DEFAULT_SETTINGS, ...raw.settings }
+  const rawSettings = src.settings && typeof src.settings === 'object' ? (src.settings as Partial<Settings>) : undefined
+  const settings = { ...DEFAULT_SETTINGS, ...rawSettings }
   if (settings.littleArcProfileId && !profiles.some((p) => p.id === settings.littleArcProfileId)) {
     settings.littleArcProfileId = ''
   }
+  const rawLittleArc = src.littleArc && typeof src.littleArc === 'object' ? (src.littleArc as PersistedState['littleArc']) : undefined
   return {
     version: 1,
     profiles: profiles.map(normalizeProfile),
     spaces,
-    activeSpaceId: spaces.some((s) => s.id === raw.activeSpaceId) ? raw.activeSpaceId! : spaces[0].id,
+    activeSpaceId: spaces.some((s) => s.id === src.activeSpaceId) ? (src.activeSpaceId as string) : spaces[0].id,
     settings,
-    archive: raw.archive ?? [],
-    littleArc: { size: raw.littleArc?.size, profileByHost: raw.littleArc?.profileByHost ?? {} },
-    lastSeenVersion: raw.lastSeenVersion,
-    seenSpotlights: Array.isArray(raw.seenSpotlights) ? raw.seenSpotlights.filter((id) => typeof id === 'string') : undefined,
-    getStartedUsed: Array.isArray(raw.getStartedUsed) ? raw.getStartedUsed.filter((id) => typeof id === 'string') : undefined,
-    whatsNewSeenVersion: raw.whatsNewSeenVersion,
-    waitingUpdate: raw.waitingUpdate,
-    windows: (raw.windows ?? []).filter((w) => w && typeof w.id === 'string').map((w) => ({ ...w, selected: w.selected ?? {}, splits: w.splits ?? {} }))
+    archive: Array.isArray(src.archive) ? (src.archive as PersistedState['archive']) : [],
+    littleArc: { size: rawLittleArc?.size, profileByHost: rawLittleArc?.profileByHost ?? {} },
+    lastSeenVersion: src.lastSeenVersion as PersistedState['lastSeenVersion'],
+    seenSpotlights: Array.isArray(src.seenSpotlights) ? src.seenSpotlights.filter((id): id is string => typeof id === 'string') : undefined,
+    getStartedUsed: Array.isArray(src.getStartedUsed) ? src.getStartedUsed.filter((id): id is string => typeof id === 'string') : undefined,
+    whatsNewSeenVersion: src.whatsNewSeenVersion as PersistedState['whatsNewSeenVersion'],
+    waitingUpdate: src.waitingUpdate as PersistedState['waitingUpdate'],
+    windows: (Array.isArray(src.windows) ? src.windows : [])
+      .filter((w): w is PersistedState['windows'][number] => !!w && typeof w === 'object' && typeof (w as { id?: unknown }).id === 'string')
+      .map((w) => ({ ...w, selected: w.selected ?? {}, splits: w.splits ?? {} }))
   }
 }
 

@@ -1,7 +1,7 @@
 import { getDomain } from 'tldts-experimental'
 import type { DropTarget } from '../../shared/actions'
 import { effectiveArchiveHours } from '../../shared/settings.ts'
-import { paneIds, planTidyToday, removeFromSplits, restoreTodayOrder, splitOf } from '../../shared/split.ts'
+import { MAX_PANES, paneIds, planTidyToday, removeFromSplits, restoreTodayOrder, splitOf } from '../../shared/split.ts'
 import { containsNode, findCanvas, findFolder, findInPinned, findItem, profileOfItem, reorderSpaceCanvas, spaceItems, stripKind, walkPinned, type FoundItem } from '../../shared/tree.ts'
 import type { ID, PinnedCanvas, PinnedFolder, PinnedNode, PinnedTab, Space, SplitAt, TabItem } from '../../shared/types'
 import { hostOf, resolveInput } from '../../shared/url.ts'
@@ -16,6 +16,14 @@ interface ClosedTab {
   url: string
   title: string
   spaceId: ID
+}
+
+interface DetachedSpace {
+  space: Space
+  activeId?: ID
+  wasActive: boolean
+  partner?: ID
+  layoutDirty: boolean
 }
 
 /** The tabs of the sidebar: opening, closing, archiving, pinning and moving them. */
@@ -69,6 +77,13 @@ export class Tabs {
       where = 'tab'
     }
     if (where === 'split') {
+      const space = this.browser.space
+      const anchor = splitAt && findItem(this.browser.state, splitAt.target) ? splitAt.target : space.activeItemId
+      const anchorSplit = anchor ? splitOf(space.splits, anchor) : undefined
+      if (anchorSplit && paneIds(anchorSplit.root).length >= MAX_PANES) {
+        this.browser.toast(`Split View holds up to ${MAX_PANES} tabs`)
+        return
+      }
       const item = this.newTab(url, { activate: false })
       return this.browser.splits.splitWith(item.id, splitAt)
     }
@@ -92,7 +107,7 @@ export class Tabs {
       if (wasActive) canvas.space.activeItemId = undefined
       if (canvas.canvas.temporary) this.browser.canvases.discard(id)
       this.browser.layout()
-      if (wasActive && canvas.space.id === this.browser.space.id) this.browser.focusWhatIsShown()
+      if (wasActive && canvas.space.id === this.browser.space.id) this.browser.focusWhatIsShown?.()
       return this.browser.changed()
     }
     const found = findItem(this.browser.state, id)
@@ -100,34 +115,17 @@ export class Tabs {
     const loc = found.loc
     const spaces = this.spacesForFound(found)
     if (spaces.length === 0) return
-    const affected = spaces.map((space) => {
-      const split = splitOf(space.splits, id)
-      const partner = split && paneIds(split.root).find((paneId) => paneId !== id)
-      const wasActive = space.activeItemId === id
-      space.splits = removeFromSplits(space.splits, id)
-      return { space, partner, wasActive }
-    })
+    const removedIds = new Set([id])
     const splitCanvasId = this.browser.workPages.clearSplitForTab(id)
+    const workCanvasByTab = splitCanvasId ? new Map([[id, splitCanvasId]]) : undefined
+    const affected = spaces.map((space) => this.detachFromSpace(space, removedIds, { workCanvasByTab }))
     this.browser.dropLive(id)
     this.mru = this.mru.filter((recent) => recent !== id)
     if (loc.kind === 'today') {
       loc.list.splice(loc.index, 1)
       this.archiveClosed(found.item, spaces[0].id)
     } else if (found.item.savedUrl) found.item.url = found.item.savedUrl
-    let activeSpaceNext: ID | undefined
-    let activeSpaceCleared = false
-    for (const { space, partner, wasActive } of affected) {
-      if (!wasActive) continue
-      const next = this.nextActiveAfter(space, id, partner ?? this.splitCanvasForSpace(space, splitCanvasId))
-      space.activeItemId = next
-      if (space.id === this.browser.space.id) {
-        if (next) activeSpaceNext = next
-        else activeSpaceCleared = true
-      }
-    }
-    if (activeSpaceNext) return this.browser.activate(activeSpaceNext)
-    this.browser.relayout()
-    if (activeSpaceCleared) this.browser.focusWhatIsShown()
+    this.finishDetach(affected, { layoutDirty: true })
   }
 
   removePinned(id: ID): void {
@@ -135,20 +133,12 @@ export class Tabs {
     if (!found || found.loc.kind !== 'pinned') return
     const space = this.browser.store.space(found.loc.spaceId)
     if (!space) return
-    const splitCanvasId = this.browser.workPages.clearSplitForTab(id)
-    const split = splitOf(space.splits, id)
-    const partner = split && paneIds(split.root).find((p) => p !== id)
-    const wasActive = space.activeItemId === id
-    space.splits = removeFromSplits(space.splits, id)
+    const detached = this.detachFromSpace(space, new Set([id]), { clearWorkSplit: true })
     this.browser.dropLive(id)
     this.mru = this.mru.filter((r) => r !== id)
     found.loc.list.splice(found.loc.index, 1)
     this.archiveClosed(found.item, space.id)
-    if (wasActive) {
-      space.activeItemId = this.nextActiveAfter(space, id, partner ?? this.splitCanvasForSpace(space, splitCanvasId))
-      if (space.activeItemId && space.id === this.browser.space.id) return this.browser.activate(space.activeItemId)
-    }
-    this.browser.relayout()
+    this.finishDetach([detached], { layoutDirty: true })
   }
 
   archive(item: Pick<TabItem, 'url' | 'title' | 'favicon'>, spaceId: ID): void {
@@ -236,25 +226,14 @@ export class Tabs {
     this.tidyUndoBySpace.delete(space.id)
     const cleared = [...space.today]
     const clearedIds = new Set(cleared.map((item) => item.id))
-    const activeId = space.activeItemId
-    const wasToday = !!activeId && clearedIds.has(activeId)
-    const activeSplit = wasToday ? splitOf(space.splits, activeId) : undefined
-    const splitPartner = activeSplit && paneIds(activeSplit.root).find((paneId) => !clearedIds.has(paneId))
-    let splitCanvasId: ID | undefined
+    const detached = this.detachFromSpace(space, clearedIds, { clearWorkSplit: true })
     for (const item of cleared) {
       this.archiveClosed(item, space.id)
-      space.splits = removeFromSplits(space.splits, item.id)
-      const clearedCanvasId = this.browser.workPages.clearSplitForTab(item.id)
-      if (item.id === activeId && clearedCanvasId) splitCanvasId = clearedCanvasId
       this.browser.dropLive(item.id)
     }
     this.mru = this.mru.filter((recent) => !clearedIds.has(recent))
     space.today = []
-    if (wasToday && activeId) {
-      space.activeItemId = this.nextActiveAfter(space, activeId, splitPartner ?? this.splitCanvasForSpace(space, splitCanvasId))
-      if (space.activeItemId) return this.browser.activate(space.activeItemId)
-    }
-    this.browser.relayout()
+    this.finishDetach([detached], { layoutDirty: true })
   }
 
   tidyToday(spaceId = this.browser.space.id): boolean {
@@ -337,7 +316,8 @@ export class Tabs {
     const fav = stripKind(found.item)
     if (fav.url && fav.url !== 'about:blank') fav.savedUrl ??= fav.url
     profile.favorites.push(fav)
-    this.browser.changed()
+    if (splitOf(space.splits, id)) this.browser.relayout()
+    else this.browser.changed()
   }
 
   move(id: ID, to: DropTarget): void {
@@ -353,6 +333,7 @@ export class Tabs {
     } else {
       const found = findItem(this.browser.state, id)
       if (!found) return
+      if (found.loc.kind !== 'favorite' && found.loc.spaceId !== space.id) return
       node = found.item
       fromList = found.loc.list
       if (found.loc.kind === 'favorite') fromFavoriteProfileId = found.loc.profileId
@@ -391,25 +372,21 @@ export class Tabs {
       return to.section === 'pinned' ? ({ ...item, kind: 'tab' } satisfies PinnedTab) : item
     })
     target.splice(Math.max(0, Math.min(index, target.length)), 0, ...moved)
-    if (fromFavoriteProfileId && to.section !== 'favorites') {
+    if (fromFavoriteProfileId && (to.section !== 'favorites' || fromFavoriteProfileId !== profile.id)) {
       const movedIds = new Set(group.map((member) => member.id))
       for (const sibling of this.browser.state.spaces) {
         if (sibling.profileId !== fromFavoriteProfileId || sibling.id === space.id) continue
-        const activeId = sibling.activeItemId
-        const wasActive = !!activeId && movedIds.has(activeId)
-        const activeSplit = wasActive ? splitOf(sibling.splits, activeId) : undefined
-        const splitPartner = activeSplit && paneIds(activeSplit.root).find((paneId) => !movedIds.has(paneId))
-        let splitCanvasId: ID | undefined
+        const workCanvasByTab = new Map<ID, ID>()
         for (const movedId of movedIds) {
-          sibling.splits = removeFromSplits(sibling.splits, movedId)
           const canvasId = this.browser.workPages.canvasForSplitTab?.(movedId)
           if (canvasId && this.splitCanvasForSpace(sibling, canvasId)) {
             this.browser.workPages.clearSplitForTab(movedId)
-            if (movedId === activeId) splitCanvasId = canvasId
+            workCanvasByTab.set(movedId, canvasId)
           }
         }
-        if (wasActive && activeId) {
-          sibling.activeItemId = this.nextActiveAfter(sibling, activeId, splitPartner ?? splitCanvasId)
+        const detached = this.detachFromSpace(sibling, movedIds, { workCanvasByTab })
+        if (detached.wasActive && detached.activeId) {
+          sibling.activeItemId = this.nextActiveAfter(sibling, detached.activeId, detached.partner)
         }
       }
     }
@@ -440,27 +417,16 @@ export class Tabs {
           else if (node.kind === 'canvas') movedCanvases.push(node)
         }
         const movedIds = new Set<ID>([...movedTabs.map((t) => t.id), ...movedCanvases.map((c) => c.id)])
-        const activeId = from.activeItemId
-        const wasActive = !!activeId && movedIds.has(activeId)
-        const activeSplit = wasActive ? splitOf(from.splits, activeId) : undefined
-        const splitPartner = activeSplit && paneIds(activeSplit.root).find((paneId) => !movedIds.has(paneId))
-        let splitCanvasId: ID | undefined
+        const detached = this.detachFromSpace(from, movedIds, { clearWorkSplit: true })
         list.splice(index, 1)
         for (const tab of movedTabs) {
-          from.splits = removeFromSplits(from.splits, tab.id)
-          const clearedCanvasId = this.browser.workPages.clearSplitForTab(tab.id)
-          if (tab.id === activeId && clearedCanvasId) splitCanvasId = clearedCanvasId
           if (from.profileId !== target.profileId) this.browser.dropLive(tab.id)
         }
         for (const movedCanvas of movedCanvases) {
           if (from.profileId !== target.profileId) this.browser.canvases.moveFiles(movedCanvas.id, from.profileId, target.profileId)
         }
         target.pinned.push(folder)
-        if (wasActive && activeId) {
-          from.activeItemId = this.nextActiveAfter(from, activeId, splitPartner ?? this.splitCanvasForSpace(from, splitCanvasId))
-          if (from.id === this.browser.space.id && from.activeItemId) return this.browser.activate(from.activeItemId)
-        }
-        this.browser.relayout()
+        this.finishDetach([detached], { layoutDirty: true })
         return
       }
       const workMeta = this.browser.work.findCanvasMeta(
@@ -474,36 +440,24 @@ export class Tabs {
     if (!target || found.loc.kind === 'favorite') return
     const from = this.browser.store.space(found.loc.spaceId)!
     if (from.id === target.id) return
-    const split = splitOf(from.splits, id)
-    const splitPartner = split && paneIds(split.root).find((paneId) => paneId !== id)
-    const splitCanvasId = this.browser.workPages.clearSplitForTab(id)
-    const wasActive = from.activeItemId === id
+    const detached = this.detachFromSpace(from, new Set([id]), { clearWorkSplit: true })
     found.loc.list.splice(found.loc.index, 1)
-    from.splits = removeFromSplits(from.splits, id)
     const item = stripKind(found.item)
     if (found.loc.kind === 'pinned') target.pinned.push({ ...item, kind: 'tab' })
     else target.today.unshift(item)
     if (from.profileId !== target.profileId) this.browser.dropLive(id)
-    if (wasActive) {
-      from.activeItemId = this.nextActiveAfter(from, id, splitPartner ?? this.splitCanvasForSpace(from, splitCanvasId))
-      if (from.id === this.browser.space.id) return this.browser.activate(id)
-    }
-    this.browser.relayout()
+    this.finishDetach([detached], { layoutDirty: true })
   }
 
   /** For tabs already taken out of the sidebar. */
   forgetPinned(space: Space, nodes: PinnedNode[]): void {
-    const wasActive = space.activeItemId
-    for (const node of walkPinned(nodes)) {
-      if (node.kind !== 'tab') continue
-      this.browser.dropLive(node.id)
-      space.splits = removeFromSplits(space.splits, node.id)
-      this.browser.workPages.clearSplitForTab(node.id)
-      this.mru = this.mru.filter((recent) => recent !== node.id)
-      if (space.activeItemId === node.id) space.activeItemId = this.nextActiveAfter(space, node.id)
-    }
-    if (space.activeItemId !== wasActive && space.activeItemId) return this.browser.activate(space.activeItemId)
-    this.browser.relayout()
+    const tabIds = new Set<ID>()
+    for (const node of walkPinned(nodes)) if (node.kind === 'tab') tabIds.add(node.id)
+    if (tabIds.size === 0) return this.browser.relayout()
+    const detached = this.detachFromSpace(space, tabIds, { clearWorkSplit: true })
+    for (const id of tabIds) this.browser.dropLive(id)
+    this.mru = this.mru.filter((recent) => !tabIds.has(recent))
+    this.finishDetach([detached], { layoutDirty: true })
   }
 
   resetToSaved(id: ID): void {
@@ -550,45 +504,87 @@ export class Tabs {
     return undefined
   }
 
+  private detachFromSpace(
+    space: Space,
+    removedIds: ReadonlySet<ID>,
+    opts?: { clearWorkSplit?: boolean; workCanvasByTab?: ReadonlyMap<ID, ID> }
+  ): DetachedSpace {
+    const activeId = space.activeItemId
+    const wasActive = !!activeId && removedIds.has(activeId)
+    const activeSplit = wasActive ? splitOf(space.splits, activeId) : undefined
+    let partner = activeSplit && paneIds(activeSplit.root).find((paneId) => !removedIds.has(paneId))
+    let layoutDirty = false
+    let splitCanvasId = activeId ? opts?.workCanvasByTab?.get(activeId) : undefined
+    for (const removedId of removedIds) {
+      if (splitOf(space.splits, removedId)) {
+        space.splits = removeFromSplits(space.splits, removedId)
+        layoutDirty = true
+      }
+      if (opts?.clearWorkSplit) {
+        const clearedCanvasId = this.browser.workPages.clearSplitForTab(removedId)
+        if (clearedCanvasId) {
+          layoutDirty = true
+          if (removedId === activeId) splitCanvasId = clearedCanvasId
+        }
+      } else if (opts?.workCanvasByTab?.has(removedId)) {
+        layoutDirty = true
+      }
+    }
+    if (!partner && splitCanvasId) {
+      partner = this.splitCanvasForSpace(space, splitCanvasId)
+    }
+    return { space, activeId, wasActive, partner, layoutDirty }
+  }
+
+  private finishDetach(affected: DetachedSpace[], opts: { layoutDirty: boolean; stateDirty?: boolean }): void {
+    let activeSpaceNext: ID | undefined
+    let activeSpaceCleared = false
+    let layoutDirty = opts.layoutDirty
+    for (const { space, activeId, wasActive, partner, layoutDirty: spaceDirty } of affected) {
+      if (spaceDirty) layoutDirty = true
+      if (!wasActive || !activeId) continue
+      const next = this.nextActiveAfter(space, activeId, partner)
+      space.activeItemId = next
+      if (space.id === this.browser.space.id) {
+        if (next) activeSpaceNext = next
+        else {
+          activeSpaceCleared = true
+          layoutDirty = true
+        }
+      }
+    }
+    if (activeSpaceNext) return this.browser.activate(activeSpaceNext)
+    if (layoutDirty) {
+      this.browser.relayout()
+      if (activeSpaceCleared) this.browser.focusWhatIsShown?.()
+      return
+    }
+    if (opts.stateDirty !== false) this.browser.changed()
+  }
+
+  private unloadItems(spaces: Space[], items: TabItem[]): void {
+    if (spaces.length === 0 || items.length === 0) return
+    const unloadedIds = new Set(items.map((item) => item.id))
+    const workCanvasByTab = new Map<ID, ID>()
+    for (const item of items) {
+      const canvasId = this.browser.workPages.clearSplitForTab(item.id)
+      if (canvasId) workCanvasByTab.set(item.id, canvasId)
+    }
+    const affected = spaces.map((space) => this.detachFromSpace(space, unloadedIds, { workCanvasByTab }))
+    for (const item of items) {
+      this.browser.dropLive(item.id)
+      if (item.savedUrl) item.url = item.savedUrl
+    }
+    this.finishDetach(affected, { layoutDirty: workCanvasByTab.size > 0 })
+  }
+
   unload(id: ID): void {
     const found = findItem(this.browser.state, id)
     if (!found) {
       this.browser.dropLive(id)
       return
     }
-    const spaces = this.spacesForFound(found)
-    if (spaces.length === 0) return
-    const splitCanvasId = this.browser.workPages.clearSplitForTab(id)
-    let layoutDirty = !!splitCanvasId
-    const affected = spaces.map((space) => {
-      const split = splitOf(space.splits, id)
-      const splitPartner = split && paneIds(split.root).find((paneId) => paneId !== id)
-      const wasActive = space.activeItemId === id
-      if (split) {
-        space.splits = removeFromSplits(space.splits, id)
-        layoutDirty = true
-      }
-      return { space, splitPartner, wasActive }
-    })
-    this.browser.dropLive(id)
-    if (found.item.savedUrl) found.item.url = found.item.savedUrl
-    let activated = false
-    for (const { space, splitPartner, wasActive } of affected) {
-      if (!wasActive) continue
-      const next = this.nextActiveAfter(space, id, splitPartner ?? this.splitCanvasForSpace(space, splitCanvasId))
-      space.activeItemId = next
-      if (space.id === this.browser.space.id) {
-        if (next) {
-          this.browser.activate(next)
-          activated = true
-        } else {
-          layoutDirty = true
-        }
-      }
-    }
-    if (activated) return
-    if (layoutDirty) this.browser.relayout()
-    else this.browser.changed()
+    this.unloadItems(this.spacesForFound(found), [found.item])
   }
 
   unloadFolder(folderId: ID): void {
@@ -600,41 +596,7 @@ export class Tabs {
       if (node.kind === 'tab' && this.browser.live.has(node.id)) liveTabs.push(node)
     }
     if (liveTabs.length === 0) return
-    const unloadedIds = new Set(liveTabs.map((node) => node.id))
-    const activeId = space.activeItemId
-    const wasActive = !!activeId && unloadedIds.has(activeId)
-    const activeSplit = activeId ? splitOf(space.splits, activeId) : undefined
-    const splitPartner = activeSplit && paneIds(activeSplit.root).find((paneId) => !unloadedIds.has(paneId))
-    let splitCanvasId: ID | undefined
-    let layoutDirty = false
-    for (const node of liveTabs) {
-      if (splitOf(space.splits, node.id)) {
-        space.splits = removeFromSplits(space.splits, node.id)
-        layoutDirty = true
-      }
-      const clearedCanvasId = this.browser.workPages.clearSplitForTab(node.id)
-      if (clearedCanvasId) {
-        layoutDirty = true
-        if (node.id === activeId) splitCanvasId = clearedCanvasId
-      }
-      this.browser.dropLive(node.id)
-      if (node.savedUrl) node.url = node.savedUrl
-    }
-    let activated = false
-    if (wasActive && activeId) {
-      const next = this.nextActiveAfter(space, activeId, splitPartner ?? this.splitCanvasForSpace(space, splitCanvasId))
-      space.activeItemId = next
-      if (space.id === this.browser.space.id) {
-        if (next) {
-          this.browser.activate(next)
-          activated = true
-        } else {
-          layoutDirty = true
-        }
-      }
-    }
-    if (!activated && layoutDirty) this.browser.relayout()
-    else this.browser.changed()
+    this.unloadItems([space], liveTabs)
     const count = liveTabs.length
     this.browser.toast(count === 1 ? 'Unloaded 1 tab' : `Unloaded ${count} tabs`)
   }

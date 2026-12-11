@@ -131,7 +131,10 @@ function waitForRedirect(state: string, ready: () => void, signal: AbortSignal):
     const finish = (error: Error | undefined, code?: string) => {
       clearTimeout(timer)
       signal.removeEventListener('abort', onAbort)
-      for (const server of servers) server.close()
+      for (const server of servers) {
+        server.close()
+        server.closeAllConnections?.()
+      }
       if (error) reject(error)
       else resolve(code!)
     }
@@ -149,7 +152,15 @@ function waitForRedirect(state: string, ready: () => void, signal: AbortSignal):
     let failed = 0
     for (const host of ['127.0.0.1', '::1']) {
       const server = createServer((request, response) => {
-        const { page, result } = handle(new URL(request.url ?? '/', REDIRECT_URI))
+        let parsed: URL
+        try {
+          parsed = new URL(request.url ?? '/', REDIRECT_URI)
+        } catch {
+          response.writeHead(400)
+          response.end()
+          return
+        }
+        const { page, result } = handle(parsed)
         response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' })
         response.end(`<!doctype html><meta charset="utf-8"><title>YARC</title><body style="font:16px system-ui;padding:48px;text-align:center">${page}</body>`)
         if (result) finish(...result)

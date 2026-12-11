@@ -40,7 +40,7 @@ function BookmarksListPopover({ state, mode, close }: { state: AppState; mode: B
     setPath([])
     setAddingFolder(false)
     setFolderTitle('')
-  }, [mode.section, mode.folderId])
+  }, [mode.profileId, mode.section, mode.folderId, mode.overflowFrom])
 
   const profile = state.profiles.find((owner) => owner.id === mode.profileId)
   const targetSection: BookmarkSection = mode.section === 'other' ? 'other' : 'bar'
@@ -65,13 +65,21 @@ function BookmarksListPopover({ state, mode, close }: { state: AppState; mode: B
   let currentItems = rootItems
   let currentFolderId: ID | undefined = mode.folderId
 
+  let validPathLength = 0
   for (const id of path) {
     const folder = currentItems.find((item): item is BookmarkFolder => item.kind === 'folder' && item.id === id)
     if (!folder) break
+    validPathLength += 1
     currentTitle = folder.title
     currentItems = folder.children
     currentFolderId = folder.id
   }
+
+  useEffect(() => {
+    if (validPathLength < path.length) {
+      setPath((prev) => prev.slice(0, validPathLength))
+    }
+  }, [validPathLength, path.length])
 
   const { item: activeItem, live, url: activeUrl, title: activeTitle } = activeTab(state)
   const canBookmarkCurrent =
@@ -234,6 +242,11 @@ function BookmarkEditorCard({ state, mode, close }: { state: AppState; mode: Boo
 
   const [title, setTitle] = useState(existing?.title ?? mode.initialTitle ?? '')
   const [url, setUrl] = useState(existing?.kind === 'link' ? existing.url : (mode.initialUrl ?? ''))
+
+  useEffect(() => {
+    setTitle(existing?.title ?? mode.initialTitle ?? '')
+    setUrl(existing?.kind === 'link' ? existing.url : (mode.initialUrl ?? ''))
+  }, [mode.bookmarkId, mode.initialTitle, mode.initialUrl, existing])
 
   const resolvedUrl = isFolder
     ? ''
