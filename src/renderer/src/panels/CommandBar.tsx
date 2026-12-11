@@ -34,6 +34,7 @@ export function CommandBar({ state, mode, close }: { state: AppState; mode: Extr
   const [suffix, setSuffix] = useState('')
   const [site, setSite] = useState<{ site: SiteSearch; backspaceRestores: string }>()
   const typing = useRef(false)
+  const composing = useRef(false)
   const prevResultsLen = useRef(0)
   const input = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
@@ -76,13 +77,13 @@ export function CommandBar({ state, mode, close }: { state: AppState; mode: Extr
 
   useEffect(() => {
     const top = results[0]
-    if (!typing.current || !query || !top?.url || !/^https?:/i.test(top.url)) return setSuffix('')
+    if (composing.current || site || !typing.current || !query || !top?.url || !/^https?:/i.test(top.url)) return setSuffix('')
     const shown = completionText(top.url)
     setSuffix(shown.toLowerCase().startsWith(query.toLowerCase()) ? shown.slice(query.length) : '')
-  }, [results, query])
+  }, [results, query, site])
 
   useLayoutEffect(() => {
-    if (suffix) input.current?.setSelectionRange(query.length, query.length + suffix.length)
+    if (suffix && !composing.current) input.current?.setSelectionRange(query.length, query.length + suffix.length)
   }, [suffix, query])
 
   const activeSel = results.length > 0 ? Math.max(0, Math.min(sel, results.length - 1)) : 0
@@ -100,15 +101,17 @@ export function CommandBar({ state, mode, close }: { state: AppState; mode: Extr
     listRef.current?.querySelector('.result.sel')?.scrollIntoView({ block: 'nearest' })
   }, [activeSel])
 
-  const run = (result: SearchResult | undefined, alt = false) => {
+  const run = (result: SearchResult | undefined, opts: { split?: boolean; newTab?: boolean } = {}) => {
+    const where = opts.newTab ? 'tab' : opts.split ? 'split' : target
+    const splitAt = where === 'split' && target === 'split' ? mode.splitAt : undefined
     if (!result) {
       const url = site ? siteSearchOrigin(site.site) : query.trim() ? query : ''
-      if (url) dispatch({ type: 'open', url, where: target, splitAt: mode.splitAt })
+      if (url) dispatch({ type: 'open', url, where, splitAt })
       return
     }
     if (isTabResult(result) && result.target) {
       close()
-      dispatch(target === 'split' || alt ? { type: 'splitWith', id: result.target, at: target === 'split' ? mode.splitAt : undefined } : { type: 'activate', id: result.target })
+      dispatch(where === 'split' ? { type: 'splitWith', id: result.target, at: splitAt } : { type: 'activate', id: result.target })
       return
     }
     if (result.kind === 'command' && result.target) {
@@ -124,7 +127,7 @@ export function CommandBar({ state, mode, close }: { state: AppState; mode: Extr
       return
     }
     if (result.kind === 'archive' && result.target) return dispatch({ type: 'archiveRestore', id: result.target })
-    dispatch({ type: 'open', url: result.url ?? result.title, where: alt ? 'split' : target, splitAt: target === 'split' ? mode.splitAt : undefined })
+    dispatch({ type: 'open', url: result.url ?? result.title, where, splitAt })
   }
 
   const placeholder = site ? `Search ${site.site.name}…` : PLACEHOLDER[target]
@@ -148,15 +151,27 @@ export function CommandBar({ state, mode, close }: { state: AppState; mode: Extr
           value={query + suffix}
           placeholder={placeholder}
           spellCheck={false}
+          onCompositionStart={() => {
+            composing.current = true
+            setSuffix('')
+          }}
+          onCompositionEnd={() => {
+            composing.current = false
+          }}
+          onMouseDown={() => {
+            typing.current = false
+            if (suffix) setSuffix('')
+          }}
           onChange={(event) => {
             const value = event.target.value
-            typing.current = (event.nativeEvent as InputEvent).inputType?.startsWith('insert') ?? false
+            typing.current = !composing.current && ((event.nativeEvent as InputEvent).inputType?.startsWith('insert') ?? false)
             const shown = query + suffix
-            const typedThroughCompletion = typing.current && suffix && shown.toLowerCase().startsWith(value.toLowerCase())
+            const typedThroughCompletion = !composing.current && typing.current && suffix && shown.toLowerCase().startsWith(value.toLowerCase())
             setSuffix(typedThroughCompletion ? shown.slice(value.length) : '')
             setQuery(value)
           }}
           onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing || event.keyCode === 229 || composing.current) return
             if (event.key === 'Tab' && !event.shiftKey && tabSite) {
               event.preventDefault()
               typing.current = false
@@ -168,25 +183,43 @@ export function CommandBar({ state, mode, close }: { state: AppState; mode: Extr
               event.preventDefault()
             } else if (event.key === 'Tab') {
               event.preventDefault()
+              typing.current = false
+              if (suffix) setSuffix('')
               if (results.length) setSel((selected) => (Math.max(0, selected) + (event.shiftKey ? -1 : 1) + results.length) % results.length)
             } else if (event.key === 'Backspace' && site && !query) {
               event.preventDefault()
               typing.current = false
               setQuery(site.backspaceRestores)
               setSite(undefined)
-            } else if (suffix && (event.key === 'ArrowRight' || event.key === 'End')) {
+            } else if (
+              (event.key === 'ArrowRight' || event.key === 'End') &&
+              !event.shiftKey &&
+              suffix &&
+              input.current?.selectionStart === query.length &&
+              input.current?.selectionEnd === query.length + suffix.length
+            ) {
+              event.preventDefault()
               typing.current = false
-              setQuery(query + suffix)
+              const accepted = query + suffix
+              setQuery(accepted)
               setSuffix('')
+              input.current.setSelectionRange(accepted.length, accepted.length)
+            } else if (event.key === 'ArrowLeft' || event.key === 'Home') {
+              typing.current = false
+              if (suffix) setSuffix('')
             } else if (event.key === 'ArrowDown') {
               event.preventDefault()
+              typing.current = false
+              if (suffix) setSuffix('')
               if (results.length > 0) setSel((selected) => Math.min(results.length - 1, Math.max(0, selected) + 1))
             } else if (event.key === 'ArrowUp') {
               event.preventDefault()
+              typing.current = false
+              if (suffix) setSuffix('')
               setSel((selected) => Math.max(0, selected - 1))
             } else if (event.key === 'Enter') {
               event.preventDefault()
-              run(results[activeSel], event.shiftKey)
+              run(results[activeSel], { split: event.shiftKey, newTab: event.altKey })
             } else if (event.key === 'Escape') {
               event.preventDefault()
               close()
@@ -205,7 +238,7 @@ export function CommandBar({ state, mode, close }: { state: AppState; mode: Extr
           {results.map((result, index) => (
             <Fragment key={result.id}>
               {result.section && result.section !== results[index - 1]?.section ? <h2 className="section">{result.section}</h2> : null}
-              <ResultRow result={result} selected={index === activeSel} activeSpaceId={state.activeSpaceId} onHover={() => setSel(index)} onClick={(event) => run(result, event.shiftKey)} />
+              <ResultRow result={result} selected={index === activeSel} activeSpaceId={state.activeSpaceId} onHover={() => setSel(index)} onClick={(event) => run(result, { split: event.shiftKey, newTab: event.altKey })} />
             </Fragment>
           ))}
         </div>

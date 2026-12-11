@@ -80,6 +80,7 @@ export function useBlankWindowDrag(options: BlankWindowDragOptions) {
 
   const onPointerDown = useCallback(
     (event: ReactPointerEvent<HTMLElement>) => {
+      if (event.pointerType !== 'mouse') return
       const { disabled, ignoreSelector } = optsRef.current
       if (
         disabled ||

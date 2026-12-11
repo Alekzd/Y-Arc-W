@@ -16,6 +16,7 @@ type BookmarkEditorMode = Extract<OverlayMode, { kind: 'bookmark-editor' }>
 export function BookmarksPopover({ state, mode, close }: { state: AppState; mode: BookmarksPopoverMode | BookmarkEditorMode; close: () => void }) {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if (event.isComposing || event.keyCode === 229) return
       if (event.key === 'Escape') {
         event.preventDefault()
         close()
@@ -140,19 +141,20 @@ function BookmarksListPopover({ state, mode, close }: { state: AppState; mode: B
                   key={node.id}
                   className="bookmarks-popover-row"
                   title={`${node.title}\n${node.url}`}
+                  onMouseDown={(event) => {
+                    if (event.button === 1) event.preventDefault()
+                  }}
                   onClick={(event) => {
                     dispatch({
                       type: 'open',
                       url: node.url,
                       where: event.ctrlKey || event.metaKey || event.button === 1 ? 'tab' : 'current'
                     })
-                    close()
                   }}
                   onAuxClick={(event) => {
                     if (event.button === 1) {
                       event.preventDefault()
                       dispatch({ type: 'open', url: node.url, where: 'tab' })
-                      close()
                     }
                   }}
                   onContextMenu={(event) => {
@@ -179,6 +181,7 @@ function BookmarksListPopover({ state, mode, close }: { state: AppState; mode: B
               value={folderTitle}
               onChange={(event) => setFolderTitle(event.target.value)}
               onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing || event.keyCode === 229) return
                 if (event.key === 'Escape') {
                   event.stopPropagation()
                   setAddingFolder(false)

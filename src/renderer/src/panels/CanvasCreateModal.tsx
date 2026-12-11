@@ -30,6 +30,7 @@ export function CanvasCreateModal({ close, incognito = false }: { close: () => v
 
   useEffect(() => {
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.isComposing || event.keyCode === 229) return
       if (event.key !== 'Escape') return
       event.preventDefault()
       close()
@@ -51,6 +52,7 @@ export function CanvasCreateModal({ close, incognito = false }: { close: () => v
   }
 
   const onPromptKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return
     if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
       event.preventDefault()
       submit()

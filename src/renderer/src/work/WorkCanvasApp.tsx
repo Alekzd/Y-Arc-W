@@ -702,6 +702,10 @@ function WorkCanvasInner() {
 
   const handleUpdateNode = useCallback(
     async (input: WorkNodeUpsertInput): Promise<boolean> => {
+      if (input.id) {
+        if (pendingDeletedNodeIdsRef.current.has(input.id)) return false
+        if (snapshotRef.current && !snapshotRef.current.nodes.some((n) => n.id === input.id)) return false
+      }
       const updated = await upsertNode(input)
       return updated !== null
     },
@@ -1279,14 +1283,29 @@ function WorkCanvasInner() {
   }, [regionDrag])
 
   useEffect(() => {
+    const onKeyDownCapture = (event: KeyboardEvent) => {
+      if (event.key !== 'Backspace' && event.key !== 'Delete') return
+      const target = event.target
+      if (!(target instanceof Element)) return
+      if (
+        event.isComposing ||
+        event.keyCode === 229 ||
+        target.closest('.react-flow__node button, .work-chat-drawer, .work-composer, .work-modal-backdrop, [role="dialog"], .work-agent-popover')
+      ) {
+        event.stopPropagation()
+      }
+    }
+
     const onKeyDown = (event: KeyboardEvent) => {
+      if (event.isComposing || event.keyCode === 229) return
       const target = event.target as HTMLElement | null
       if (
         target &&
         (target.tagName === 'INPUT' ||
           target.tagName === 'TEXTAREA' ||
           target.tagName === 'SELECT' ||
-          target.isContentEditable)
+          target.isContentEditable ||
+          !!target.closest('.work-chat-drawer, .work-composer, .work-modal-backdrop, [role="dialog"], .work-agent-popover'))
       ) {
         return
       }
@@ -1349,8 +1368,12 @@ function WorkCanvasInner() {
         void fitView(FIT_VIEW_OPTIONS)
       }
     }
+    window.addEventListener('keydown', onKeyDownCapture, true)
     window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
+    return () => {
+      window.removeEventListener('keydown', onKeyDownCapture, true)
+      window.removeEventListener('keydown', onKeyDown)
+    }
   }, [fitView, handleClearSelection, setNodes, zoomIn, zoomOut])
 
   const handleAddNode = async (kind: WorkNodeKind) => {

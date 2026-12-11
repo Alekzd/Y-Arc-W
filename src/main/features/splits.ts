@@ -1,4 +1,4 @@
-import { MAX_PANES, appendPaneIn, buildSplitPreset, flipSplit, gatherSplit, movePane, paneIds, placePaneIn, removeFromSplits, splitOf, type Side, type SplitPreset } from '../../shared/split.ts'
+import { MAX_PANES, appendPaneIn, buildSplitPreset, flipSplit, gatherSplit, movePane, paneIds, placePaneIn, removeFromSplits, splitOf, swapPanes, type Side, type SplitPreset } from '../../shared/split.ts'
 import { findItem, spaceItems } from '../../shared/tree.ts'
 import type { ID, Space, Split, SplitAt } from '../../shared/types'
 import type { Browser } from '../browser'
@@ -68,6 +68,14 @@ export class Splits {
   moveInSplit(id: ID, delta: -1 | 1): void {
     const split = splitOf(this.browser.space.splits, id)
     const root = split && movePane(split.root, id, delta)
+    if (!split || !root) return
+    split.root = root
+    this.browser.relayout()
+  }
+
+  swapInSplit(a: ID, b: ID): void {
+    const split = splitOf(this.browser.space.splits, a)
+    const root = split && swapPanes(split.root, a, b)
     if (!split || !root) return
     split.root = root
     this.browser.relayout()

@@ -210,7 +210,7 @@ export const RESERVED: Record<'mac' | 'other', Record<string, string>> = {
 }
 
 export function effectiveKeymap(mac: boolean, shortcuts: Shortcuts = {}): Map<CommandId, string[]> {
-  const claimed = new Set(Object.values(shortcuts).flat())
+  const claimed = new Set(Object.values(shortcuts).flat().map(canon))
   const free = (keys: string[]) => (claimed.size ? keys.filter((k) => !claimed.has(canon(k))) : keys)
   return new Map(BINDINGS.map((b) => [b.id, shortcuts[b.id] ?? free(mac ? b.mac : b.other)]))
 }

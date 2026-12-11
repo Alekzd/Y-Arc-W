@@ -113,7 +113,7 @@ function App() {
         )
       }
       case 'find':
-        return <FindBar key={freshOnEachOpen} />
+        return <FindBar key="find" openTick={opened} />
       case 'notice':
         return (
           <div className="notice" role="status" onMouseDown={close}>
@@ -361,7 +361,7 @@ function PeekFrame({ card, peekUrl }: { card: Rect; peekUrl?: string }) {
   )
 }
 
-function FindBar() {
+function FindBar({ openTick }: { openTick: number }) {
   const [query, setQuery] = useState('')
   const [count, setCount] = useState<{ active: number; matches: number }>()
   const input = useRef<HTMLInputElement>(null)
@@ -378,6 +378,11 @@ function FindBar() {
     })
   }, [])
 
+  useEffect(() => {
+    input.current?.focus()
+    input.current?.select()
+  }, [openTick])
+
   return (
     <div className="findbar">
       <Icon name="search" size={15} />
@@ -392,7 +397,11 @@ function FindBar() {
           dispatch({ type: 'find', query: event.target.value })
         }}
         onKeyDown={(event) => {
-          if (event.key === 'Enter' && query) dispatch({ type: 'find', query, forward: !event.shiftKey, findNext: true })
+          if (event.nativeEvent.isComposing || event.keyCode === 229) return
+          if (event.key === 'Enter') {
+            event.preventDefault()
+            if (query) dispatch({ type: 'find', query, forward: !event.shiftKey, findNext: true })
+          }
         }}
       />
       {count && query ? (

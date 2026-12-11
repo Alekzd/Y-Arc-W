@@ -220,6 +220,9 @@ export function BookmarkBar({ state, floating }: { state: AppState; floating?: b
                     })
                   }
                 }}
+                onMouseDown={(event) => {
+                  if (event.button === 1) event.preventDefault()
+                }}
                 onAuxClick={(event) => {
                   if (event.button === 1 && node.kind === 'link') {
                     event.preventDefault()

@@ -54,7 +54,7 @@ export function Sidebar({ state, floating }: { state: AppState; floating?: boole
   const [dragId, setDragId] = useState<ID>()
   const [selectedIds, setSelectedIds] = useState<ID[]>([])
   const [tidyUndoBySpace, setTidyUndoBySpace] = useState<Record<ID, boolean>>({})
-  const swipe = useRef({ distance: 0, at: 0 })
+  const swipe = useRef({ distance: 0, at: 0, cooldownUntil: 0, lockedUntilGap: false })
   const newTabRow = useRef<HTMLDivElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
   const right = !!state.settings.sidebarRight
@@ -130,15 +130,22 @@ export function Sidebar({ state, floating }: { state: AppState; floating?: boole
   }, [spaceEnter, space.id])
 
   const switchSpaceOnSwipe = (event: React.WheelEvent) => {
+    if (event.ctrlKey || state.spaces.length <= 1) return
     if (Math.abs(event.deltaX) < Math.abs(event.deltaY) * SWIPE_MIN_HORIZONTAL_RATIO) return
     const now = Date.now()
-    if (now - swipe.current.at > SWIPE_GESTURE_GAP_MS) swipe.current.distance = 0
+    const gap = now - swipe.current.at
     swipe.current.at = now
+    if (gap > SWIPE_GESTURE_GAP_MS) {
+      swipe.current.distance = 0
+      swipe.current.lockedUntilGap = false
+    }
+    if (swipe.current.lockedUntilGap || now < swipe.current.cooldownUntil) return
     swipe.current.distance += event.deltaX
     if (Math.abs(swipe.current.distance) > SWIPE_DISTANCE) {
       dispatch({ type: 'switchSpaceRelative', delta: swipe.current.distance > 0 ? 1 : -1 })
       swipe.current.distance = 0
-      swipe.current.at = now + SWIPE_COOLDOWN_MS
+      swipe.current.cooldownUntil = now + SWIPE_COOLDOWN_MS
+      swipe.current.lockedUntilGap = true
     }
   }
 
@@ -526,6 +533,7 @@ function WorkRenameInput({ initial, onDone }: { initial: string; onDone: (value:
   const ref = useRef<HTMLInputElement>(null)
   const doneRef = useRef(false)
   useEffect(() => {
+    dispatch({ type: 'sidebarPin' })
     ref.current?.focus()
     ref.current?.select()
     let stopListening: (() => void) | undefined
@@ -536,12 +544,14 @@ function WorkRenameInput({ initial, onDone }: { initial: string; onDone: (value:
     return () => {
       mounted = false
       stopListening?.()
+      dispatch({ type: 'sidebarUnpin' })
     }
   }, [])
-  const finish = (value: string | undefined) => {
+  const finish = (value: string | undefined, refocus = false) => {
     if (doneRef.current) return
     doneRef.current = true
     onDone(value === initial ? undefined : value)
+    if (refocus) dispatch({ type: 'focusPage' })
   }
   return (
     <input
@@ -550,8 +560,9 @@ function WorkRenameInput({ initial, onDone }: { initial: string; onDone: (value:
       defaultValue={initial}
       onClick={(event) => event.stopPropagation()}
       onKeyDown={(event) => {
-        if (event.key === 'Enter') finish(event.currentTarget.value)
-        if (event.key === 'Escape') finish(undefined)
+        if (event.nativeEvent.isComposing || event.keyCode === 229) return
+        if (event.key === 'Enter') finish(event.currentTarget.value, true)
+        if (event.key === 'Escape') finish(undefined, true)
       }}
       onBlur={(event) => finish(event.currentTarget.value)}
     />
@@ -1189,7 +1200,7 @@ function BottomBar({ ctx }: { ctx: Ctx }) {
   const { state, space: currentSpace, hint, setHint, dragging } = ctx
   const [draggingSpaceId, setDraggingSpaceId] = useState<ID>()
   const [spaceDrop, setSpaceDrop] = useState<{ id: ID; pos: 'before' | 'after' }>()
-  const lastWheelSwitchRef = useRef(0)
+  const spacesWheelRef = useRef({ delta: 0, at: 0, cooldownUntil: 0, lockedUntilGap: false })
   const downloading = state.downloads.some((download) => download.state === 'progressing')
   return (
     <div className="bottombar">
@@ -1199,6 +1210,7 @@ function BottomBar({ ctx }: { ctx: Ctx }) {
       <div
         className="spaces"
         onWheel={(event) => {
+          if (event.ctrlKey || state.spaces.length <= 1) return
           const el = event.currentTarget
           if (el.scrollWidth > el.clientWidth && Math.abs(event.deltaX) > Math.abs(event.deltaY)) {
             event.stopPropagation()
@@ -1206,13 +1218,30 @@ function BottomBar({ ctx }: { ctx: Ctx }) {
           }
           event.stopPropagation()
           event.preventDefault()
-          if (state.spaces.length <= 1) return
           const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
           if (delta === 0) return
           const now = Date.now()
-          if (now - lastWheelSwitchRef.current >= 140) {
-            lastWheelSwitchRef.current = now
+          const wheel = spacesWheelRef.current
+          if (event.deltaMode !== WheelEvent.DOM_DELTA_PIXEL) {
+            wheel.delta = 0
+            wheel.at = now
+            wheel.lockedUntilGap = false
             dispatch({ type: 'switchSpaceRelative', delta: delta > 0 ? 1 : -1 })
+            return
+          }
+          const gap = now - wheel.at
+          wheel.at = now
+          if (gap > 200) {
+            wheel.delta = 0
+            wheel.lockedUntilGap = false
+          }
+          if (wheel.lockedUntilGap || now < wheel.cooldownUntil) return
+          wheel.delta += delta
+          if (Math.abs(wheel.delta) >= 40) {
+            dispatch({ type: 'switchSpaceRelative', delta: wheel.delta > 0 ? 1 : -1 })
+            wheel.delta = 0
+            wheel.cooldownUntil = now + 200
+            wheel.lockedUntilGap = true
           }
         }}
         onDragOver={(event) => {

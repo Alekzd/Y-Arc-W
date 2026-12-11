@@ -93,7 +93,7 @@ export const BEND_EDITOR = { width: 320, wide: 560, margin: 12 }
 export function trafficLightsAt(frame: WindowFrame): Point {
   return {
     x: frame.settings.sidebarRight ? frame.size.width - TRAFFIC_LIGHTS.x - TRAFFIC_LIGHTS_WIDTH : TRAFFIC_LIGHTS.x,
-    y: TRAFFIC_LIGHTS.y + (!frame.topToolbarDocked && frame.sidebarRevealed ? FLOATING_SIDEBAR_INSET : 0)
+    y: TRAFFIC_LIGHTS.y + (!frame.topToolbarDocked && !frame.topToolbarRevealed && frame.sidebarRevealed ? FLOATING_SIDEBAR_INSET : 0)
   }
 }
 

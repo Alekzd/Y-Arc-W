@@ -34,6 +34,10 @@ type Gesture =
 
 const AI_PROMPT_MARKERS = new Set(['yarc://ai-prompt', 'arc://ai-prompt'])
 
+function isInsideUiChrome(target: EventTarget | null): boolean {
+  return target instanceof Element && !!target.closest('.canvas-ai-drawer, .canvas-find, .toolbar, .style-bar, .board-menu, [role="dialog"]')
+}
+
 function encodeUtf8Base64(text: string): string {
   const bytes = new TextEncoder().encode(text)
   let binary = ''
@@ -489,7 +493,7 @@ function BoardView({ loaded }: { loaded: CanvasLoad }) {
 
   const pickImage = () => fileInput.current?.click()
   const onKey = (event: KeyboardEvent) => {
-    if (editingRef.current || isTyping(event.target)) return
+    if (editingRef.current || isTyping(event.target) || isInsideUiChrome(event.target) || event.isComposing || event.keyCode === 229) return
     const commandHeld = isMac ? event.metaKey : event.ctrlKey
     const key = event.key.toLowerCase()
     const run = (action: () => void) => {
@@ -545,11 +549,22 @@ function BoardView({ loaded }: { loaded: CanvasLoad }) {
       spaceDown.current = false
       if (gestureRef.current?.kind !== 'pan') setPanning(false)
     }
+    const resetPanState = () => {
+      spaceDown.current = false
+      gestureRef.current = undefined
+      setPanning(false)
+    }
+    const offCanvasShown = arc.onCanvasShown((shown) => {
+      if (!shown) resetPanState()
+    })
     addEventListener('keydown', down)
     addEventListener('keyup', up)
+    addEventListener('blur', resetPanState)
     return () => {
       removeEventListener('keydown', down)
       removeEventListener('keyup', up)
+      removeEventListener('blur', resetPanState)
+      offCanvasShown()
     }
   }, [])
 

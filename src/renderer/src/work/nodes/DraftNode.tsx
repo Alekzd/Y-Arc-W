@@ -22,6 +22,7 @@ export function DraftNode({ data, selected }: NodeProps<DraftFlowNode>) {
   const latestMetaRef = useRef({
     id: workNode.id,
     title: workNode.title,
+    revision: workNode.revision,
     format: nodeData.format,
     language: nodeData.language,
     onUpdateNode
@@ -30,6 +31,7 @@ export function DraftNode({ data, selected }: NodeProps<DraftFlowNode>) {
   latestMetaRef.current = {
     id: workNode.id,
     title: workNode.title,
+    revision: workNode.revision,
     format: nodeData.format,
     language: nodeData.language,
     onUpdateNode
@@ -62,6 +64,7 @@ export function DraftNode({ data, selected }: NodeProps<DraftFlowNode>) {
         id: meta.id,
         kind: 'draft',
         title: meta.title,
+        expectedRevision: meta.revision,
         data: {
           kind: 'draft',
           format: meta.format,

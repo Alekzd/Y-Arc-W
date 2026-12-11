@@ -78,9 +78,16 @@ export function FavoriteTile({ item, index, ctx, onDrop }: { item: TabItem; inde
         setHint({ id: item.id, pos: event.clientX < rect.left + rect.width / 2 ? 'before' : 'after' })
       }}
       onDrop={(event) => onDrop(event, { section: 'favorites', index: dropPos === 'after' ? index + 1 : index })}
+      onMouseDown={(event) => {
+        if (event.button === 1) event.preventDefault()
+      }}
       onClick={(event: MouseEvent) => {
         if (handleMultiSelectClick(event, ctx, item.id)) return
         ctx.onClearSelect?.()
+        if (event.shiftKey && !active) {
+          dispatch({ type: 'splitWith', id: item.id })
+          return
+        }
         dispatch({ type: 'activate', id: item.id })
       }}
       onAuxClick={(event) => event.button === 1 && dispatch({ type: 'close', id: item.id })}
@@ -249,12 +256,18 @@ function SplitRow({
               title={live ? live.url : `${item.url} (Unloaded)`}
               aria-label={!live ? `${itemTitle(state, item)} (Unloaded)` : undefined}
               onDragStart={(event) => startDrag(event, item.id)}
+              onMouseDown={(event) => {
+                if (event.button === 1) event.preventDefault()
+              }}
               onClick={(event: MouseEvent) => {
                 if (handleMultiSelectClick(event, ctx, item.id)) return
                 ctx.onClearSelect?.()
                 dispatch({ type: 'activate', id: item.id })
               }}
-              onAuxClick={(event) => event.button === 1 && dispatch({ type: 'close', id: item.id })}
+              onAuxClick={(event) => {
+                if (event.button !== 1) return
+                dispatch({ type: section === 'pinned' && !live ? 'removePinned' : 'close', id: item.id })
+              }}
               onContextMenu={openMenu({ type: 'itemMenu', id: item.id, selectedIds: selected && ctx.selectedIds && ctx.selectedIds.size > 1 ? [...ctx.selectedIds] : undefined })}
             >
               <Favicon url={item.url} favicon={live?.favicon ?? item.favicon} />
@@ -284,6 +297,7 @@ function takeKeyboardFromPage(onLost: () => void): () => void {
 
 function RenameInput({ initial, onDone }: { initial: string; onDone: (value: string | undefined) => void }) {
   const ref = useRef<HTMLInputElement>(null)
+  const doneRef = useRef(false)
   useEffect(() => {
     dispatch({ type: 'sidebarPin' })
     ref.current?.focus()
@@ -294,7 +308,12 @@ function RenameInput({ initial, onDone }: { initial: string; onDone: (value: str
       dispatch({ type: 'sidebarUnpin' })
     }
   }, [])
-  const finish = (value: string | undefined) => onDone(value === initial ? undefined : value)
+  const finish = (value: string | undefined, refocus = false) => {
+    if (doneRef.current) return
+    doneRef.current = true
+    onDone(value === initial ? undefined : value)
+    if (refocus) dispatch({ type: 'focusPage' })
+  }
   return (
     <input
       ref={ref}
@@ -302,8 +321,9 @@ function RenameInput({ initial, onDone }: { initial: string; onDone: (value: str
       defaultValue={initial}
       onClick={(event) => event.stopPropagation()}
       onKeyDown={(event) => {
-        if (event.key === 'Enter') finish(event.currentTarget.value)
-        if (event.key === 'Escape') finish(undefined)
+        if (event.nativeEvent.isComposing || event.keyCode === 229) return
+        if (event.key === 'Enter') finish(event.currentTarget.value, true)
+        if (event.key === 'Escape') finish(undefined, true)
       }}
       onBlur={(event) => finish(event.currentTarget.value)}
     />
@@ -487,6 +507,9 @@ function TabRow({ item, ctx, section, folderId, index, onDrop }: { item: TabItem
           return
         }
         onDrop(event, section === 'pinned' ? { section, folderId, index: pos === 'after' ? index + 1 : index } : { section, index: pos === 'after' ? index + 1 : index })
+      }}
+      onMouseDown={(event) => {
+        if (event.button === 1) event.preventDefault()
       }}
       onClick={(event: MouseEvent) => {
         // A double-click's second click starts a rename; activating again would give the page the keyboard.

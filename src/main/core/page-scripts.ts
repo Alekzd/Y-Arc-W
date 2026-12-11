@@ -222,3 +222,8 @@ export function tellPracticePage(wc: WebContents, view: PracticeView): void {
     .catch(() => {})
 }
 
+export function exitPageFullscreen(wc: WebContents): void {
+  if (wc.isDestroyed()) return
+  void wc.executeJavaScript('document.fullscreenElement && document.exitFullscreen().catch(() => {})', true).catch(() => {})
+}
+

@@ -39,6 +39,8 @@ export function ShortcutSettings({ shortcuts }: { shortcuts: Shortcuts }) {
   useEffect(() => {
     if (!recording) return
     const onKey = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) return
       event.preventDefault()
       event.stopPropagation()
       const keys = pressed({ code: event.code, control: event.ctrlKey, meta: event.metaKey, alt: event.altKey, shift: event.shiftKey })
@@ -61,7 +63,10 @@ export function ShortcutSettings({ shortcuts }: { shortcuts: Shortcuts }) {
     }
   }, [recording, shortcuts])
 
-  const reset = (id: CommandId) => patch({ shortcuts: Object.fromEntries(Object.entries(shortcuts).filter(([commandId]) => commandId !== id)) })
+  const reset = (id: CommandId) => {
+    if (recording === id) record(undefined)
+    patch({ shortcuts: Object.fromEntries(Object.entries(shortcuts).filter(([commandId]) => commandId !== id)) })
+  }
   const clear = (id: CommandId) => {
     if (recording === id) record(undefined)
     patch({ shortcuts: { ...shortcuts, [id]: [] } })
@@ -149,6 +154,9 @@ export function ShortcutSettings({ shortcuts }: { shortcuts: Shortcuts }) {
             aria-label="Search shortcuts"
             placeholder="Search shortcuts..."
             value={query}
+            onFocus={() => {
+              if (recording) record(undefined)
+            }}
             onChange={(event) => setQuery(event.target.value)}
           />
           {query && (

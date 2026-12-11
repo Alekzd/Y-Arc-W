@@ -849,7 +849,7 @@ export function registerIpc(browsers: Iterable<Browser>): void {
     if (!pack) return { ok: false as const, error: 'Theme pack not found' }
     const space = typeof spaceId === 'string' && spaceId.trim() ? browser.store.space(spaceId.trim()) : browser.space
     if (!space) return { ok: false as const, error: 'Space not found' }
-    browser.dispatch({ type: 'updateSpace', id: space.id, chromeTheme: { ...pack.theme, packId: pack.id } })
+    browser.dispatch({ type: 'updateSpace', id: space.id, chromeTheme: { ...pack.theme, packId: pack.id }, chromeStyle: 'space' })
     if (pack.defaultMods) {
       browser.dispatch({ type: 'settings', patch: { enabledChromeMods: pack.defaultMods } })
     }

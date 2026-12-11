@@ -43,7 +43,7 @@ import type {
   TabItem,
   WindowView
 } from '../shared/types'
-import { layoutPanes, PANE_BAR, paneIds, splitOf } from '../shared/split'
+import { layoutPanes, PANE_BAR, paneIds, SPLIT_GAP, splitOf } from '../shared/split'
 import { afterEvent, startTour, type TourEvent, type TourProgress } from '../shared/tour'
 import { matchingRoute, resolvePeekRoute } from '../shared/link-routes'
 import { addressAfterNavigation, hostOf } from '../shared/url'
@@ -72,7 +72,7 @@ import { PageSwipe, type SwipeTarget } from './features/page-swipe'
 import { AgentBarView } from './core/agent-bar-view'
 import { PromptView } from './core/prompt-view'
 import { SharePicker } from './core/share-picker'
-import { setSwipeStage } from './core/swipe-nav'
+import { abortSwipe, setSwipeStage } from './core/swipe-nav'
 import { incognitoState, newId, Store } from './core/store'
 import { HistorySync } from './sync'
 import { adoptedTabView, createTabView, LiveTab, type OpenDisposition, type TabHost } from './core/tab'
@@ -120,6 +120,9 @@ class WindowSession {
   sidebarRevealHide: ReturnType<typeof setTimeout> | undefined
   topToolbarRevealHide: ReturnType<typeof setTimeout> | undefined
   fullscreenTab: LiveTab | undefined
+  fullscreenWasWindowFullscreen = false
+  extensionPopupOpen = false
+  extensionPopupCount = 0
   switcher: { order: ID[]; index: number } | undefined
   appliedBackdrop: ChromeBackdrop = 'none'
   lastOverlayThemeKey = ''
@@ -178,11 +181,16 @@ export class Browser implements TabHost {
     onClose: (_id, wc) => unguard(wc)
   })
   readonly devtools = new DockedDevtools(
-    (tab) => this.inWin(this.winOf(tab), () => this.relayout()),
+    (tab) => {
+      if (!this.wins.some((w) => w.open)) return
+      const win = this.winOf(tab)
+      if (win?.open) this.inWin(win, () => this.relayout())
+    },
     (tab, event, input) => {
       this.use(this.winOf(tab))
       handleDevtoolsInput(this, event, input)
-    }
+    },
+    (tab) => this.onTabFocus(tab)
   )
   readonly tabs = new Tabs(this)
   readonly splits = new Splits(this)
@@ -531,16 +539,36 @@ export class Browser implements TabHost {
     // The reveal hides when the pointer leaves it, but a pointer over another app sends this window no moves.
     win.on('blur', () =>
       this.inWin(window, () => {
+        for (const pane of window.layout.views) {
+          const tab = !pane.elsewhere ? this.live.get(pane.id) : undefined
+          if (tab && !tab.destroyed) abortSwipe(tab.wc)
+        }
+        if (window.extensionPopupOpen) return
+        let changed = false
         if (window.sidebarReveal && !window.tabDrag && window.main.overlayMode.kind === 'sidebar' && !window.sidebarMenuOpen) {
           window.sidebarReveal = false
           window.sidebarPinned = false
           clearTimeout(window.sidebarRevealHide)
           window.sidebarRevealHide = undefined
-          if (window.topToolbarRevealed && !window.topToolbarMenuOpen) this.setOverlay({ kind: 'sidebar' }, false)
-          else if (!window.topToolbarRevealed) this.setOverlay({ kind: 'none' }, false)
+          changed = true
         }
-        if (window.topToolbarRevealed && !window.topToolbarMenuOpen) this.setTopToolbarRevealed(false)
-        this.emitSoon()
+        if (window.topToolbarRevealed && !window.topToolbarMenuOpen) {
+          window.topToolbarRevealed = false
+          window.topToolbarPinned = false
+          clearTimeout(window.topToolbarRevealHide)
+          window.topToolbarRevealHide = undefined
+          changed = true
+        }
+        if (changed) {
+          if (window.main.overlayMode.kind === 'sidebar') {
+            const keepSidebarOverlay = window.sidebarReveal || window.topToolbarRevealed || !!window.tabDrag
+            this.setOverlay(keepSidebarOverlay ? { kind: 'sidebar' } : { kind: 'none' }, false)
+          } else {
+            this.syncPointerWatch(window)
+            this.syncTrafficLights()
+            this.emitSoon()
+          }
+        }
       })
     )
     win.on('resize', () =>
@@ -553,7 +581,12 @@ export class Browser implements TabHost {
     win.on('move', () => {
       if (!window.main.isDraggingWindow()) this.saveBounds(window)
     })
-    const stepHistory = (step: 'back' | 'forward') => this.inWin(window, () => void this.dispatch({ type: step }))
+    const stepHistory = (step: 'back' | 'forward') =>
+      this.inWin(window, () => {
+        const kind = this.window.overlayMode.kind
+        if (!this.pageInFront() && kind !== 'peek' && kind !== 'sidebar') return
+        void this.dispatch({ type: step })
+      })
     win.on('swipe', (_event, direction) => {
       if (direction === 'left') stepHistory('back')
       if (direction === 'right') stepHistory('forward')
@@ -565,6 +598,12 @@ export class Browser implements TabHost {
     for (const eventName of ['maximize', 'unmaximize', 'enter-full-screen', 'leave-full-screen'] as const) {
       win.on(eventName as 'maximize', () =>
         this.inWin(window, () => {
+          if (eventName === 'leave-full-screen' && window.fullscreenTab) {
+            window.fullscreenTab = undefined
+            window.fullscreenWasWindowFullscreen = false
+            if (window.main.overlayMode.kind === 'notice') this.setOverlay({ kind: 'none' }, false)
+            this.syncPointerWatch(window)
+          }
           this.closeTransientPopovers(window)
           this.layout()
           this.emit()
@@ -648,6 +687,7 @@ export class Browser implements TabHost {
       if (this.cur === window) this.use(this.wins[this.wins.length - 1])
       for (const other of this.wins) if (this.waitsForPage(other)) this.inWin(other, () => this.layout())
       this.syncMirrors()
+      this.media.sync(this.tabsInSight())
       this.store.save()
       return this.emitSoon()
     }
@@ -660,13 +700,16 @@ export class Browser implements TabHost {
     if (this.incognito) this.dispose()
   }
 
+  private hasWorkCanvasInSpace = (space: Space, id: ID): boolean =>
+    this.work.getCanvasMeta(space.profileId, id)?.spaceId === space.id
+
   /** Makes `window` current: the state's per-window fields become its own (window-state.ts). */
   private use(window: WindowSession): void {
     if (window === this.cur) return
     if (!window.open && this.wins.length) logProblem(`window ${short(window.view.id)} made current after it closed`)
     if (this.cur) captureView(this.state, this.cur.view, this.cur.compactActive)
     this.cur = window
-    applyView(this.state, window.view)
+    applyView(this.state, window.view, this.hasWorkCanvasInSpace)
     window.compactActive = isViewCompact(window.view, this.state.settings)
   }
 
@@ -740,9 +783,17 @@ export class Browser implements TabHost {
   sidebarOrigin(win: BaseWindow): Point | undefined {
     const window = this.wins.find((open) => open.main.win === win)
     if (!window) return undefined
+    if (window.main.overlayMode.kind === 'sidebar' && window.sidebarReveal) return window.main.sidebarOrigin()
     if (this.state.settings.topToolbar) return { x: 0, y: 0 }
     const sidebarVisible = window === this.cur ? this.state.settings.sidebarVisible : window.view.sidebarVisible
     return sidebarVisible ? { x: 0, y: 0 } : window.main.sidebarOrigin()
+  }
+
+  setExtensionPopupOpen(win: BaseWindow, open: boolean): void {
+    const window = this.wins.find((candidate) => candidate.main.win === win)
+    if (!window) return
+    window.extensionPopupCount = Math.max(0, window.extensionPopupCount + (open ? 1 : -1))
+    window.extensionPopupOpen = window.extensionPopupCount > 0
   }
 
   isMainWindow(win: BaseWindow): boolean {
@@ -841,7 +892,10 @@ export class Browser implements TabHost {
   private snapshotWith(window: WindowSession, live: AppState['live'], mode: OverlayMode = window.main.overlayMode): AppState {
     const win = window.main.win
     const open = !win.isDestroyed()
-    const baseState = this.withColorPreview(window, window === this.cur ? this.state : stateForView(this.state, window.view))
+    const baseState = this.withColorPreview(
+      window,
+      window === this.cur ? this.state : stateForView(this.state, window.view, this.hasWorkCanvasInSpace)
+    )
     const activeSpace = baseState.spaces.find((s) => s.id === baseState.activeSpaceId) ?? this.space
     const compactActive = window === this.cur ? window.compactActive : isViewCompact(window.view, baseState.settings)
     const topAutoHidden = !window.fullscreenTab && isTopToolbarAutoHidden(baseState.settings, compactActive)
@@ -895,7 +949,10 @@ export class Browser implements TabHost {
 
   private effectiveTheme(
     window: WindowSession,
-    baseState = this.withColorPreview(window, window === this.cur ? this.state : stateForView(this.state, window.view))
+    baseState = this.withColorPreview(
+      window,
+      window === this.cur ? this.state : stateForView(this.state, window.view, this.hasWorkCanvasInSpace)
+    )
   ) {
     const activeSpace = baseState.spaces.find((s) => s.id === baseState.activeSpaceId) ?? this.space
     const chromeStyle = baseState.settings.chromeStyle ?? 'charcoal'
@@ -1061,14 +1118,43 @@ export class Browser implements TabHost {
     for (const window of this.wins) if (window.open) window.main.detach(view)
   }
 
+  clearFullscreenTab(window: WindowSession = this.cur, exitWindowFullscreen = true): void {
+    if (!window?.fullscreenTab) return
+    const shouldExit = exitWindowFullscreen && !window.fullscreenWasWindowFullscreen
+    window.fullscreenTab = undefined
+    window.fullscreenWasWindowFullscreen = false
+    if (!window.open) return
+    if (window.main.overlayMode.kind === 'notice') {
+      this.inWin(window, () => this.setOverlay({ kind: 'none' }, false))
+    }
+    if (shouldExit && window.main.win.isFullScreen()) {
+      window.main.win.setFullScreen(false)
+    }
+    this.inWin(window, () => this.syncPointerWatch(window))
+  }
+
+  closeFindIfOpen(previousTab?: LiveTab): void {
+    if (this.window?.overlayMode.kind !== 'find') return
+    const target = previousTab ?? this.activeTab()
+    if (target && !target.destroyed) target.wc.stopFindInPage('clearSelection')
+    this.setOverlay({ kind: 'none' }, false)
+  }
+
   dropLive(id: ID): void {
     const tab = this.live.get(id)
     if (!tab) return
+    if (!tab.destroyed) abortSwipe(tab.wc)
+    for (const window of this.wins) {
+      if (!window.open || window.main.overlayMode.kind !== 'find') continue
+      const activeId = window === this.cur ? this.space.activeItemId : window.view.selected[window.view.activeSpaceId]
+      if (activeId === id) this.inWin(window, () => this.closeFindIfOpen(tab))
+    }
+    this.devtools.close(tab)
     this.media.gone(id)
     this.live.delete(id)
     for (const window of this.wins) {
       if (window.open) window.main.detach(tab.view)
-      if (window.fullscreenTab === tab) window.fullscreenTab = undefined
+      if (window.fullscreenTab === tab) this.clearFullscreenTab(window)
     }
     tab.destroy()
   }
@@ -1088,6 +1174,14 @@ export class Browser implements TabHost {
       }
       return
     }
+    const prevTab = this.activeTab()
+    if (prevTab?.itemId !== id) {
+      this.closeFindIfOpen(prevTab)
+      if (prevTab && !prevTab.destroyed) abortSwipe(prevTab.wc)
+    }
+    if (this.cur.fullscreenTab && this.cur.fullscreenTab.itemId !== id) {
+      this.clearFullscreenTab(this.cur)
+    }
     this.closePeek()
     let space = this.space
     if (found.loc.kind === 'favorite') {
@@ -1104,11 +1198,11 @@ export class Browser implements TabHost {
     tab.loadIfEmpty()
     this.extensions.selectTab(tab)
     this.layout()
-    if (focus && this.pageInFront()) tab.wc.focus()
+    if (focus && !this.panelInFront()) tab.wc.focus()
     this.changed()
   }
 
-  private focusWhatIsShown(): void {
+  focusWhatIsShown(): void {
     const tab = this.activeTab()
     if (tab) return tab.wc.focus()
     const canvasId = this.space.activeItemId
@@ -1122,13 +1216,17 @@ export class Browser implements TabHost {
   private activateCanvas(id: ID, focus = true): void {
     const hit = findCanvas(this.state, id)
     if (!hit) return
+    const prevTab = this.activeTab()
+    this.closeFindIfOpen(prevTab)
+    if (prevTab && !prevTab.destroyed) abortSwipe(prevTab.wc)
+    this.clearFullscreenTab(this.cur)
     this.closePeek()
     this.state.activeSpaceId = hit.space.id
     hit.space.activeItemId = id
     hit.canvas.lastActive = Date.now()
     const page = this.canvases.page(id)
     this.layout()
-    if (focus && this.pageInFront()) page.wc.focus()
+    if (focus && !this.panelInFront()) page.wc.focus()
     this.changed()
   }
 
@@ -1248,7 +1346,6 @@ export class Browser implements TabHost {
     const views: AppState['layout']['views'] = []
     let splitId: ID | undefined
     const devtools: NonNullable<AppState['layout']['devtools']> = []
-    let pageArea: Rectangle | undefined
     if (fullscreen && !fullscreen.destroyed) {
       fullscreen.view.setBorderRadius(0)
       this.show([{ view: fullscreen.view, rect: content }])
@@ -1304,11 +1401,9 @@ export class Browser implements TabHost {
             devtools.push({ id: pairedItem.id, bar: docked.bar, rect: docked.devtools })
           }
           this.show(slots)
-          pageArea = content
         } else {
           this.show([{ view: workView, rect: content }])
           views.push({ id: workMeta.id, rect: content })
-          pageArea = content
         }
       } else if (!active) {
         this.show([])
@@ -1317,6 +1412,7 @@ export class Browser implements TabHost {
         splitId = split?.id
         const panes = split ? layoutPanes(split.root, content) : [{ id: active, rect: content }]
         const slots = []
+        let pageArea: Rectangle | undefined
         for (const pane of panes) {
           const item = findItem(this.state, pane.id)?.item
           if (!item) continue
@@ -1333,9 +1429,9 @@ export class Browser implements TabHost {
             views.push({ id: pane.id, rect, bar })
             tab.sampleBarColor()
           } else {
+            pageArea = area
             slots.push({ view: tab.view, rect: area })
             views.push({ id: pane.id, rect: area })
-            pageArea = area
           }
           if (devtoolsView && docked) {
             slots.push({ view: devtoolsView, rect: docked.devtools })
@@ -1343,9 +1439,10 @@ export class Browser implements TabHost {
           }
         }
         this.show(slots)
+        this.cur.layout = { content: pageArea ?? content, views, splitId, devtools }
       }
     }
-    this.cur.layout = { content: pageArea ?? content, views, splitId, devtools }
+    if (!this.cur.layout || this.cur.layout.views !== views) this.cur.layout = { content, views, splitId, devtools }
     if (this.cur.peek) mainWindow.setTop(this.cur.peek.tab.view, peekRects(content).card)
     const mode = mainWindow.overlayMode.kind === 'peek' ? this.peekMode() : this.placed(mainWindow.overlayMode)
     if (mode.kind !== 'none') mainWindow.setOverlay(mode, overlayRect(mode, this.frame(), !!this.cur.tabDrag))
@@ -1417,6 +1514,9 @@ export class Browser implements TabHost {
       case 'switchSpace':
       case 'switchSpaceRelative':
       case 'createSpace': {
+        if (action.type !== 'switchSpace' || action.id !== this.state.activeSpaceId) {
+          this.clearFullscreenTab(this.cur)
+        }
         await dispatch(this, action)
         this.scheduleBookmarkBackfill(this.space.profileId)
         return
@@ -1446,10 +1546,23 @@ export class Browser implements TabHost {
 
   private lend(window: WindowSession, view: View): void {
     window.main.detach(view)
+    if (window.fullscreenTab?.view === view) this.clearFullscreenTab(window)
     const docked = window.layout.devtools ?? []
+    const removedDevtools = docked.filter((shown) => this.devtools.viewOf(this.live.get(shown.id)) === view)
     const keptDevtools = docked.filter((shown) => this.devtools.viewOf(this.live.get(shown.id)) !== view)
     if (keptDevtools.length !== docked.length) {
       window.layout.devtools = keptDevtools
+      for (const removed of removedDevtools) {
+        const pane = window.layout.views.find((shown) => shown.id === removed.id)
+        if (!pane) continue
+        const extraWidth = removed.bar.width + SPLIT_GAP
+        pane.rect = { ...pane.rect, width: pane.rect.width + extraWidth }
+        if (pane.bar) pane.bar = { ...pane.bar, width: pane.bar.width + extraWidth }
+        if (!pane.elsewhere) {
+          const target = this.paneView(pane.id)
+          if (target && window.main.isShown(target.view)) target.view.setBounds(pane.rect)
+        }
+      }
       return this.emitSoon()
     }
     const pane = window.layout.views.find((shown) => this.paneView(shown.id)?.view === view)
@@ -1496,8 +1609,9 @@ export class Browser implements TabHost {
       this.cur.topToolbarRevealed &&
       this.isTopAutoHidden(this.cur)
     if (returningFromPinning) mode = { kind: 'sidebar' }
+    const closingToTour = !!this.tour && mode.kind === 'none'
     if (mode.kind === 'tour') this.tour ??= startTour()
-    else if (this.tour && mode.kind === 'none') mode = { kind: 'tour' }
+    else if (closingToTour) mode = { kind: 'tour' }
     if (current.kind === 'share-picker' && mode.kind !== 'share-picker') this.sharePicker.answer(current.id)
     if (mode.kind !== 'settings') this.recordingShortcut = false
     if (mode.kind !== 'peek') this.dropPeek()
@@ -1537,11 +1651,11 @@ export class Browser implements TabHost {
     }
     this.window.setOverlay(mode, overlayRect(mode, this.frame(mode), !!this.cur.tabDrag))
     this.syncPointerWatch(this.cur)
-    if (returningFromPinning && !this.isTopToolbarPinned(this.cur)) {
+    if (returningFromPinning && !this.isTopToolbarPinned(this.cur) && !this.isPointerInTopReach(this.cur)) {
       this.scheduleTopToolbarHide(this.cur)
     }
     this.syncTrafficLights()
-    if ((mode.kind === 'none' || returningFromPinning) && refocus) this.focusWhatIsShown()
+    if ((mode.kind === 'none' || returningFromPinning || closingToTour) && refocus) this.focusWhatIsShown()
     if (mode.kind === 'command') this.tourEvent('newTab')
     this.syncPrompts()
     if (backdropChanged) this.emit()
@@ -1650,6 +1764,21 @@ export class Browser implements TabHost {
     }
   }
 
+  private isPointerInTopReach(window: WindowSession): boolean {
+    if (!window.open) return false
+    try {
+      const cursor = screen.getCursorScreenPoint()
+      const bounds = window.main.win.getContentBounds()
+      const px = cursor.x - bounds.x
+      const py = cursor.y - bounds.y
+      if (px < 0 || px >= bounds.width || py < 0 || py >= bounds.height) return false
+      const topReach = TOP_TOOLBAR_HEIGHT + (this.state.settings.bookmarkBar ? BOOKMARK_BAR_HEIGHT : 0) + TOP_TOOLBAR_REVEAL_GRACE_PX
+      return py <= topReach
+    } catch {
+      return false
+    }
+  }
+
   private setSidebarHold(field: 'sidebarPinned' | 'sidebarMenuOpen', active: boolean): void {
     const window = this.cur
     window[field] = active
@@ -1660,6 +1789,10 @@ export class Browser implements TabHost {
       return
     }
     if (window.sidebarReveal && !window.sidebarPinned && !window.sidebarMenuOpen && !window.tabDrag && window.main.overlayMode.kind === 'sidebar') {
+      if (!window.open || !window.main.win.isFocused()) {
+        this.setSidebarReveal(false)
+        return
+      }
       if (!this.isPointerInSidebarReach(window)) this.scheduleSidebarHide(window)
     }
     this.syncPointerWatch(window)
@@ -1762,8 +1895,10 @@ export class Browser implements TabHost {
 
   syncPointerWatch(window: WindowSession = this.cur): void {
     const sidebarAutoHidden = this.isSidebarAutoHidden(window)
+    const canTriggerSidebar = (kind: OverlayMode['kind']): boolean =>
+      kind === 'none' || kind === 'notice' || kind === 'tour' || (kind === 'sidebar' && !window.sidebarReveal)
     const watchSidebarReveal = window.sidebarReveal && !window.tabDrag && window.main.overlayMode.kind === 'sidebar'
-    const watchSidebarTrigger = sidebarAutoHidden && !window.sidebarReveal && !window.tabDrag && window.main.overlayMode.kind === 'none'
+    const watchSidebarTrigger = sidebarAutoHidden && !window.sidebarReveal && !window.tabDrag && canTriggerSidebar(window.main.overlayMode.kind)
     const watchTop = this.isTopAutoHidden(window)
     if (!watchSidebarReveal) {
       clearTimeout(window.sidebarRevealHide)
@@ -1786,7 +1921,7 @@ export class Browser implements TabHost {
           : pointer.x <= SIDEBAR_REVEAL_TRIGGER_PX
         if (
           !window.sidebarReveal &&
-          window.main.overlayMode.kind === 'none' &&
+          canTriggerSidebar(window.main.overlayMode.kind) &&
           window.main.win.isFocused() &&
           inWindow &&
           inVerticalBounds &&
@@ -1839,6 +1974,8 @@ export class Browser implements TabHost {
 
   openPeek(profileId: ID, url: string): void {
     if (!/^https?:\/\//i.test(url)) return
+    const prevTab = this.activeTab()
+    if (prevTab && !prevTab.destroyed) abortSwipe(prevTab.wc)
     this.dropPeek()
     const fallbackProfileId = this.store.profile(profileId) ? profileId : this.space.profileId
     const routed =
@@ -1934,6 +2071,7 @@ export class Browser implements TabHost {
     if (!this.state.settings.peekPinnedLinks || !/^https?:/i.test(url) || this.agent?.actingIn(tab.wc)) return false
     const found = findItem(this.state, tab.itemId)
     if (!found || found.loc.kind === 'today' || sameSite(tab.wc.getURL(), url)) return false
+    this.use(this.winOf(tab))
     this.openPeek(tab.profileId, url)
     return true
   }
@@ -1945,14 +2083,33 @@ export class Browser implements TabHost {
     return true
   }
 
-  onPageMouseDown(tab: LiveTab): void {
-    const window = this.winOf(tab)
+  onContentMouseDown(window: WindowSession | undefined, tab?: LiveTab): void {
     if (!window?.open) return
     this.inWin(window, () => {
-      if (this.cur.sidebarReveal && !this.cur.sidebarPinned && !this.cur.sidebarMenuOpen) {
-        this.setSidebarReveal(false)
+      const dismissSidebar = this.cur.sidebarReveal && !this.cur.sidebarPinned && !this.cur.sidebarMenuOpen
+      const dismissTop = this.cur.topToolbarRevealed && !this.cur.topToolbarMenuOpen
+      if (dismissSidebar && dismissTop && this.window.overlayMode.kind === 'sidebar') {
+        clearTimeout(this.cur.sidebarRevealHide)
+        this.cur.sidebarRevealHide = undefined
+        this.cur.sidebarReveal = false
+        this.cur.sidebarPinned = false
+        clearTimeout(this.cur.topToolbarRevealHide)
+        this.cur.topToolbarRevealHide = undefined
+        this.cur.topToolbarRevealed = false
+        this.cur.topToolbarPinned = false
+        this.setOverlay({ kind: 'none' }, false)
+      } else {
+        if (dismissSidebar) this.setSidebarReveal(false)
+        if (dismissTop) this.setTopToolbarRevealed(false)
+      }
+      if (tab && !tab.destroyed && this.space.activeItemId !== tab.itemId) {
+        this.onTabFocus(tab)
       }
     })
+  }
+
+  onPageMouseDown(tab: LiveTab): void {
+    this.onContentMouseDown(this.winOf(tab), tab)
   }
 
   setTabDrag(id: ID | undefined): void {
@@ -2005,6 +2162,7 @@ export class Browser implements TabHost {
 
   onTabDestroyed(tab: LiveTab): void {
     if (this.live.get(tab.itemId) !== tab) return
+    for (const window of this.wins) if (window.fullscreenTab === tab) this.clearFullscreenTab(window)
     this.media.gone(tab.itemId)
     const found = findItem(this.state, tab.itemId)
     if (found?.loc.kind === 'today') this.tabs.close(tab.itemId)
@@ -2035,6 +2193,7 @@ export class Browser implements TabHost {
     if (space.activeItemId === tab.itemId) return
     const split = splitOf(space.splits, tab.itemId)
     if (split && paneIds(split.root).includes(space.activeItemId ?? '')) {
+      this.closeFindIfOpen(this.activeTab())
       space.activeItemId = tab.itemId
       this.tabs.used(tab.itemId)
       this.relayout()
@@ -2042,6 +2201,7 @@ export class Browser implements TabHost {
     }
     const splitCanvasId = this.workPages.canvasForSplitTab(tab.itemId)
     if (splitCanvasId && space.activeItemId === splitCanvasId) {
+      this.closeFindIfOpen(this.activeTab())
       space.activeItemId = tab.itemId
       this.tabs.used(tab.itemId)
       this.relayout()
@@ -2070,8 +2230,10 @@ export class Browser implements TabHost {
 
   onTabFullscreen(tab: LiveTab, on: boolean): void {
     this.use(this.winOf(tab))
-    this.cur.fullscreenTab = on ? tab : undefined
+    const win = this.window.win
     if (on) {
+      if (!this.cur.fullscreenTab) this.cur.fullscreenWasWindowFullscreen = win.isFullScreen()
+      this.cur.fullscreenTab = tab
       this.cur.sidebarReveal = false
       this.cur.sidebarPinned = false
       this.cur.sidebarMenuOpen = false
@@ -2079,9 +2241,16 @@ export class Browser implements TabHost {
       this.cur.sidebarRevealHide = undefined
       this.setTopToolbarRevealed(false)
       if (this.window.overlayMode.kind === 'sidebar') this.setOverlay({ kind: 'none' }, false)
+      if (!win.isFullScreen()) win.setFullScreen(true)
+    } else {
+      const wasFullscreenTab = this.cur.fullscreenTab === tab
+      const shouldExitWindowFullscreen = wasFullscreenTab && !this.cur.fullscreenWasWindowFullscreen
+      if (wasFullscreenTab) {
+        this.cur.fullscreenTab = undefined
+        this.cur.fullscreenWasWindowFullscreen = false
+      }
+      if (shouldExitWindowFullscreen && win.isFullScreen()) win.setFullScreen(false)
     }
-    const win = this.window.win
-    if (on !== win.isFullScreen()) win.setFullScreen(on)
     this.syncPointerWatch(this.cur)
     this.layout()
     // A page in full screen could draw a fake browser or system: say whose page it is and how to leave.
@@ -2098,8 +2267,11 @@ export class Browser implements TabHost {
   adoptOpenedPage(opener: LiveTab, options: BrowserWindowConstructorOptions | undefined, disposition: OpenDisposition, url: string): WebContents {
     this.use(this.winOf(opener))
     const openerItem = findItem(this.state, opener.itemId)
-    const spaceId = openerItem && openerItem.loc.kind !== 'favorite' ? openerItem.loc.spaceId : this.space.id
-    const space = this.store.space(spaceId)!
+    const space =
+      (openerItem && openerItem.loc.kind !== 'favorite' ? this.store.space(openerItem.loc.spaceId) : undefined) ??
+      (this.space.profileId === opener.profileId
+        ? this.space
+        : this.state.spaces.find((s) => s.profileId === opener.profileId) ?? this.space)
     const item: TabItem = { id: newId(), url, title: url, lastActive: Date.now() }
     space.today.unshift(item)
     let tab: LiveTab

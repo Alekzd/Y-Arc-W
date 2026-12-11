@@ -27,15 +27,20 @@ export function useCanvasFind(board: Board) {
     const ids = textsHolding(itemsRef.current, latest.current.query ?? '')
     showMatch(matchAfter(ids.length, latest.current.current, direction), ids)
   }
-  const close = () => setQuery(undefined)
+  const close = () => {
+    setQuery(undefined)
+    document.querySelector<HTMLElement>('.canvas-page, .board')?.focus()
+  }
 
   useEffect(
     () =>
       arc.onCanvasFind((op) => {
         if (op === 'open' || latest.current.query === undefined) {
           setQuery((typed) => typed ?? '')
-          input.current?.focus()
-          input.current?.select()
+          if (latest.current.query !== undefined) {
+            input.current?.focus()
+            input.current?.select()
+          }
           return
         }
         step(op === 'next' ? 1 : -1)
@@ -43,7 +48,10 @@ export function useCanvasFind(board: Board) {
     []
   )
   useEffect(() => {
-    if (query !== undefined) input.current?.focus()
+    if (query !== undefined) {
+      input.current?.focus()
+      input.current?.select()
+    }
   }, [query === undefined])
 
   const found = matches[current] === undefined ? undefined : { current: matches[current], others: matches.filter((id) => id !== matches[current]) }
@@ -62,6 +70,7 @@ export function FindBar({ find }: { find: ReturnType<typeof useCanvasFind> }) {
         spellCheck={false}
         onChange={(event) => find.search(event.target.value)}
         onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing || event.keyCode === 229) return
           if (event.key === 'Enter') find.step(event.shiftKey ? -1 : 1)
           if (event.key === 'Escape') find.close()
           event.stopPropagation()

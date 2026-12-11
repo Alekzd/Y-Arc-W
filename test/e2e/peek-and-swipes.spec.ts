@@ -219,3 +219,31 @@ test('a two-finger swipe on a page that scrolls sideways scrolls the page instea
   await expect.poll(() => inActiveTab<number>('scrollX')).toBeLessThan(2000)
   await restsOn(id, `${base}/next-swipe-scroller`, restingX)
 })
+
+test('a long two-finger swipe never commits before fingers lift, cancels when pulled back, and commits only on release', async () => {
+  const id = await tabThatCanGoBack('swipe-hold')
+  const restingX = await pageX(id)
+  await waitPastMomentum()
+
+  // Drag 480px (> old 400px FORCE_PX) WITHOUT lifting fingers -> must stay suspended and NOT navigate
+  await slideFingers(id, 40, 12)
+  await expect.poll(() => slidBy(id, restingX)).toBeGreaterThanOrEqual(70)
+  await expect.poll(() => slidBy(id, restingX)).toBeLessThanOrEqual(110)
+  await new Promise((r) => setTimeout(r, 250))
+  expect(await urlOf(id)).toBe(`${base}/next-swipe-hold`)
+
+  // Pull back 360px (net dx = 120 < 200) WITHOUT lifting, then lift -> cancels cleanly without navigating
+  await slideFingers(id, -40, 9)
+  await liftFingers(id)
+  await expect.poll(() => pageX(id)).toBe(restingX)
+  await restsOn(id, `${base}/next-swipe-hold`, restingX)
+  await waitPastMomentum()
+
+  // Drag 480px again without lifting -> still held on current URL -> lift -> commits goBack cleanly
+  await slideFingers(id, 40, 12)
+  await expect.poll(() => slidBy(id, restingX)).toBeGreaterThanOrEqual(70)
+  expect(await urlOf(id)).toBe(`${base}/next-swipe-hold`)
+  await liftFingers(id)
+  await expect.poll(() => urlOf(id)).toBe(`${base}/swipe-hold`)
+  await expect.poll(() => pageX(id)).toBe(restingX)
+})

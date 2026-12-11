@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { devtoolsWidthWithin } from '../../shared/devtools-layout'
-import { dividers, dragBorder, SPLIT_GAP, type Divider, type Side } from '../../shared/split'
+import { dividers, dragBorder, SPLIT_GAP, type Divider } from '../../shared/split'
 import { findItem } from '../../shared/tree'
 import { applyChromeMods } from '../../shared/ipc-types'
 import type { SwipeHint } from '../../shared/ipc'
@@ -150,8 +150,8 @@ function PaneBar({ state, view, active, canDrag, dragging, dropTarget, onDragSta
   const url = live?.url || item?.url || ''
   const { bar } = view
   const color = live?.barColor
-  const focus = () => {
-    if (!active) dispatch({ type: 'activate', id: view.id })
+  const focus = (event?: React.MouseEvent) => {
+    if (!active && !(event?.target as HTMLElement | null)?.closest('button')) dispatch({ type: 'activate', id: view.id })
   }
   return (
     <>
@@ -310,12 +310,8 @@ function ContentDecor({ state }: { state: AppState }) {
             setDragPaneId(undefined)
             setDropOverPaneId(undefined)
             if (!split || !sourceId || sourceId === v.id) return
-            const sourcePane = panes.find((p) => p.id === sourceId)
-            if (!sourcePane) return
-            const dx = v.rect.x - sourcePane.rect.x
-            const dy = v.rect.y - sourcePane.rect.y
-            const side: Side = Math.abs(dx) >= Math.abs(dy) ? (dx >= 0 ? 'right' : 'left') : dy >= 0 ? 'bottom' : 'top'
-            dispatch({ type: 'placeInSplit', id: sourceId, target: v.id, side })
+            if (!panes.some((p) => p.id === sourceId)) return
+            dispatch({ type: 'swapInSplit', a: sourceId, b: v.id })
           }}
           onDragEnd={() => {
             setDragPaneId(undefined)

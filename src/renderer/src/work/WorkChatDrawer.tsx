@@ -99,6 +99,13 @@ export const WorkChatDrawer = memo(function WorkChatDrawer({
       className={cx('work-chat-drawer nodrag nowheel', hasAgentBar && 'has-agent-bar')}
       data-testid="work-chat-drawer"
       aria-label="Thread Log"
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape') return
+        if (event.nativeEvent.isComposing || event.keyCode === 229) return
+        event.preventDefault()
+        event.stopPropagation()
+        onClose()
+      }}
     >
       <div className="work-chat-drawer-header">
         <div className="work-chat-drawer-title-wrap">

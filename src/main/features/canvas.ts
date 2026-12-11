@@ -90,9 +90,25 @@ export class Canvases {
   page(id: ID): CanvasPage {
     let page = this.pages.get(id)
     if (page && !page.wc.isDestroyed()) return page
+    if (page) this.dropPage(id)
     page = new CanvasPage(id, (e, input) => {
       const cmd = commandForInput(input, process.platform === 'darwin', this.browser.state.settings.shortcuts)
       if (!cmd || !CANVAS_KEYS.has(cmd)) this.browser.handleInput(e, input)
+    })
+    page.wc.on('render-process-gone', () => {
+      if (this.pages.get(id) !== page) return
+      this.dropPage(id)
+      this.browser.layout()
+    })
+    page.wc.once('destroyed', () => {
+      if (this.pages.get(id) !== page) return
+      this.pages.delete(id)
+      this.browser.detachEverywhere(page.stage)
+    })
+    page.wc.on('input-event', (_e, input) => {
+      if (input.type !== 'mouseDown') return
+      const win = this.browser.wins.find((w) => w.open && w.main.isShown(page.stage))
+      this.browser.onContentMouseDown(win ?? this.browser.cur)
     })
     this.pages.set(id, page)
     return page

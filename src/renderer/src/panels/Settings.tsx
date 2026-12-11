@@ -55,6 +55,7 @@ export function Settings({ state, section: initial = 'general', close }: { state
   }, [initial])
   const current = SECTIONS.find((entry) => entry.id === section)!
   const onNavKey = (event: KeyboardEvent) => {
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
     event.preventDefault()
     const currentIndex = SECTIONS.findIndex((entry) => entry.id === section)
@@ -287,8 +288,13 @@ function ChromeModsGroup({ state }: { state: AppState }) {
   const syncedKey = syncedMods.join(',')
   const [localMods, setLocalMods] = useState<ChromeModId[]>(syncedMods)
   const localModsRef = useRef<ChromeModId[]>(syncedMods)
+  const pendingKeyRef = useRef<string | undefined>(undefined)
 
   useEffect(() => {
+    if (pendingKeyRef.current !== undefined) {
+      if (syncedKey !== pendingKeyRef.current) return
+      pendingKeyRef.current = undefined
+    }
     localModsRef.current = syncedMods
     setLocalMods(syncedMods)
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -298,6 +304,7 @@ function ChromeModsGroup({ state }: { state: AppState }) {
     const current = localModsRef.current
     const next = on ? [...new Set([...current, mod])] : current.filter((id) => id !== mod)
     localModsRef.current = next
+    pendingKeyRef.current = next.join(',')
     setLocalMods(next)
     patch({ enabledChromeMods: next })
   }
@@ -372,6 +379,7 @@ function AmbientWebGroup({ state }: { state: AppState }) {
             setError(undefined)
           }}
           onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing || event.keyCode === 229) return
             if (event.key === 'Enter') addDomain()
           }}
         />
@@ -548,7 +556,14 @@ function CustomSiteSearchesGroup({ state }: { state: AppState }) {
               setDraft((prev) => ({ ...prev, [field.key]: event.target.value }))
               setError(undefined)
             }}
-            onKeyDown={field.submitOnEnter ? (event) => { if (event.key === 'Enter') add() } : undefined}
+            onKeyDown={
+              field.submitOnEnter
+                ? (event) => {
+                    if (event.nativeEvent.isComposing || event.keyCode === 229) return
+                    if (event.key === 'Enter') add()
+                  }
+                : undefined
+            }
           />
         ))}
         <button className="btn primary" disabled={!draft.keyword.trim() || !draft.name.trim() || !draft.urlTemplate.trim()} onClick={add}>
@@ -625,6 +640,7 @@ function TrafficControl({ state }: { state: AppState }) {
             value={match}
             onChange={(event) => setMatch(event.target.value)}
             onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing || event.keyCode === 229) return
               if (event.key === 'Enter') add()
             }}
           />
@@ -780,7 +796,7 @@ function ClearBrowsingDataGroup({ state }: { state: AppState }) {
             const nextScope = next === 'origin' || next === 'custom' ? next : 'profile'
             setScope(nextScope)
             if (nextScope === 'custom' && !customSite.trim() && activeOrigin) {
-              setCustomSite(URL.parse(activeOrigin)?.host ?? '')
+              setCustomSite(activeOrigin.startsWith('http://') ? activeOrigin : (URL.parse(activeOrigin)?.host ?? activeOrigin))
             }
             setStatus(undefined)
           }}
@@ -890,6 +906,7 @@ function ProfileRow({ profile, state }: { profile: Profile; state: AppState }) {
         onChange={(event) => setDraft(event.target.value)}
         onBlur={commit}
         onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing || event.keyCode === 229) return
           if (event.key === 'Enter') event.currentTarget.blur()
         }}
       />

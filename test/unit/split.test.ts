@@ -168,8 +168,8 @@ test('every border between panes gets a handle, nested ones inside their own gro
 })
 
 test('dragging a border moves space between its two neighbours, keeping each at least 15%', () => {
-  assert.deepEqual(dragBorder([0.5, 0.5], 0, 100, 1000), [0.6, 0.4])
-  assert.deepEqual(dragBorder([0.5, 0.5], 0, -900, 1000), [0.15, 0.85])
+  assert.deepEqual(dragBorder([0.5, 0.5], 0, 100, 1000 + 6), [0.6, 0.4])
+  assert.deepEqual(dragBorder([0.5, 0.5], 0, -900, 1000 + 6), [0.15, 0.85])
 })
 
 // --------------------------------------------------------------- drop zones over a page

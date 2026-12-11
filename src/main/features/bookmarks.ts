@@ -1,5 +1,6 @@
 import { clipboard, Menu, type MenuItemConstructorOptions, type Session } from 'electron'
 import {
+  BOOKMARK_BAR_HEIGHT,
   TOP_TOOLBAR_HEIGHT,
   findBookmark,
   findBookmarkByUrl,
@@ -354,12 +355,13 @@ export class Bookmarks {
     }
     const nodes = this.list(profileId, section, true)
     if (!nodes) return
+    const resolvedFavicon = favicon ?? (this.originCache.get(this.cacheKey(profileId, originOf(cleanUrl))) ?? undefined)
     const item: BookmarkLink = {
       kind: 'link',
       id: newId(),
       title: title.trim() || cleanUrl,
       url: cleanUrl,
-      ...(favicon ? { favicon } : {})
+      ...(resolvedFavicon ? { favicon: resolvedFavicon } : {})
     }
     if (!insertBookmark(nodes, item, folderId)) return
     this.browser.changed()
@@ -502,16 +504,25 @@ export class Bookmarks {
   barMenu(profileId: ID): void {
     const window = this.browser.cur
     if (window.topToolbarRevealed) this.browser.setTopToolbarHold('topToolbarMenuOpen', true)
+    const page = this.currentPage()
+    const profile = this.browser.store.profile(profileId)
+    const alreadyBookmarked = !!(
+      page &&
+      profile &&
+      ((profile.bookmarks && findBookmarkByUrl(profile.bookmarks, page.url)) ||
+        (profile.otherBookmarks && findBookmarkByUrl(profile.otherBookmarks, page.url)))
+    )
     Menu.buildFromTemplate([
       {
-        label: 'Bookmark Current Page',
+        label: alreadyBookmarked ? 'Page Already Bookmarked' : 'Bookmark Current Page',
+        enabled: !alreadyBookmarked,
         click: () => {
-          const page = this.currentPage()
-          if (!page) {
+          const current = this.currentPage()
+          if (!current) {
             this.browser.toast('Open a web page to bookmark it')
             return
           }
-          this.add(profileId, page.title, page.url, page.favicon, 'bar')
+          this.add(profileId, current.title, current.url, current.favicon, 'bar')
         }
       },
       { label: 'New Folder', click: () => this.addFolder(profileId, 'New Folder', 'bar') },
@@ -525,7 +536,9 @@ export class Bookmarks {
   }
 
   private openEditor(profileId: ID, node: BookmarkNode, section: BookmarkSection): void {
-    const top = topChromeHeight(this.browser.state.settings, this.browser.window.captionHeight()) || TOP_TOOLBAR_HEIGHT
+    const settings = this.browser.state.settings
+    const baseTop = topChromeHeight(settings, this.browser.window.captionHeight()) || TOP_TOOLBAR_HEIGHT
+    const top = baseTop + (settings.bookmarkBar && this.browser.cur.topToolbarRevealed ? BOOKMARK_BAR_HEIGHT : 0)
     const width = this.browser.window.size().width
     const anchor: Rect = { x: Math.max(16, Math.round(width / 2) - 80), y: top, width: 160, height: 4 }
     this.browser.setOverlay({

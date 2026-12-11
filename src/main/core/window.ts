@@ -462,15 +462,14 @@ export class MainWindow {
           try {
             const cursor = screen.getCursorScreenPoint()
             const bounds = this.win.getContentBounds()
-            if (
-              bounds.width > 0 &&
-              bounds.height > 0 &&
-              (cursor.x < bounds.x ||
-                cursor.x >= bounds.x + bounds.width ||
-                cursor.y < bounds.y ||
-                cursor.y >= bounds.y + bounds.height)
-            ) {
-              this.pointerWatch?.({ x: cursor.x - bounds.x, y: cursor.y - bounds.y })
+            if (bounds.width > 0 && bounds.height > 0) {
+              const px = cursor.x - bounds.x
+              const py = cursor.y - bounds.y
+              const outsideWindow = px < 0 || px >= bounds.width || py < 0 || py >= bounds.height
+              const inCaptionStrip = !mac && this.captionHeight() > 0 && px >= bounds.width - 140 && py >= 0 && py < this.captionHeight()
+              if (outsideWindow || inCaptionStrip) {
+                this.pointerWatch?.({ x: px, y: py })
+              }
             }
           } catch {
             // Wayland / headless environments may not expose cursor screen coordinates.
@@ -480,8 +479,16 @@ export class MainWindow {
         const o = origin()
         this.pointerWatch?.({ x: o.x + m.x, y: o.y + m.y })
       }
+      const onDestroyed = (): void => {
+        this.pointerStops.delete(wc)
+      }
       wc.on('before-mouse-event', onMouse)
-      this.pointerStops.set(wc, () => wc.isDestroyed() || wc.off('before-mouse-event', onMouse))
+      wc.once('destroyed', onDestroyed)
+      this.pointerStops.set(wc, () => {
+        if (wc.isDestroyed()) return
+        wc.off('before-mouse-event', onMouse)
+        wc.off('destroyed', onDestroyed)
+      })
     }
     const walk = (views: View[], origin: () => Point): void => {
       for (const view of views) {

@@ -16,8 +16,15 @@ function uiWebPreferences() {
   }
 }
 
+function lockZoom(wc: WebContents): void {
+  wc.setZoomMode('disabled')
+  void wc.setVisualZoomLevelLimits(1, 1).catch(() => {})
+}
+
 function load(wc: WebContents, page: RendererPage, query?: Record<string, string>): void {
   guardUi(wc)
+  lockZoom(wc)
+  wc.on('dom-ready', () => lockZoom(wc))
   void wc.loadURL(uiPageUrl(page, query))
 }
 

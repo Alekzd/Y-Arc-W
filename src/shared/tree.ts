@@ -90,11 +90,36 @@ export function* walkPinned(nodes: PinnedNode[]): Generator<PinnedNode> {
   }
 }
 
+export function favoritesOf(state: PersistedState, space: Space): TabItem[] {
+  return state.profiles.find((p) => p.id === space.profileId)?.favorites ?? []
+}
+
 /** In sidebar order: favorites, pinned (depth-first), today. */
 export function spaceItems(state: PersistedState, space: Space): TabItem[] {
-  const profile = state.profiles.find((p) => p.id === space.profileId)
-  const out: TabItem[] = [...(profile?.favorites ?? [])]
+  const out: TabItem[] = [...favoritesOf(state, space)]
   for (const n of walkPinned(space.pinned)) if (n.kind === 'tab') out.push(n)
+  out.push(...space.today)
+  return out
+}
+
+/** Tabs currently shown in the sidebar: favorites, open pinned branches plus peeked tabs in collapsed folders, today. */
+export function visibleSpaceItems(
+  state: PersistedState,
+  space: Space,
+  live: Readonly<Record<ID, unknown>> | ReadonlySet<ID> | ReadonlyMap<ID, unknown>
+): TabItem[] {
+  const out: TabItem[] = [...favoritesOf(state, space)]
+  const peekIds = folderPeekVisibleIds(space, live)
+  const visit = (nodes: PinnedNode[], peekOnly: boolean): void => {
+    for (const node of nodes) {
+      if (node.kind === 'tab') {
+        if (!peekOnly || peekIds.has(node.id)) out.push(node)
+      } else if (node.kind === 'folder') {
+        visit(node.children, peekOnly || !node.open)
+      }
+    }
+  }
+  visit(space.pinned, false)
   out.push(...space.today)
   return out
 }
@@ -138,11 +163,13 @@ export function hasActiveTabInNodes(nodes: PinnedNode[], activeIds: ReadonlySet<
 /** Tab IDs kept visible in collapsed folders: active/split tabs plus every live tab. */
 export function folderPeekVisibleIds(
   space: Pick<Space, 'activeItemId' | 'splits'>,
-  live: Readonly<Record<ID, unknown>> | ReadonlySet<ID>
+  live: Readonly<Record<ID, unknown>> | ReadonlySet<ID> | ReadonlyMap<ID, unknown>
 ): Set<ID> {
   const ids = activeVisibleTabIds(space)
   if (live instanceof Set) {
     for (const id of live) ids.add(id)
+  } else if (live instanceof Map) {
+    for (const id of live.keys()) ids.add(id)
   } else {
     for (const id of Object.keys(live)) ids.add(id)
   }

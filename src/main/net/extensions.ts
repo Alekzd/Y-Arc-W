@@ -101,6 +101,12 @@ export class Extensions {
     const granted = (ext as unknown as LibraryInternals).api?.permissions?.permissionMap
     rt.session.extensions.on('extension-loaded', (_e, extension) => grants.restore(granted?.get(extension.id), extension.id))
     ext.on('browser-action-popup-created', (popup: Popup) => {
+      const parentWin = popup.parent
+      const popupWin = popup.browserWindow
+      if (parentWin && !parentWin.isDestroyed() && popupWin && !popupWin.isDestroyed()) {
+        b.setExtensionPopupOpen(parentWin, true)
+        popupWin.once('closed', () => b.setExtensionPopupOpen(parentWin, false))
+      }
       let lastGoodSize: PopupSize | undefined
       popup.on('will-blur-close', () => {
         const parent = popup.parent

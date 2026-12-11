@@ -244,6 +244,11 @@ export class WorkPages {
         }
       })
     })
+    page.wc.on('input-event', (_e, input) => {
+      if (input.type !== 'mouseDown') return
+      const win = this.browser.wins.find((w) => w.open && w.main.isShown(page.view))
+      this.browser.onContentMouseDown(win ?? this.browser.cur)
+    })
     this.pages.set(canvasId, { profileId, page })
     return page
   }
@@ -278,12 +283,14 @@ export class WorkPages {
     const found = this.findById(canvasId)
     if (!found) return
     const space = this.browser.store.space(found.snapshot.canvas.spaceId) ?? this.browser.space
+    this.browser.closeFindIfOpen()
+    this.browser.clearFullscreenTab()
     this.browser.closePeek()
     this.browser.state.activeSpaceId = space.id
     space.activeItemId = canvasId
     const page = this.page(found.profileId, canvasId)
     this.browser.layout()
-    if (focus && this.browser.pageInFront()) page.wc.focus()
+    if (focus && !this.browser.panelInFront()) page.wc.focus()
     this.browser.changed()
   }
 
@@ -526,8 +533,17 @@ export class WorkPages {
         }
       })
     }
+    const activeSession = this.browser.cur
     const menu = Menu.buildFromTemplate(items)
-    menu.popup({ window: this.browser.window.win })
+    if (activeSession?.open && activeSession.sidebarReveal) {
+      this.browser.inWin(activeSession, () => this.browser.setSidebarMenuOpen(true))
+    }
+    menu.popup({
+      window: this.browser.window.win,
+      callback: () => {
+        if (activeSession?.open) this.browser.inWin(activeSession, () => this.browser.setSidebarMenuOpen(false))
+      }
+    })
   }
 
   dropPage(canvasId: ID): void {

@@ -45,11 +45,15 @@ export function useAppState(): AppState | undefined {
   return state
 }
 
-/** `opened` counts changes of kind as they arrive, so a panel closed and reopened within one render still starts fresh. */
+/** `opened` increments when the overlay kind changes or when CommandBar / FindBar re-opens (e.g. Ctrl+T <-> Ctrl+L, repeat Ctrl+F), without remounting stateful panels like ThemePicker or Settings on re-emit. */
 export function useOverlayMode(): { mode: OverlayMode; opened: number } {
   const [current, setCurrent] = useState<{ mode: OverlayMode; opened: number }>({ mode: { kind: 'none' }, opened: 0 })
   useEffect(() => {
-    const take = (mode: OverlayMode) => setCurrent((c) => ({ mode, opened: c.opened + Number(mode.kind !== c.mode.kind) }))
+    const take = (mode: OverlayMode) =>
+      setCurrent((c) => ({
+        mode,
+        opened: c.opened + Number(mode.kind !== c.mode.kind || mode.kind === 'command' || mode.kind === 'find')
+      }))
     void arc.getOverlay().then(take)
     return arc.onOverlay(take)
   }, [])

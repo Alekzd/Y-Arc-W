@@ -1,7 +1,7 @@
 // The state's `activeSpaceId`, `activeItemId`, `splits` and `sidebarVisible` are always the current window's (docs/multi-window.md).
 import { isSidebarAutoHidden, normalizeCompactModePolicy } from '../../shared/sidebar-geometry.ts'
 import { paneIds, removePane } from '../../shared/split.ts'
-import { spaceItems } from '../../shared/tree.ts'
+import { spaceCanvases, spaceItems } from '../../shared/tree.ts'
 import type { ID, PersistedState, Rect, Settings, Space, Split, WindowView } from '../../shared/types'
 
 const viewCompact = new WeakMap<WindowView, boolean>()
@@ -52,20 +52,20 @@ function sidebarVisibleForView(settings: Pick<Settings, 'compactModePolicy'>, vi
     : view.sidebarVisible
 }
 
-export function applyView(state: PersistedState, view: WindowView): void {
+export function applyView(state: PersistedState, view: WindowView, hasExtraItem?: (space: Space, id: ID) => boolean): void {
   state.activeSpaceId = spaceOf(state, view)
   for (const s of state.spaces) {
-    s.activeItemId = selectedIn(state, s, view)
+    s.activeItemId = selectedIn(state, s, view, hasExtraItem)
     s.splits = splitsIn(state, s, view)
   }
   state.settings.sidebarVisible = sidebarVisibleForView(state.settings, view)
 }
 
-export function stateForView<T extends PersistedState>(state: T, view: WindowView): T {
+export function stateForView<T extends PersistedState>(state: T, view: WindowView, hasExtraItem?: (space: Space, id: ID) => boolean): T {
   return {
     ...state,
     activeSpaceId: spaceOf(state, view),
-    spaces: state.spaces.map((s) => ({ ...s, activeItemId: selectedIn(state, s, view), splits: splitsIn(state, s, view) })),
+    spaces: state.spaces.map((s) => ({ ...s, activeItemId: selectedIn(state, s, view, hasExtraItem), splits: splitsIn(state, s, view) })),
     settings: { ...state.settings, sidebarVisible: sidebarVisibleForView(state.settings, view) }
   }
 }
@@ -90,9 +90,12 @@ function spaceOf(state: PersistedState, view: WindowView): ID {
   return state.spaces.some((s) => s.id === view.activeSpaceId) ? view.activeSpaceId : state.spaces[0].id
 }
 
-function selectedIn(state: PersistedState, space: Space, view: WindowView): ID | undefined {
+function selectedIn(state: PersistedState, space: Space, view: WindowView, hasExtraItem?: (space: Space, id: ID) => boolean): ID | undefined {
   const id = view.selected[space.id]
-  return id && spaceItems(state, space).some((i) => i.id === id) ? id : undefined
+  if (!id) return undefined
+  if (spaceItems(state, space).some((i) => i.id === id)) return id
+  if (spaceCanvases(space).some((c) => c.id === id)) return id
+  return hasExtraItem?.(space, id) ? id : undefined
 }
 
 function splitsIn(state: PersistedState, space: Space, view: WindowView): Split[] {

@@ -143,7 +143,10 @@ function DeviceNameRow({ name }: { name: string }) {
         value={typed ?? name}
         onChange={(event) => setTyped(event.target.value)}
         onBlur={save}
-        onKeyDown={(event) => event.key === 'Enter' && event.currentTarget.blur()}
+        onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing || event.keyCode === 229) return
+          if (event.key === 'Enter') event.currentTarget.blur()
+        }}
       />
     </Row>
   )

@@ -2,10 +2,10 @@
 import { ipcRenderer } from 'electron'
 import { PAGE_IPC } from '../shared/ipc'
 
-/** Main says when the fingers lift; without that, a pause this long starts a new gesture. */
-const LOST_END_MS = 3000
 /** The leftover momentum a page loads into needs no lift to end: it stops by itself. */
 const MOMENTUM_GAP_MS = 200
+/** Stale sub-threshold jitter before direction is decided resets after this pause. */
+const STALE_UNDECIDED_MS = 600
 /** A trackpad's first events are tiny and often vertical: wait for this much travel before deciding which way it goes. */
 const DECIDE_PX = 10
 
@@ -36,11 +36,17 @@ const newGesture = (at: number, decided: boolean, gap: number): Gesture => ({
 })
 // A swipe's momentum keeps scrolling the page it lands on: that's the end of a gesture already used.
 let gesture = newGesture(performance.now(), true, MOMENTUM_GAP_MS)
+let lastWheelAt = 0
 
 if (window === window.top) {
   addEventListener('wheel', onWheel, { passive: true })
   ipcRenderer.on(PAGE_IPC.swipeEnd, () => {
+    if (gesture.frame) {
+      cancelAnimationFrame(gesture.frame)
+      gesture.frame = 0
+    }
     gesture.over = true
+    gesture = newGesture(lastWheelAt || performance.now(), true, MOMENTUM_GAP_MS)
   })
 }
 
@@ -59,12 +65,20 @@ function isEditableTarget(target: EventTarget | null, path: EventTarget[]): bool
   return path.some((node) => isEditableElement(node))
 }
 
-function findAnchor(target: EventTarget | null, path: EventTarget[]): HTMLAnchorElement | null {
+function hasHref(node: HTMLAnchorElement | SVGAElement): boolean {
+  return node instanceof SVGAElement ? Boolean(node.href.baseVal) : node.hasAttribute('href')
+}
+
+function findAnchor(target: EventTarget | null, path: EventTarget[]): HTMLAnchorElement | SVGAElement | null {
   for (const node of path) {
-    if (node instanceof HTMLAnchorElement && node.hasAttribute('href')) return node
+    if ((node instanceof HTMLAnchorElement || node instanceof SVGAElement) && hasHref(node)) return node
   }
-  const el = target instanceof Element ? target : target instanceof Node ? target.parentElement : null
-  return el ? el.closest<HTMLAnchorElement>('a[href]') : null
+  let el: Element | null = target instanceof Element ? target : target instanceof Node ? target.parentElement : null
+  while (el) {
+    if ((el instanceof HTMLAnchorElement || el instanceof SVGAElement) && hasHref(el)) return el
+    el = el.parentElement
+  }
+  return null
 }
 
 function onAltClick(event: MouseEvent): void {
@@ -74,9 +88,10 @@ function onAltClick(event: MouseEvent): void {
   if (isEditableTarget(event.target, path)) return
   const anchor = findAnchor(event.target, path)
   if (!anchor) return
+  const rawHref = anchor instanceof SVGAElement ? anchor.href.baseVal : anchor.href
   let resolved: URL
   try {
-    resolved = new URL(anchor.href, window.location.href)
+    resolved = new URL(rawHref, window.location.href)
   } catch {
     return
   }
@@ -88,7 +103,12 @@ function onAltClick(event: MouseEvent): void {
 
 function onWheel(e: WheelEvent): void {
   if (!e.isTrusted || e.ctrlKey || e.deltaMode !== WheelEvent.DOM_DELTA_PIXEL) return
-  if (gesture.over || e.timeStamp - gesture.at > gesture.gap) gesture = newGesture(e.timeStamp, false, LOST_END_MS)
+  lastWheelAt = e.timeStamp
+  const shouldReset =
+    gesture.over ||
+    (gesture.decided && !gesture.step && e.timeStamp - gesture.at > gesture.gap) ||
+    (!gesture.decided && e.timeStamp - gesture.at > STALE_UNDECIDED_MS)
+  if (shouldReset) gesture = newGesture(e.timeStamp, false, MOMENTUM_GAP_MS)
   const g = gesture
   g.at = e.timeStamp
   g.x += e.deltaX
@@ -103,16 +123,18 @@ function onWheel(e: WheelEvent): void {
   if (Math.abs(g.y) > 1.5 * Math.abs(g.x) && Math.abs(g.y) > 30) return cancel(g)
   // After the page's own handlers: one that cancels the scroll keeps the gesture for itself.
   setTimeout(() => {
+    if (g.over || !g.step || g !== gesture) return
     if (e.defaultPrevented) return cancel(g)
     g.frame ||= requestAnimationFrame(() => {
       g.frame = 0
+      if (g.over || !g.step || g !== gesture) return
       report(g)
     })
   })
 }
 
 function report(g: Gesture): void {
-  if (!g.step) return
+  if (g.over || !g.step || g !== gesture) return
   const dx = g.step === 'back' ? -g.x : g.x
   if (!g.reported && dx <= 0) return
   g.reported = true
@@ -120,6 +142,11 @@ function report(g: Gesture): void {
 }
 
 function cancel(g: Gesture): void {
+  if (g.frame) {
+    cancelAnimationFrame(g.frame)
+    g.frame = 0
+  }
+  g.over = true
   if (g.reported && g.step) ipcRenderer.send(PAGE_IPC.swipe, { id: g.id, step: g.step, dx: 0, cancelled: true })
   g.step = undefined
 }
@@ -127,8 +154,11 @@ function cancel(g: Gesture): void {
 /** Whether what's under the pointer, or anything around it, can still scroll that way: then the swipe scrolls it. */
 function canScroll(target: EventTarget | null, toward: number): boolean {
   const root = document.scrollingElement
-  for (let el = target instanceof Element ? target : root; el; el = el.parentElement) {
-    const scrollable = el === root || /auto|scroll|overlay/.test(getComputedStyle(el).overflowX)
+  let el: Element | null = target instanceof Element ? target : target instanceof Node ? target.parentElement : root
+  if (!el) el = root
+  for (; el; el = el.parentElement ?? (el.getRootNode() instanceof ShadowRoot ? (el.getRootNode() as ShadowRoot).host : null)) {
+    const overflowX = getComputedStyle(el).overflowX
+    const scrollable = el === root ? !/hidden|clip/.test(overflowX) : /auto|scroll|overlay/.test(overflowX)
     if (scrollable && scrollsToward(el, toward)) return true
   }
   return false

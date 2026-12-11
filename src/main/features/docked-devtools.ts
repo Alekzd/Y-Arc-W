@@ -4,7 +4,10 @@ import type { LiveTab } from '../core/tab'
 
 interface Docked {
   view: WebContentsView
-  forgetOnTabDestroyed: () => void
+  settle: () => void
+  onOpened: () => void
+  onClosed: () => void
+  onDestroyed: () => void
 }
 
 export class DockedDevtools {
@@ -12,7 +15,8 @@ export class DockedDevtools {
 
   constructor(
     private onChange: (tab: LiveTab) => void,
-    private onInput: (tab: LiveTab, event: Event, input: Input) => void
+    private onInput: (tab: LiveTab, event: Event, input: Input) => void,
+    private onFocus?: (tab: LiveTab) => void
   ) {}
 
   viewOf(tab: LiveTab | undefined): WebContentsView | undefined {
@@ -35,15 +39,24 @@ export class DockedDevtools {
     const view = devtoolsViewFor(tab.wc)
     view.setBorderRadius(8)
     view.webContents.on('before-input-event', (event, input) => this.onInput(tab, event, input))
-    const forgetOnTabDestroyed = () => this.forget(tab, view)
-    this.docked.set(tab, { view, forgetOnTabDestroyed })
+    view.webContents.on('focus', () => this.onFocus?.(tab))
+    let settle!: () => void
     const opened = new Promise<void>((resolve) => {
-      tab.wc.once('devtools-opened', () => resolve())
-      tab.wc.once('devtools-closed', () => resolve())
-      tab.wc.once('destroyed', () => resolve())
+      settle = resolve
     })
-    tab.wc.once('devtools-closed', () => this.forget(tab, view))
-    tab.wc.once('destroyed', forgetOnTabDestroyed)
+    const onOpened = () => settle()
+    const onClosed = () => {
+      settle()
+      this.forget(tab, view)
+    }
+    const onDestroyed = () => {
+      settle()
+      this.forget(tab, view)
+    }
+    this.docked.set(tab, { view, settle, onOpened, onClosed, onDestroyed })
+    tab.wc.once('devtools-opened', onOpened)
+    tab.wc.once('devtools-closed', onClosed)
+    tab.wc.once('destroyed', onDestroyed)
     tab.wc.openDevTools({ mode: 'detach' })
     return opened
   }
@@ -77,7 +90,12 @@ export class DockedDevtools {
     const docked = this.docked.get(tab)
     if (docked?.view !== view) return
     this.docked.delete(tab)
-    if (!tab.destroyed) tab.wc.off('destroyed', docked.forgetOnTabDestroyed)
+    docked.settle()
+    if (!tab.destroyed) {
+      tab.wc.off('devtools-opened', docked.onOpened)
+      tab.wc.off('devtools-closed', docked.onClosed)
+      tab.wc.off('destroyed', docked.onDestroyed)
+    }
     if (!view.webContents.isDestroyed()) view.webContents.close()
     this.onChange(tab)
   }

@@ -31,6 +31,7 @@ export class FloatingPlayer {
   private drag: { dx: number; dy: number; width: number; height: number } | undefined
   private latestOpen = 0
   private keepLifted: ReturnType<typeof setInterval> | undefined
+  private disposing = false
 
   constructor(private host: FloatingHost) {
   }
@@ -59,11 +60,11 @@ export class FloatingPlayer {
     }
     const size = await liftVideo(wc)
     if (!size || attempt !== this.latestOpen || !wanted() || wc.isDestroyed()) {
-      void lowerVideo(wc)
+      if (this.tab !== tab) void lowerVideo(wc)
       if (!wc.isDestroyed()) void wc.removeInsertedCSS(key).catch(() => {})
       return false
     }
-    this.release()
+    this.release(tab)
     this.tab = tab
     this.cssKey = key
     this.show(anchor, size)
@@ -73,7 +74,7 @@ export class FloatingPlayer {
     return true
   }
 
-  release(): LiveTab | undefined {
+  release(nextTab?: LiveTab): LiveTab | undefined {
     const tab = this.tab
     this.tab = undefined
     this.drag = undefined
@@ -86,7 +87,7 @@ export class FloatingPlayer {
     }
     if (win && tab) win.contentView.removeChildView(tab.view)
     if (tab && !tab.destroyed) {
-      void lowerVideo(tab.wc)
+      if (tab !== nextTab) void lowerVideo(tab.wc)
       if (this.cssKey) void tab.wc.removeInsertedCSS(this.cssKey).catch(() => {})
     }
     this.cssKey = undefined
@@ -95,15 +96,20 @@ export class FloatingPlayer {
 
   /** Once no window is left. Until then the panel is hidden and reused: on macOS a GPU frame reaching a destroyed panel crashes Chromium. */
   dispose(): void {
-    this.release()
-    const win = this.window
-    const controls = this.controls
-    if (win && controls) win.contentView.removeChildView(controls)
-    if (controls && !controls.webContents.isDestroyed()) controls.webContents.close()
-    win?.destroy()
-    this.win = undefined
-    this.controls = undefined
-    this.ready = false
+    this.disposing = true
+    try {
+      this.release()
+      const win = this.window
+      const controls = this.controls
+      if (win && controls) win.contentView.removeChildView(controls)
+      if (controls && !controls.webContents.isDestroyed()) controls.webContents.close()
+      win?.destroy()
+      this.win = undefined
+      this.controls = undefined
+      this.ready = false
+    } finally {
+      this.disposing = false
+    }
   }
 
   update(): void {
@@ -164,6 +170,22 @@ export class FloatingPlayer {
     win.on('resize', () => this.layout())
     win.on('resized', () => this.remember())
     win.on('moved', () => this.remember())
+    win.on('close', (e) => {
+      if (!this.disposing && this.tab) {
+        e.preventDefault()
+        this.host.closeFloating()
+      }
+    })
+    win.on('closed', () => {
+      clearInterval(this.keepLifted)
+      this.keepLifted = undefined
+      this.drag = undefined
+      this.tab = undefined
+      this.cssKey = undefined
+      this.win = undefined
+      this.controls = undefined
+      this.ready = false
+    })
     return win
   }
 

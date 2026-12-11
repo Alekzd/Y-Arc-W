@@ -77,6 +77,7 @@ export class LiveTab {
   crashed = false
   playing = false
   private lastClick = 0
+  private lastShiftInputAt = 0
   private lastActivation = 0
   private lastUnrequestedPopup = 0
 
@@ -249,6 +250,13 @@ export class LiveTab {
       if (input.type === 'mouseDown') this.host.onPageMouseDown?.(this)
       if (input.type === 'mouseUp') this.lastClick = Date.now()
       if (input.type === 'mouseDown' || input.type === 'mouseUp' || input.type === 'keyDown' || input.type === 'rawKeyDown' || input.type === 'touchEnd') this.lastActivation = Date.now()
+      if (
+        (input.type === 'mouseDown' || input.type === 'mouseUp' || input.type === 'keyDown' || input.type === 'rawKeyDown') &&
+        Array.isArray((input as { modifiers?: string[] }).modifiers) &&
+        (input as { modifiers: string[] }).modifiers.includes('shift')
+      ) {
+        this.lastShiftInputAt = Date.now()
+      }
     })
     wc.ipc.on(PAGE_IPC.peekLink, (_event, rawUrl: unknown) => {
       if (typeof rawUrl !== 'string' || rawUrl.length > 8192) return
@@ -283,8 +291,10 @@ export class LiveTab {
         this.lastUnrequestedPopup = Date.now()
       }
       if (this.host.openedByApp?.(this, url, postBody)) return { action: 'deny' }
-      // Input events from a real mouse carry no modifiers; a featureless new window right after a click is a shift-click.
-      const shiftClicked = disposition === 'new-window' && !features && Date.now() - this.lastClick < LINK_CLICK_MS
+      const shiftClicked =
+        disposition === 'new-window' &&
+        !features &&
+        (Date.now() - this.lastShiftInputAt < LINK_CLICK_MS || Date.now() - this.lastClick < LINK_CLICK_MS)
       if (shiftClicked && this.host.peekLink?.(this, url)) return { action: 'deny' }
       // Sized windows (OAuth/SSO) stay popups so window.opener works.
       if (disposition === 'new-window' && features) {

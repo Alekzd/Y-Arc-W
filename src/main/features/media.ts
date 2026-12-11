@@ -54,6 +54,11 @@ export class Media implements FloatingHost {
   }
 
   pageChanged(id: ID, navigated: boolean | undefined): void {
+    if (navigated && this.state.cards.includes(id)) {
+      this.videoTabs.delete(id)
+      this.change(mediaState.closed(this.state, id))
+      return
+    }
     if (this.floating.tabId !== id) return
     // Same-page navigations (YouTube's next video) aren't `navigated` and keep the video.
     if (navigated) this.change(mediaState.closed(this.state, id))

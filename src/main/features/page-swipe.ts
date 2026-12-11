@@ -55,13 +55,14 @@ export class PageSwipe {
 
   private start(page: WebContents): Swipe | undefined {
     const target = this.targetOf(page)
-    if (!target) return undefined
+    if (!target || target.tab.destroyed) return undefined
     this.end()
     this.current = { ...target, base: target.tab.view.getBounds(), step: 'back', offset: 0, progress: 0 }
     return this.current
   }
 
   private slide(swipe: Swipe, offset: number, progress: number): void {
+    if (swipe.tab.destroyed || !swipe.window.open) return this.end()
     swipe.offset = offset
     swipe.progress = progress
     const { base } = swipe
@@ -77,6 +78,6 @@ export class PageSwipe {
     this.current = undefined
     if (!swipe.window.open) return
     swipe.window.main.ui.send(IPC.swipe, null)
-    swipe.relayout()
+    if (!swipe.tab.destroyed) swipe.relayout()
   }
 }

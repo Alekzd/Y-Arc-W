@@ -74,12 +74,16 @@ export function normalize(raw: Partial<PersistedState>): PersistedState {
     splits: (s.splits ?? []).flatMap((sp) => upgradeSplit(sp) ?? []),
     profileId: profiles.some((p) => p.id === s.profileId) ? s.profileId : profiles[0].id
   }))
+  const settings = { ...DEFAULT_SETTINGS, ...raw.settings }
+  if (settings.littleArcProfileId && !profiles.some((p) => p.id === settings.littleArcProfileId)) {
+    settings.littleArcProfileId = ''
+  }
   return {
     version: 1,
     profiles: profiles.map(normalizeProfile),
     spaces,
     activeSpaceId: spaces.some((s) => s.id === raw.activeSpaceId) ? raw.activeSpaceId! : spaces[0].id,
-    settings: { ...DEFAULT_SETTINGS, ...raw.settings },
+    settings,
     archive: raw.archive ?? [],
     littleArc: { size: raw.littleArc?.size, profileByHost: raw.littleArc?.profileByHost ?? {} },
     lastSeenVersion: raw.lastSeenVersion,

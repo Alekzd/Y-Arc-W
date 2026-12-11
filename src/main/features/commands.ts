@@ -11,7 +11,7 @@ import { commandForInput, type CommandId } from '../../shared/keymap'
 import { validSettingsPatch } from '../../shared/settings'
 import { normalizeCompactModePolicy } from '../../shared/sidebar-geometry'
 import { MAX_PANES, resizeGroup, splitOf } from '../../shared/split'
-import { findCanvas, findFolder, findItem, spaceItems } from '../../shared/tree'
+import { findCanvas, findFolder, findItem, spaceItems, visibleSpaceItems } from '../../shared/tree'
 import type { ID } from '../../shared/types'
 import type { Browser } from '../browser'
 import { openInChrome } from '../core/chrome'
@@ -120,6 +120,7 @@ function letSwitcherSeeRelease(browser: Browser): void {
 }
 
 export function handleInput(browser: Browser, event: Event, input: Input): void {
+  if (input.isComposing) return
   if (browser.cur.switcher && input.type === 'keyUp' && (input.key === 'Control' || input.key === 'Meta')) {
     const target = browser.cur.switcher.order[browser.cur.switcher.index]
     browser.cur.switcher = undefined
@@ -138,9 +139,15 @@ export function handleInput(browser: Browser, event: Event, input: Input): void 
       browser.setTopToolbarRevealed(false)
       return
     }
-    if (browser.cur.topToolbarRevealed) {
+    if (browser.cur.topToolbarRevealed && !browser.cur.sidebarPinned) {
       event.preventDefault()
       browser.setTopToolbarRevealed(false)
+      return
+    }
+    if (browser.window.overlayMode.kind === 'sidebar' && browser.cur.sidebarReveal && !browser.cur.sidebarPinned && !browser.cur.sidebarMenuOpen) {
+      event.preventDefault()
+      browser.cur.sidebarReveal = false
+      browser.setOverlay({ kind: 'none' })
       return
     }
   }
@@ -176,7 +183,7 @@ export function runCommand(browser: Browser, cmd: CommandId | string): void {
       const numbered = browser.state.spaces[index]
       if (numbered) browser.spaces.switchSpace(numbered.id)
     } else {
-      const items = spaceItems(browser.state, space)
+      const items = visibleSpaceItems(browser.state, space, browser.live)
       const item = cmd === 'tab9' ? items[items.length - 1] : items[index]
       if (item) browser.activate(item.id)
     }
@@ -198,6 +205,7 @@ export function runCommand(browser: Browser, cmd: CommandId | string): void {
         if (browser.work.getCanvasMeta(space.profileId, space.activeItemId)) {
           space.activeItemId = undefined
           browser.relayout()
+          browser.focusWhatIsShown()
           return
         }
         browser.tabs.close(space.activeItemId)
@@ -209,6 +217,7 @@ export function runCommand(browser: Browser, cmd: CommandId | string): void {
     case 'muteTab':
       if (tab) {
         tab.wc.setAudioMuted(!tab.wc.isAudioMuted())
+        if (browser.media.floating.tabId === tab.itemId) browser.media.floating.update()
         browser.emitSoon()
       }
       return
@@ -220,11 +229,11 @@ export function runCommand(browser: Browser, cmd: CommandId | string): void {
       return
     case 'nextTab':
     case 'prevTab': {
-      const items = spaceItems(browser.state, space)
+      const items = visibleSpaceItems(browser.state, space, browser.live)
       if (!items.length) return
       const index = items.findIndex((item) => item.id === space.activeItemId)
-      const next = items[(index + (cmd === 'nextTab' ? 1 : -1) + items.length) % items.length]
-      return browser.activate(next.id)
+      const nextIndex = index < 0 ? (cmd === 'nextTab' ? 0 : items.length - 1) : (index + (cmd === 'nextTab' ? 1 : -1) + items.length) % items.length
+      return browser.activate(items[nextIndex].id)
     }
     case 'switcherNext':
     case 'switcherPrev': {
@@ -245,6 +254,10 @@ export function runCommand(browser: Browser, cmd: CommandId | string): void {
     }
     case 'findNext':
     case 'findPrev':
+      if (browser.window.overlayMode.kind !== 'find') {
+        if (tab) browser.setOverlay({ kind: 'find' })
+        return
+      }
       browser.window.sendToOverlay(IPC.find, { step: cmd === 'findNext' ? 1 : -1 })
       return
     case 'duplicate':
@@ -360,7 +373,10 @@ export async function dispatch(browser: Browser, action: Action): Promise<void> 
       return void browser.tabs.newTabInFolder(action.folderId)
     case 'mute': {
       const muted = browser.live.get(action.id)
-      if (muted) muted.wc.setAudioMuted(!muted.wc.isAudioMuted())
+      if (muted) {
+        muted.wc.setAudioMuted(!muted.wc.isAudioMuted())
+        if (browser.media.floating.tabId === action.id) browser.media.floating.update()
+      }
       return browser.emitSoon()
     }
     case 'media':
@@ -453,10 +469,21 @@ export async function dispatch(browser: Browser, action: Action): Promise<void> 
         browser.splits.applySplitPreset(action.ids.slice(0, MAX_PANES), 'horizontal')
       }
       return
-    case 'splitMenu':
-      return buildSplitMenu(browser, action.id)?.popup({ window: browser.window.win, x: Math.round(action.x), y: Math.round(action.y) })
+    case 'splitMenu': {
+      const menu = buildSplitMenu(browser, action.id)
+      if (!menu) return
+      const window = browser.cur
+      if (window.topToolbarRevealed) browser.setTopToolbarHold('topToolbarMenuOpen', true)
+      menu.once('menu-will-close', () => browser.inWin(window, () => browser.setTopToolbarHold('topToolbarMenuOpen', false)))
+      menu.popup({ window: browser.window.win, x: Math.round(action.x), y: Math.round(action.y) })
+      return
+    }
     case 'moveInSplit':
       return browser.splits.moveInSplit(action.id, action.delta)
+    case 'swapInSplit':
+      return browser.splits.swapInSplit(action.a, action.b)
+    case 'focusPage':
+      return browser.focusWhatIsShown()
     case 'addSplit':
       if (!splitOf(space.splits, action.id)) return
       return browser.setOverlay({ kind: 'command', target: 'split', splitAt: { target: action.id, side: action.side } })
@@ -638,10 +665,11 @@ export async function dispatch(browser: Browser, action: Action): Promise<void> 
     case 'appMenu': {
       const window = browser.cur
       if (window.topToolbarRevealed) browser.setTopToolbarHold('topToolbarMenuOpen', true)
+      const origin = browser.sidebarOrigin(browser.window.win) ?? { x: 0, y: 0 }
       buildAppMenu(browser).popup({
         window: browser.window.win,
-        x: Math.round(Number(action.x)),
-        y: Math.round(Number(action.y)),
+        x: Math.round(Number(action.x) + origin.x),
+        y: Math.round(Number(action.y) + origin.y),
         callback: () => browser.inWin(window, () => browser.setTopToolbarHold('topToolbarMenuOpen', false))
       })
       return
@@ -773,7 +801,15 @@ function changeSettings(browser: Browser, patch: Extract<Action, { type: 'settin
   if (patch.agentControl !== undefined || patch.agentPort !== undefined) void browser.agent?.sync()
   if (patch.syncSpaces !== undefined) browser.historySync?.spacesSwitched()
   if (patch.ambientWebSites !== undefined || patch.chromeStyle !== undefined) browser.bends.refresh()
-  if (patch.sidebarRight !== undefined || patch.topToolbar !== undefined || patch.bookmarkBar !== undefined || patch.chromeStyle !== undefined || patch.compactModePolicy !== undefined) {
+  if (
+    patch.sidebarRight !== undefined ||
+    patch.sidebarWidth !== undefined ||
+    patch.devtoolsWidth !== undefined ||
+    patch.topToolbar !== undefined ||
+    patch.bookmarkBar !== undefined ||
+    patch.chromeStyle !== undefined ||
+    patch.compactModePolicy !== undefined
+  ) {
     for (const other of browser.wins) if (other !== browser.cur) browser.inWin(other, () => browser.layout())
   }
   browser.relayout()

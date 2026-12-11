@@ -305,10 +305,13 @@ function groupAt(root: SplitGroup, path: number[]): SplitGroup | undefined {
 }
 
 /** `sizes` after moving the border after child `index` by `delta` pixels in a group `length` pixels long. */
-export function dragBorder(sizes: number[], index: number, delta: number, length: number, min = 0.15): number[] {
+export function dragBorder(sizes: number[], index: number, delta: number, length: number, min = 0.15, gap = SPLIT_GAP): number[] {
   const next = [...sizes]
+  if (index < 0 || index + 1 >= sizes.length) return next
+  const usable = Math.max(1, length - gap * Math.max(0, sizes.length - 1))
   const pair = sizes[index] + sizes[index + 1]
-  const a = Math.min(pair - min, Math.max(min, sizes[index] + delta / length))
+  const effectiveMin = Math.min(min, pair / 2)
+  const a = Math.min(pair - effectiveMin, Math.max(effectiveMin, sizes[index] + delta / usable))
   next[index] = a
   next[index + 1] = pair - a
   return next
@@ -360,8 +363,11 @@ export function parentOf(root: SplitGroup, id: ID): { group: SplitGroup; index: 
 /** Undefined when `sizes` don't match the group's children. */
 export function resizeGroup(root: SplitGroup, path: number[], sizes: number[]): SplitGroup | undefined {
   if (sizes.length !== groupAt(root, path)?.children.length) return undefined
+  if (sizes.some((x) => !Number.isFinite(x) || x <= 0)) return undefined
   const sum = sizes.reduce((x, y) => x + y, 0)
-  return updateGroup(root, path, (g) => ({ ...g, sizes: sizes.map((x) => Math.max(0.1, x / sum)) }))
+  if (!Number.isFinite(sum) || sum <= 0) return undefined
+  const normalized = normalizeSizes(sizes.map((x) => Math.max(0.1, x / sum)))
+  return updateGroup(root, path, (g) => ({ ...g, sizes: normalized }))
 }
 
 function updateGroup(root: SplitGroup, path: number[], change: (g: SplitGroup) => SplitGroup): SplitGroup {
@@ -384,6 +390,18 @@ export function movePane(root: SplitGroup, id: ID, delta: -1 | 1): SplitGroup | 
     ;[sizes[at.index], sizes[j]] = [sizes[j], sizes[at.index]]
     return { ...g, children, sizes }
   })
+}
+
+/** Swaps two panes in place across the split tree, preserving `dir` and `sizes`. */
+export function swapPanes(root: SplitGroup, a: ID, b: ID): SplitGroup | undefined {
+  if (a === b) return undefined
+  const ids = paneIds(root)
+  if (!ids.includes(a) || !ids.includes(b)) return undefined
+  const swap = (node: SplitNode): SplitNode =>
+    isPane(node)
+      ? { itemId: node.itemId === a ? b : node.itemId === b ? a : node.itemId }
+      : { dir: node.dir, children: node.children.map(swap), sizes: [...node.sizes] }
+  return swap(root) as SplitGroup
 }
 
 export function flipSplit(root: SplitGroup): SplitGroup {

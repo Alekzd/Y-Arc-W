@@ -76,6 +76,8 @@ export type Action =
   /** At window point x, y. */
   | { type: 'splitMenu'; id: ID; x: number; y: number }
   | { type: 'moveInSplit'; id: ID; delta: -1 | 1 }
+  | { type: 'swapInSplit'; a: ID; b: ID }
+  | { type: 'focusPage' }
   /** The command bar opens a tab on `side` of pane `id`. */
   | { type: 'addSplit'; id: ID; side: Side }
   | { type: 'separateFromSplit'; id: ID }

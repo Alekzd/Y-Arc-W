@@ -23,9 +23,15 @@ export class Spaces {
     if (!space) return
     this.browser.closePeek()
     this.browser.state.activeSpaceId = id
-    if (space.activeItemId && this.browser.hasItem(space.activeItemId)) this.browser.activate(space.activeItemId)
+    const items = spaceItems(this.browser.state, space)
+    const activeId = space.activeItemId
+    const belongsToSpace =
+      !!activeId &&
+      (items.some((item) => item.id === activeId) ||
+        spaceCanvases(space).some((canvas) => canvas.id === activeId) ||
+        this.browser.work.getCanvasMeta(space.profileId, activeId)?.spaceId === space.id)
+    if (activeId && belongsToSpace) this.browser.activate(activeId)
     else {
-      const items = spaceItems(this.browser.state, space)
       const itemIds = new Set(items.map((item) => item.id))
       const mru = this.browser.tabs.mru
       const fallback =
@@ -39,6 +45,7 @@ export class Spaces {
       } else {
         space.activeItemId = undefined
         this.browser.relayout()
+        this.browser.focusWhatIsShown()
       }
     }
     this.browser.bends.refresh()
@@ -169,6 +176,9 @@ export class Spaces {
       const profile = this.browser.store.profile(space.profileId)
       for (const favorite of profile?.favorites ?? []) this.browser.dropLive(favorite.id)
       this.browser.state.profiles = this.browser.state.profiles.filter((other) => other.id !== space.profileId)
+      if (this.browser.state.settings.littleArcProfileId === space.profileId) {
+        this.browser.state.settings.littleArcProfileId = ''
+      }
       this.browser.work.closeProfile(space.profileId)
       void this.browser.profiles.remove(space.profileId)
       this.browser.historySync?.profilesChanged()
@@ -227,6 +237,7 @@ export class Spaces {
   updateSpace(action: Extract<Action, { type: 'updateSpace' }>): void {
     const space = this.browser.store.space(action.id)
     if (!space) return
+    if (this.browser.colorPreview?.spaceId === space.id) this.browser.colorPreview = undefined
     if (action.name !== undefined) space.name = action.name
     if (action.emoji !== undefined) space.emoji = action.emoji || undefined
     if (action.color !== undefined) {
@@ -260,9 +271,11 @@ export class Spaces {
     }
     const chromeStyleChanged = this.browser.state.settings.chromeStyle !== prevChromeStyle
     if (action.profileId && action.profileId !== space.profileId && this.browser.store.profile(action.profileId)) {
+      const prevProfileId = space.profileId
       this.browser.workPool.closeSpace(space.id)
       this.browser.workPages.dropSpace(space.id)
-      this.browser.work.moveSpaceCanvases(space.profileId, action.profileId, space.id)
+      this.browser.work.moveSpaceCanvases(prevProfileId, action.profileId, space.id)
+      for (const canvas of spaceCanvases(space)) this.browser.canvases.moveFiles(canvas.id, prevProfileId, action.profileId)
       for (const item of spaceItems(this.browser.state, space)) this.browser.dropLive(item.id)
       space.profileId = action.profileId
       space.splits = []

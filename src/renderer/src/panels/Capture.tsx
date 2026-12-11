@@ -31,7 +31,10 @@ export function Capture({ state, pageInOverlay, close }: { state: AppState; page
   }
 
   useEffect(() => {
-    const onKey = (event: KeyboardEvent) => event.key === 'Escape' && close()
+    const onKey = (event: KeyboardEvent) => {
+      if (event.isComposing || event.keyCode === 229) return
+      if (event.key === 'Escape') close()
+    }
     addEventListener('keydown', onKey)
     return () => removeEventListener('keydown', onKey)
   }, [close])
@@ -167,6 +170,7 @@ function CaptureTarget({ area, whole, pageInOverlay, canvases, onRetake }: { are
           setAt(0)
         }}
         onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing || event.keyCode === 229) return
           if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
             event.preventDefault()
             setAt((highlighted + (event.key === 'ArrowDown' ? 1 : choices.length - 1)) % choices.length)

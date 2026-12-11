@@ -44,7 +44,10 @@ function Sites({ edit }: { edit: BendEdit }) {
           value={adding}
           onChange={(event) => setAdding(event.target.value)}
           onBlur={add}
-          onKeyDown={(event) => event.key === 'Enter' && add()}
+          onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing || event.keyCode === 229) return
+            if (event.key === 'Enter') add()
+          }}
         />
       )}
       <div className="bend-line">

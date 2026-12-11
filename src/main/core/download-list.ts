@@ -18,6 +18,7 @@ export class DownloadList {
   items: DownloadItemInfo[] = []
   private burst = new DownloadBurst()
   private icons = new Map<ID, NativeImage>()
+  private readonly active = new Set<ID>()
 
   constructor(private host: DownloadHost) {}
 
@@ -40,8 +41,9 @@ export class DownloadList {
         total: item.getTotalBytes(),
         startedAt: Date.now()
       }
-      item.setSavePath(uniquePath(app.getPath('downloads'), item.getFilename()))
+      item.setSavePath(this.uniquePath(app.getPath('downloads'), item.getFilename()))
       info.path = item.getSavePath()
+      this.active.add(info.id)
       this.items.unshift(info)
       this.host.toast(`Downloading ${info.filename}`)
       item.on('updated', (_ev, state) => {
@@ -51,13 +53,17 @@ export class DownloadList {
         this.host.progressed()
       })
       item.once('done', (_ev, state) => {
+        this.active.delete(info.id)
         info.state = state
         info.received = item.getReceivedBytes()
+        info.total = item.getTotalBytes()
         if (state === 'completed') {
           markFromInternet(info.path, info.url)
           this.host.toast(`Downloaded ${info.filename}`)
           this.host.finished?.(info.path, unasked)
           void app.getFileIcon(info.path).then((icon) => this.icons.set(info.id, icon), () => undefined)
+        } else if (state === 'interrupted') {
+          this.host.toast(`Download failed: ${info.filename}`)
         }
         this.host.changed()
       })
@@ -68,6 +74,10 @@ export class DownloadList {
   async open(id: ID, reveal: boolean | undefined, win: BaseWindow): Promise<void> {
     const d = this.items.find((x) => x.id === id)
     if (!d) return
+    if (!existsSync(d.path)) {
+      this.host.toast('File no longer exists')
+      return
+    }
     if (reveal) return shell.showItemInFolder(d.path)
     if (d.state !== 'completed') return
     if (isDangerous(d.filename)) {
@@ -84,7 +94,8 @@ export class DownloadList {
       })
       if (response !== 1) return
     }
-    void shell.openPath(d.path)
+    const error = await shell.openPath(d.path)
+    if (error) this.host.toast(error)
   }
 
   /** Synchronous, so the drag starts while the button is still down; the icon was fetched when the download finished. */
@@ -96,17 +107,19 @@ export class DownloadList {
   }
 
   clearFinished(): void {
-    this.items = this.items.filter((d) => d.state === 'progressing')
+    this.items = this.items.filter((d) => this.active.has(d.id))
     this.icons = new Map([...this.icons].filter(([id]) => this.items.some((d) => d.id === id)))
     this.host.changed()
   }
-}
 
-function uniquePath(dir: string, filename: string): string {
-  const dot = filename.lastIndexOf('.')
-  const base = dot > 0 ? filename.slice(0, dot) : filename
-  const ext = dot > 0 ? filename.slice(dot) : ''
-  let candidate = join(dir, filename)
-  for (let i = 1; existsSync(candidate); i++) candidate = join(dir, `${base} (${i})${ext}`)
-  return candidate
+  private uniquePath(dir: string, filename: string): string {
+    const dot = filename.lastIndexOf('.')
+    const base = dot > 0 ? filename.slice(0, dot) : filename
+    const ext = dot > 0 ? filename.slice(dot) : ''
+    let candidate = join(dir, filename)
+    for (let i = 1; existsSync(candidate) || this.items.some((d) => this.active.has(d.id) && d.path === candidate); i++) {
+      candidate = join(dir, `${base} (${i})${ext}`)
+    }
+    return candidate
+  }
 }

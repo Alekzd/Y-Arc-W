@@ -25,6 +25,10 @@ function contains(text: string): string {
   return `%${text.replace(/[\\%_]/g, (m) => `\\${m}`)}%`
 }
 
+function hasNonAscii(text: string): boolean {
+  return /[^\x00-\x7f]/.test(text)
+}
+
 export interface Outbox {
   records: DistributiveOmit<SyncRecord, 'seq'>[]
   visitIds: number[]
@@ -113,15 +117,23 @@ export class History {
 
   visit(url: string, title: string, time = this.now()): void {
     if (this.closed || !/^https?:/.test(url)) return
-    this.db
-      .prepare(
-        `INSERT INTO urls (url, title, visit_count, last_visit) VALUES (?, ?, 1, ?)
-         ON CONFLICT(url) DO UPDATE SET visit_count = visit_count + 1, last_visit = excluded.last_visit,
-           title = CASE WHEN excluded.title != '' THEN excluded.title ELSE urls.title END`
-      )
-      .run(url, title, time)
-    this.db.prepare('INSERT OR IGNORE INTO visits (url, time) VALUES (?, ?)').run(url, time)
-    this.onChange?.()
+    let changed = false
+    this.transaction(() => {
+      const inserted = this.db.prepare('INSERT OR IGNORE INTO visits (url, time) VALUES (?, ?)').run(url, time).changes > 0
+      if (inserted) {
+        this.db
+          .prepare(
+            `INSERT INTO urls (url, title, visit_count, last_visit) VALUES (?, ?, 1, ?)
+             ON CONFLICT(url) DO UPDATE SET visit_count = visit_count + 1, last_visit = excluded.last_visit,
+               title = CASE WHEN excluded.title != '' THEN excluded.title ELSE urls.title END`
+          )
+          .run(url, title, time)
+        changed = true
+      } else if (title) {
+        changed = this.db.prepare('UPDATE urls SET title = ? WHERE url = ? AND title != ?').run(title, url, title).changes > 0
+      }
+    })
+    if (changed) this.onChange?.()
   }
 
   setTitle(url: string, title: string): void {
@@ -134,9 +146,40 @@ export class History {
 
   /** Pages starting with the query come first, then the most visited; the caller ranks them. */
   search(query: string, limit = 100): HistoryEntry[] {
-    const words = query.trim().split(/\s+/).filter(Boolean)
+    const trimmed = query.trim()
+    const words = trimmed.split(/\s+/).filter(Boolean)
     if (!words.length) return []
-    const start = `${query.trim().replace(/[\\%_]/g, (m) => `\\${m}`)}%`
+    if (hasNonAscii(trimmed)) {
+      const lowerQuery = trimmed.toLocaleLowerCase()
+      const lowerWords = words.map((w) => w.toLocaleLowerCase())
+      const starting: HistoryEntry[] = []
+      const containing: HistoryEntry[] = []
+      const stmt = this.db.prepare(
+        `SELECT url, title, visit_count AS visitCount, last_visit AS lastVisit FROM urls
+         ORDER BY visit_count DESC, last_visit DESC`
+      )
+      for (const row of stmt.iterate() as IterableIterator<HistoryEntry>) {
+        const lowerTitle = row.title.toLocaleLowerCase()
+        const lowerUrl = row.url.toLocaleLowerCase()
+        if (
+          starting.length < 100 &&
+          (lowerTitle.startsWith(lowerQuery) ||
+            lowerUrl.startsWith(`http://${lowerQuery}`) ||
+            lowerUrl.startsWith(`https://${lowerQuery}`) ||
+            lowerUrl.startsWith(`http://www.${lowerQuery}`) ||
+            lowerUrl.startsWith(`https://www.${lowerQuery}`))
+        ) {
+          starting.push(row)
+        }
+        if (containing.length < limit && lowerWords.every((w) => lowerUrl.includes(w) || lowerTitle.includes(w))) {
+          containing.push(row)
+        }
+        if (starting.length >= 100 && containing.length >= limit) break
+      }
+      const seen = new Set(starting.map((h) => h.url))
+      return [...starting, ...containing.filter((h) => !seen.has(h.url))]
+    }
+    const start = `${trimmed.replace(/[\\%_]/g, (m) => `\\${m}`)}%`
     const starting = this.db
       .prepare(
         `SELECT url, title, visit_count AS visitCount, last_visit AS lastVisit FROM urls
@@ -159,6 +202,29 @@ export class History {
 
   /** `device`: only that device's visits ('' is this computer's); every device's without it. */
   recent(limit = 200, offset = 0, query = '', device?: string): RecentVisit[] {
+    if (query && hasNonAscii(query)) {
+      if (limit <= 0) return []
+      const lowerQuery = query.toLocaleLowerCase()
+      const rows: RecentVisit[] = []
+      let skipped = 0
+      const stmt = this.db.prepare(
+        `SELECT v.url, u.title, u.visit_count AS visitCount, u.last_visit AS lastVisit, v.time, v.device FROM visits v
+         JOIN urls u ON u.url = v.url
+         ${device !== undefined ? 'WHERE v.device = ?' : ''}
+         ORDER BY v.time DESC`
+      )
+      const iter = (device !== undefined ? stmt.iterate(device) : stmt.iterate()) as IterableIterator<RecentVisit>
+      for (const row of iter) {
+        if (!row.url.toLocaleLowerCase().includes(lowerQuery) && !row.title.toLocaleLowerCase().includes(lowerQuery)) continue
+        if (skipped < offset) {
+          skipped++
+          continue
+        }
+        rows.push(row)
+        if (rows.length >= limit) break
+      }
+      return rows
+    }
     const like = contains(query)
     const fromDevice = device === undefined ? [] : [device]
     return this.db

@@ -602,7 +602,14 @@ export function ThemePicker({ state, spaceId, close }: { state: AppState; spaceI
                 onClick={() => {
                   const nextDraft: ThemePickerDraft = { ...draft, appearance: opt.value }
                   if (nextDraft.dots.length === 0) {
+                    cancelPreviewRaf()
+                    clearSaveTimer()
+                    dirtyRef.current = false
+                    latestDraftRef.current = nextDraft
+                    setDraft(nextDraft)
                     dispatch({ type: 'settings', patch: { theme: opt.value || 'system' } })
+                    dispatch({ type: 'updateSpace', id: targetSpace.id, appearance: opt.value })
+                    return
                   }
                   commitDraftImmediate(nextDraft, true)
                 }}

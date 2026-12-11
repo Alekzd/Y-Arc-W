@@ -16,6 +16,7 @@ import { hostOf, withoutTracking } from '../../shared/url'
 import type { Browser } from '../browser'
 import { littleBarColor, littleBounds, littleExpired } from './little-layout'
 import { buildContextMenu } from './menus'
+import { exitPageFullscreen } from '../core/page-scripts'
 import type { PermissionQueue } from '../core/permission-queue'
 import type { ProfileRuntime } from '../core/profiles'
 import { PromptView } from '../core/prompt-view'
@@ -81,6 +82,14 @@ export class LittleWindow implements TabHost {
     })
     this.win.on('focus', () => (this.lastActive = Date.now()))
     this.win.on('blur', () => (this.lastActive = Date.now()))
+    this.win.on('swipe', (_e, direction) => {
+      if (direction === 'left') this.op('back')
+      if (direction === 'right') this.op('forward')
+    })
+    this.win.on('app-command', (_e, command) => {
+      if (command === 'browser-backward') this.op('back')
+      if (command === 'browser-forward') this.op('forward')
+    })
     this.win.on('close', () => {
       if (this.released || this.discarded || !this.tab || this.tab.destroyed) return
       const { url, title, favicon } = this.tab.info()
@@ -127,9 +136,11 @@ export class LittleWindow implements TabHost {
   }
 
   private openInMain(spaceId?: ID): void {
+    if (!this.tab || this.released || this.tab.destroyed) return
     this.browser.ensureWindow()
     const space = (spaceId && this.browser.store.space(spaceId)) || this.targetSpace
-    this.browser.adoptTab(this.release(), space)
+    const tab = this.release()
+    if (tab) this.browser.adoptTab(tab, space)
   }
 
   syncPrompt(queue: PermissionQueue): void {
@@ -162,13 +173,19 @@ export class LittleWindow implements TabHost {
     this.win.webContents.send(IPC.little, state)
   }
 
-  release(): LiveTab {
-    const tab = this.tab!
+  release(): LiveTab | undefined {
+    if (!this.tab || this.released || this.tab.destroyed) return undefined
+    const tab = this.tab
+    if (tab.fullscreen) {
+      tab.fullscreen = false
+      if (!this.win.isDestroyed() && this.win.isFullScreen()) this.win.setFullScreen(false)
+      exitPageFullscreen(tab.wc)
+    }
     this.released = true
-    this.win.contentView.removeChildView(tab.view)
+    if (!this.win.isDestroyed()) this.win.contentView.removeChildView(tab.view)
     tab.view.setBorderRadius(MAIN_WINDOW_TAB_RADIUS)
     this.tab = undefined
-    this.win.close()
+    if (!this.win.isDestroyed()) this.win.close()
     return tab
   }
 
