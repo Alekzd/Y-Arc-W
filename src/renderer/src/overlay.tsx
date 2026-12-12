@@ -363,19 +363,33 @@ function PeekFrame({ card, peekUrl }: { card: Rect; peekUrl?: string }) {
   )
 }
 
+let lastFindQuery = ''
+let lastMatchCase = false
+
 function FindBar({ openTick }: { openTick: number }) {
-  const [query, setQuery] = useState('')
+  const [query, setQuery] = useState(lastFindQuery)
+  const [matchCase, setMatchCase] = useState(lastMatchCase)
   const [count, setCount] = useState<{ active: number; matches: number }>()
   const input = useRef<HTMLInputElement>(null)
-  const queryRef = useRef('')
+  const queryRef = useRef(query)
+  const matchCaseRef = useRef(matchCase)
   const composing = useRef(false)
   queryRef.current = query
+  matchCaseRef.current = matchCase
+  lastFindQuery = query
+  lastMatchCase = matchCase
 
   useEffect(() => {
     input.current?.focus()
+    input.current?.select()
+    if (queryRef.current) {
+      dispatch({ type: 'find', query: queryRef.current, matchCase: matchCaseRef.current })
+    }
     return arc.onFind((found) => {
       if (found.step) {
-        if (queryRef.current) dispatch({ type: 'find', query: queryRef.current, forward: found.step > 0, findNext: true })
+        if (queryRef.current) {
+          dispatch({ type: 'find', query: queryRef.current, forward: found.step > 0, findNext: true, matchCase: matchCaseRef.current })
+        }
         input.current?.focus()
       } else if (found.matches !== undefined) setCount({ active: found.active ?? 0, matches: found.matches })
     })
@@ -402,21 +416,21 @@ function FindBar({ openTick }: { openTick: number }) {
           const value = event.currentTarget.value
           setQuery(value)
           if (!value) setCount(undefined)
-          dispatch({ type: 'find', query: value })
+          dispatch({ type: 'find', query: value, matchCase })
         }}
         onChange={(event) => {
           const value = event.target.value
           setQuery(value)
           if (!value) setCount(undefined)
           if (!composing.current && !(event.nativeEvent as InputEvent).isComposing) {
-            dispatch({ type: 'find', query: value })
+            dispatch({ type: 'find', query: value, matchCase })
           }
         }}
         onKeyDown={(event) => {
           if (event.nativeEvent.isComposing || event.keyCode === 229 || composing.current) return
           if (event.key === 'Enter') {
             event.preventDefault()
-            if (query) dispatch({ type: 'find', query, forward: !event.shiftKey, findNext: true })
+            if (query) dispatch({ type: 'find', query, forward: !event.shiftKey, findNext: true, matchCase })
           }
         }}
       />
@@ -425,10 +439,26 @@ function FindBar({ openTick }: { openTick: number }) {
           {count.matches ? count.active : 0}/{count.matches}
         </span>
       ) : null}
-      <button className="icon-btn" title="Previous" onClick={() => query && dispatch({ type: 'find', query, forward: false, findNext: true })}>
+      <button
+        type="button"
+        className={cx('icon-btn find-case', matchCase && 'active')}
+        title="Match case"
+        aria-label="Match case"
+        aria-pressed={matchCase}
+        onClick={() => {
+          const next = !matchCase
+          setMatchCase(next)
+          lastMatchCase = next
+          if (query) dispatch({ type: 'find', query, matchCase: next, reset: true })
+          input.current?.focus()
+        }}
+      >
+        Aa
+      </button>
+      <button className="icon-btn" title="Previous" onClick={() => query && dispatch({ type: 'find', query, forward: false, findNext: true, matchCase })}>
         <Icon name="up" />
       </button>
-      <button className="icon-btn" title="Next" onClick={() => query && dispatch({ type: 'find', query, forward: true, findNext: true })}>
+      <button className="icon-btn" title="Next" onClick={() => query && dispatch({ type: 'find', query, forward: true, findNext: true, matchCase })}>
         <Icon name="down" />
       </button>
       <button className="icon-btn" title="Close" onClick={() => dispatch({ type: 'stopFind' })}>

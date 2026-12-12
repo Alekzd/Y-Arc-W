@@ -27,6 +27,7 @@ export class Peek implements TabHost {
 
   destroy(): void {
     this.done = true
+    this.tab.clearTargetUrl()
     this.tab.destroy()
   }
 
@@ -36,7 +37,11 @@ export class Peek implements TabHost {
     this.browser.adoptOpenedPage(opener, options, disposition, url)
   onTabFocus(): void {}
 
-  onTabInput(_tab: LiveTab, e: Event, input: Input): void {
+  onTabZoom(tab: LiveTab, direction: 'in' | 'out'): void {
+    this.browser.onTabZoom(tab, direction)
+  }
+
+  onTabInput(tab: LiveTab, e: Event, input: Input): void {
     if (input.type === 'keyDown') {
       const mod = process.platform === 'darwin' ? 'Cmd' : 'Ctrl'
       if (matches(input, `${mod}+O`)) {
@@ -50,7 +55,7 @@ export class Peek implements TabHost {
         return
       }
     }
-    this.browser.handleInput(e, input)
+    this.browser.handleInput(e, input, true, tab.wc)
   }
 
   onTabDestroyed(): void {

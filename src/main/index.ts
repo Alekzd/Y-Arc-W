@@ -1,9 +1,11 @@
-import { app, BrowserWindow, crashReporter } from 'electron'
+import { app, BrowserWindow, crashReporter, dialog, type Session } from 'electron'
 import { writeSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { Browser } from './browser'
 import { askForClientCertificates } from './core/client-certificates'
+import { showAuthDialog, showPromptDialog } from './core/modal-dialog'
+import { onJsPrompt } from './core/page-ipc'
 import { Extensions } from './net/extensions'
 import { urlArg } from './core/launch-args'
 import { startLog } from './core/log'
@@ -55,6 +57,93 @@ app.on('web-contents-created', (_e, wc) => {
     const ua = userAgentFor(e.url, wc.session.getUserAgent())
     if (wc.getUserAgent() !== ua) wc.setUserAgent(ua)
   })
+})
+
+const allowedCerts = new WeakMap<Session, Set<string>>()
+const pendingCertPrompts = new WeakMap<Session, Map<string, Array<(allow: boolean) => void>>>()
+
+app.on('certificate-error', (event, wc, url, error, cert, callback, isMainFrame) => {
+  const origin = URL.parse(url)?.origin ?? url
+  const key = `${origin}|${cert?.fingerprint ?? ''}|${error}`
+  const ses = wc.session
+  if (allowedCerts.get(ses)?.has(key)) {
+    event.preventDefault()
+    callback(true)
+    return
+  }
+  if (!isMainFrame) {
+    callback(false)
+    return
+  }
+  if (process.env.YARC_TEST === '1') {
+    callback(false)
+    return
+  }
+  event.preventDefault()
+  let pendingMap = pendingCertPrompts.get(ses)
+  if (!pendingMap) {
+    pendingMap = new Map()
+    pendingCertPrompts.set(ses, pendingMap)
+  }
+  const existing = pendingMap.get(key)
+  if (existing) {
+    existing.push(callback)
+    return
+  }
+  const waiters: Array<(allow: boolean) => void> = [callback]
+  pendingMap.set(key, waiters)
+  const finish = (allow: boolean): void => {
+    pendingMap.delete(key)
+    if (allow) {
+      let set = allowedCerts.get(ses)
+      if (!set) {
+        set = new Set()
+        allowedCerts.set(ses, set)
+      }
+      set.add(key)
+    }
+    for (const cb of waiters) cb(allow)
+  }
+  const host = URL.parse(url)?.hostname?.toLowerCase() ?? ''
+  const parent = !wc.isDestroyed() ? BrowserWindow.fromWebContents(wc) : null
+  const issuer = cert?.issuerName || 'Unknown issuer'
+  const opts = {
+    type: 'warning' as const,
+    title: 'Certificate Error',
+    message: `Your connection to ${host || url} is not private`,
+    detail: `Error: ${error}\nIssuer: ${issuer}`,
+    buttons: ['Go Back', 'Proceed Anyway (Unsafe)'],
+    defaultId: 0,
+    cancelId: 0
+  }
+  const prompt = parent ? dialog.showMessageBox(parent, opts) : dialog.showMessageBox(opts)
+  void prompt.then(
+    ({ response }) => finish(response === 1),
+    () => finish(false)
+  )
+})
+
+app.on('login', (event, wc, _details, authInfo, callback) => {
+  event.preventDefault()
+  const parent = wc && !wc.isDestroyed() ? (BrowserWindow.fromWebContents(wc) ?? undefined) : undefined
+  void showAuthDialog(parent, {
+    host: authInfo.host,
+    realm: authInfo.realm,
+    isProxy: authInfo.isProxy
+  }).then(
+    (creds) => {
+      if (creds) callback(creds.username, creds.password)
+      else callback()
+    },
+    () => callback()
+  )
+})
+
+onJsPrompt(async (wc, message, defaultValue) => {
+  const url = wc.isDestroyed() ? '' : wc.getURL()
+  const origin = URL.parse(url)?.origin || url
+  const parent = !wc.isDestroyed() ? (BrowserWindow.fromWebContents(wc) ?? undefined) : undefined
+  return showPromptDialog(parent, { origin, message, defaultValue })
 })
 if (process.platform === 'win32') app.setAppUserModelId('local.yarc.work')
 

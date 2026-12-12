@@ -100,7 +100,7 @@ export class Tabs {
     return space.today.find((item) => item.id !== closedId)?.id
   }
 
-  close(id: ID): void {
+  async close(id: ID): Promise<void> {
     const canvas = findCanvas(this.browser.state, id)
     if (canvas) {
       // Closing a canvas only deselects it; Delete Canvas is in its menu.
@@ -112,13 +112,26 @@ export class Tabs {
       return this.browser.changed()
     }
     const found = findItem(this.browser.state, id)
-    if (found) this.removeTabItem(found, found.loc.kind === 'today')
+    if (!found) return
+    const live = this.browser.live.get(id)
+    if (live && !live.destroyed && typeof this.browser.requestCloseLiveTab === 'function') {
+      const ok = await this.browser.requestCloseLiveTab(id)
+      if (!ok) return
+    }
+    const fresh = findItem(this.browser.state, id)
+    if (fresh) this.removeTabItem(fresh, fresh.loc.kind === 'today')
   }
 
-  removePinned(id: ID): void {
+  async removePinned(id: ID): Promise<void> {
     const found = findItem(this.browser.state, id)
     if (!found || found.loc.kind !== 'pinned') return
-    this.removeTabItem(found, true)
+    const live = this.browser.live.get(id)
+    if (live && !live.destroyed && typeof this.browser.requestCloseLiveTab === 'function') {
+      const ok = await this.browser.requestCloseLiveTab(id)
+      if (!ok) return
+    }
+    const fresh = findItem(this.browser.state, id)
+    if (fresh && fresh.loc.kind === 'pinned') this.removeTabItem(fresh, true)
   }
 
   private removeTabItem(found: FoundItem, removeFromList: boolean): void {
@@ -598,13 +611,20 @@ export class Tabs {
     this.finishDetach(affected, { layoutDirty: workCanvasByTab.size > 0 })
   }
 
-  unload(id: ID): void {
+  async unload(id: ID): Promise<void> {
     const found = findItem(this.browser.state, id)
     if (!found) {
       this.browser.dropLive(id)
       return
     }
-    this.unloadItems(this.spacesForFound(found), [found.item])
+    const live = this.browser.live.get(id)
+    if (live && !live.destroyed && typeof this.browser.requestCloseLiveTab === 'function') {
+      const ok = await this.browser.requestCloseLiveTab(id)
+      if (!ok) return
+    }
+    const fresh = findItem(this.browser.state, id)
+    if (!fresh) return
+    this.unloadItems(this.spacesForFound(fresh), [fresh.item])
   }
 
   unloadFolder(folderId: ID): void {

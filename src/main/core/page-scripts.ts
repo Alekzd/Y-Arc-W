@@ -1,5 +1,5 @@
 // Everything YARC runs inside a web page. In isolated worlds: the page's scripts can't see or replace them, though they share the DOM.
-import type { WebContents } from 'electron'
+import type { WebContents, WebFrameMain } from 'electron'
 import { PRACTICE_EVENT, PRACTICE_VIEW, type PracticeView } from '../../shared/practice'
 import { isPracticeUrl } from './ui-origin'
 
@@ -264,5 +264,102 @@ export function tellPracticePage(wc: WebContents, view: PracticeView): void {
 export function exitPageFullscreen(wc: WebContents): void {
   if (wc.isDestroyed()) return
   void wc.executeJavaScript('document.fullscreenElement && document.exitFullscreen().catch(() => {})', true).catch(() => {})
+}
+
+export function controlMediaAt(
+  wc: WebContents,
+  x: number,
+  y: number,
+  op: 'togglePlay' | 'toggleMute' | 'toggleLoop' | 'pip',
+  opts?: { frame?: WebFrameMain | null; mediaType?: 'video' | 'audio'; srcUrl?: string }
+): Promise<void> {
+  if (wc.isDestroyed()) return Promise.resolve()
+  const frame = opts?.frame && !opts.frame.isDestroyed() ? opts.frame : null
+  const zoom = wc.getZoomFactor() || 1
+  const cx = Math.round((Number(x) || 0) / zoom)
+  const cy = Math.round((Number(y) || 0) / zoom)
+  const action = JSON.stringify(op)
+  const expectedTag = JSON.stringify(opts?.mediaType === 'video' ? 'VIDEO' : opts?.mediaType === 'audio' ? 'AUDIO' : null)
+  const srcUrl = JSON.stringify(opts?.srcUrl ?? '')
+  const code = `(() => {
+    const expectedTag = ${expectedTag}
+    const targetSrc = ${srcUrl}
+    const isMatch = (node) => {
+      if (!(node instanceof HTMLVideoElement || node instanceof HTMLAudioElement)) return false
+      return !expectedTag || node.tagName === expectedTag
+    }
+    const collectFromPoint = (root, px, py, out, visited) => {
+      if (!root || visited.has(root) || typeof root.elementsFromPoint !== 'function') return
+      visited.add(root)
+      for (const node of root.elementsFromPoint(px, py)) {
+        out.push(node)
+        if (node instanceof Element && node.shadowRoot) {
+          collectFromPoint(node.shadowRoot, px, py, out, visited)
+        }
+      }
+    }
+    const collectAllMedia = (root, out, visited) => {
+      if (!root || visited.has(root)) return
+      visited.add(root)
+      const selector = expectedTag === 'VIDEO' ? 'video' : expectedTag === 'AUDIO' ? 'audio' : 'video, audio'
+      for (const node of root.querySelectorAll(selector)) {
+        if (isMatch(node)) out.push(node)
+      }
+      for (const el of root.querySelectorAll('*')) {
+        if (el.shadowRoot) collectAllMedia(el.shadowRoot, out, visited)
+      }
+    }
+    const stack = []
+    collectFromPoint(document, ${cx}, ${cy}, stack, new Set())
+    let el = stack.find(isMatch) ?? null
+    if (!el) {
+      const selector = expectedTag === 'VIDEO' ? 'video' : expectedTag === 'AUDIO' ? 'audio' : 'video, audio'
+      for (const node of stack) {
+        if (node instanceof Element) {
+          const found = node.closest(selector) || node.querySelector(selector)
+          if (isMatch(found)) {
+            el = found
+            break
+          }
+        }
+      }
+    }
+    if (!el) {
+      const all = []
+      collectAllMedia(document, all, new Set())
+      if (targetSrc) {
+        el = all.find((m) => m.currentSrc === targetSrc || m.src === targetSrc) ?? null
+      }
+      if (!el) el = all[0] ?? null
+    }
+    if (!isMatch(el)) return
+    const op = ${action}
+    if (op === 'togglePlay') {
+      if (el.paused) void el.play().catch(() => {})
+      else el.pause()
+    } else if (op === 'toggleMute') {
+      el.muted = !el.muted
+    } else if (op === 'toggleLoop') {
+      el.loop = !el.loop
+    } else if (op === 'pip' && el instanceof HTMLVideoElement) {
+      if (document.pictureInPictureElement === el) void document.exitPictureInPicture().catch(() => {})
+      else void el.requestPictureInPicture().catch(() => {})
+    }
+  })()`
+  if (frame && frame !== wc.mainFrame) {
+    return frame.executeJavaScript(code, true).then(
+      () => undefined,
+      () => undefined
+    )
+  }
+  return run<void>(wc, code).then(() => undefined)
+}
+
+export function showDevToolsPanel(dtWc: WebContents | null | undefined, panel: 'console'): Promise<void> {
+  if (!dtWc || dtWc.isDestroyed()) return Promise.resolve()
+  return dtWc.executeJavaScript(`window.DevToolsAPI?.showPanel?.(${JSON.stringify(panel)})`).then(
+    () => undefined,
+    () => undefined
+  )
 }
 

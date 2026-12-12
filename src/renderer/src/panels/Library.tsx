@@ -147,8 +147,10 @@ function Archive({ state, close }: { state: AppState; close: () => void }) {
 
 function downloadStatus(download: DownloadItemInfo): string {
   switch (download.state) {
-    case 'progressing':
-      return download.total > 0 ? `${formatBytes(download.received)} of ${formatBytes(download.total)}` : formatBytes(download.received)
+    case 'progressing': {
+      const progress = download.total > 0 ? `${formatBytes(download.received)} of ${formatBytes(download.total)}` : formatBytes(download.received)
+      return download.paused ? `Paused (${progress})` : progress
+    }
     case 'completed':
       return formatBytes(download.total || download.received)
     case 'cancelled':
@@ -212,6 +214,43 @@ function Downloads({ state, close }: { state: AppState; close: () => void }) {
                   )}
                 </span>
                 <span className="lib-meta">{downloadStatus(download)}</span>
+                {download.active && (
+                  <>
+                    {download.state === 'progressing' && !download.paused ? (
+                      <button
+                        type="button"
+                        className="btn"
+                        onClick={(event) => {
+                          event.stopPropagation()
+                          dispatch({ type: 'downloadOp', id: download.id, op: 'pause' })
+                        }}
+                      >
+                        Pause
+                      </button>
+                    ) : download.paused || download.canResume ? (
+                      <button
+                        type="button"
+                        className="btn"
+                        onClick={(event) => {
+                          event.stopPropagation()
+                          dispatch({ type: 'downloadOp', id: download.id, op: 'resume' })
+                        }}
+                      >
+                        Resume
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={(event) => {
+                        event.stopPropagation()
+                        dispatch({ type: 'downloadOp', id: download.id, op: 'cancel' })
+                      }}
+                    >
+                      Cancel
+                    </button>
+                  </>
+                )}
                 {done && (
                   <button
                     className="btn"

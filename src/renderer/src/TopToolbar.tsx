@@ -8,7 +8,7 @@ import { zoomFactorToPercent } from '../../shared/zoom'
 import { activeSpace, activeTab, cx, dispatch, displayHost, isMac, shortcutLabel } from './api'
 import { ExtensionBar } from './ExtensionBar'
 import { Icon } from './icons'
-import { getWorkAgentsByCanvas, WorkAgentChips } from './Sidebar'
+import { getWorkAgentsByCanvas, hasExternalDrop, readDroppedTargets, WorkAgentChips } from './Sidebar'
 import { useBlankWindowDrag } from './useBlankWindowDrag'
 
 const TOP_TOOLBAR_DRAG_IGNORE = '.top-url-pill, .extension-bar, .top-toolbar-caption-spacer'
@@ -157,7 +157,22 @@ export function TopToolbar({ state, floating }: { state: AppState; floating?: bo
       </div>
 
       <div className="top-toolbar-center">
-        <div className="top-url-pill">
+        <div
+          className="top-url-pill"
+          onDragOver={(event) => {
+            if (!hasExternalDrop(event.dataTransfer)) return
+            event.preventDefault()
+            event.dataTransfer.dropEffect = 'copy'
+          }}
+          onDrop={(event) => {
+            if (!hasExternalDrop(event.dataTransfer)) return
+            event.preventDefault()
+            event.stopPropagation()
+            for (const target of readDroppedTargets(event.dataTransfer)) {
+              dispatch({ type: 'open', url: target, where: 'tab' })
+            }
+          }}
+        >
           <button
             type="button"
             className="top-url-trigger"

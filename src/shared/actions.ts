@@ -44,7 +44,13 @@ export type Action =
   | { type: 'copyUrl'; markdown?: boolean; id?: ID }
   | { type: 'zoom'; delta: 1 | -1 | 0 }
   | { type: 'devtools'; id?: ID }
+  | { type: 'devtoolsConsole'; id?: ID }
   | { type: 'devtoolsPopOut'; id?: ID }
+  | { type: 'toggleFullscreen' }
+  | { type: 'print'; id?: ID }
+  | { type: 'savePage'; id?: ID }
+  | { type: 'viewSource'; id?: ID }
+  | { type: 'openFile' }
   | { type: 'newFolder'; name?: string; parentId?: ID }
   | { type: 'newTabInFolder'; folderId: ID }
   | { type: 'toggleFolder'; id: ID }
@@ -102,9 +108,10 @@ export type Action =
   | { type: 'littleArc'; url?: string }
   | { type: 'peek'; op: 'close' | 'expand' | 'split' }
   | { type: 'openInChrome'; id?: ID }
-  | { type: 'find'; query: string; forward?: boolean; findNext?: boolean }
+  | { type: 'find'; query: string; forward?: boolean; findNext?: boolean; matchCase?: boolean; reset?: boolean }
   | { type: 'stopFind' }
   | { type: 'downloadOpen'; id: ID; reveal?: boolean }
+  | { type: 'downloadOp'; id: ID; op: 'pause' | 'resume' | 'cancel' }
   | { type: 'downloadsClear' }
   | { type: 'archiveRestore'; id: ID }
   | { type: 'archiveClear' }

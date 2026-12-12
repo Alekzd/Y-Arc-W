@@ -246,7 +246,7 @@ describe('Blank-space context menu hit-testing, DPI resolution, and chrome wirin
     assert.match(sidebarTsx, /event\.preventDefault\(\)\s*dispatch\(\{\s*type:\s*'sidebarMenu'\s*\}\)/)
     assert.match(sidebarTsx, /useBlankWindowDrag\(/)
     assert.match(sidebarTsx, /today-drop-zone/)
-    assert.match(sidebarTsx, /readDroppedUrl/)
+    assert.match(sidebarTsx, /readDroppedTargets/)
 
     const topToolbarTsx = readSrc('renderer/src/TopToolbar.tsx')
     assert.match(topToolbarTsx, /useBlankWindowDrag\(/)

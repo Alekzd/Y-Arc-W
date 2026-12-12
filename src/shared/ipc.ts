@@ -119,6 +119,11 @@ export const PAGE_IPC = {
   swipe: 'yarc:swipe',
   swipeEnd: 'yarc:swipe-end',
   peekLink: 'yarc:peek-link',
+  mouseNav: 'yarc:mouse-nav',
+  wheelZoom: 'yarc:wheel-zoom',
+  targetUrl: 'yarc:target-url',
+  pageKey: 'yarc:page-key',
+  jsPrompt: 'yarc:js-prompt',
   adblockScriptlets: 'yarc:adblock-scriptlets',
   cosmeticFilters: '@ghostery/adblocker/inject-cosmetic-filters',
   mutationObserverEnabled: '@ghostery/adblocker/is-mutation-observer-enabled',
@@ -222,6 +227,8 @@ export interface ArcApi {
   onOverlay(cb: (m: OverlayMode) => void): () => void
   onToast(cb: (text: string) => void): () => void
   onFind(cb: (f: FindEvent) => void): () => void
+  /** Resolves a dropped local File's filesystem path via Electron webUtils. */
+  getPathForFile(file: File): string
   onLittle(cb: (s: LittleState) => void): () => void
   onEdit(cb: (e: EditRequest) => void): () => void
   onStill(cb: (s: PageStill) => void): () => void

@@ -1,5 +1,4 @@
-import { app, clipboard, dialog, Menu, type ContextMenuParams, type MenuItemConstructorOptions, type WebContents } from 'electron'
-import { join } from 'node:path'
+import { app, clipboard, dialog, Menu, type ContextMenuParams, type MenuItemConstructorOptions } from 'electron'
 import { cleanAmbientSite, matchesAmbientSite } from '../../shared/bends'
 import { hasBookmarkUrl } from '../../shared/bookmarks'
 import { IPC, type EditRequest } from '../../shared/ipc'
@@ -12,10 +11,13 @@ import { hostOf, SEARCH_ENGINES, searchUrl, withoutTracking } from '../../shared
 import { bindingLabel, commandTitle, type CommandId } from '../../shared/keymap'
 import type { Browser } from '../browser'
 import { chromeInstalled } from '../core/chrome'
+import { controlMediaAt } from '../core/page-scripts'
 import type { LiveTab } from '../core/tab'
+import { savePageAs } from './page-actions'
 import type { ID, PinnedNode, Settings, Space } from '../../shared/types'
 
 const WEB_LINK = /^https?:/i
+const isHttp = (url: string): boolean => WEB_LINK.test(url)
 
 const CHROME_MOD_LABELS: Record<ChromeModId, string> = {
   'compact-sidebar': 'Compact Sidebar',
@@ -123,6 +125,12 @@ export function buildContextMenu(browser: Browser, tab: LiveTab, p: ContextMenuP
     // Loaded from main, which Chromium doesn't stop from opening local URLs a web page could never navigate to itself.
     if (WEB_LINK.test(p.linkURL) || (/^file:/i.test(p.linkURL) && /^file:/i.test(p.pageURL))) {
       items.push({ label: 'Open Link in New Tab', click: () => browser.tabs.open(p.linkURL, 'background') })
+      if (isHttp(p.linkURL) && !browser.incognito) {
+        items.push({
+          label: 'Open Link in New Window',
+          click: () => browser.openNewWindow(p.linkURL)
+        })
+      }
       if (WEB_LINK.test(p.linkURL) && tab.host === browser) items.push({ label: 'Open Link in Peek', click: () => browser.peekLink(tab, p.linkURL) })
       items.push(
         { label: 'Open Link in Split View', click: () => browser.tabs.open(p.linkURL, 'split') },
@@ -130,8 +138,17 @@ export function buildContextMenu(browser: Browser, tab: LiveTab, p: ContextMenuP
         { label: 'Open Link in Incognito Window', click: () => browser.openIncognito(p.linkURL) }
       )
     }
-    if (WEB_LINK.test(p.linkURL)) {
-      items.push(addToWorkItem(browser, 'Send Link to Work Canvas', (canvasId) => browser.workPages.addPage(tab, canvasId, p.linkURL)))
+    if (isHttp(p.linkURL)) {
+      items.push(
+        {
+          label: 'Save Link As…',
+          click: () => {
+            browser.downloads.expectSaveAs(wc, p.linkURL)
+            wc.downloadURL(p.linkURL)
+          }
+        },
+        addToWorkItem(browser, 'Send Link to Work Canvas', (canvasId) => browser.workPages.addPage(tab, canvasId, p.linkURL))
+      )
     }
     items.push({ label: 'Copy Link', click: () => clipboard.writeText(p.linkURL) })
     sep()
@@ -144,10 +161,42 @@ export function buildContextMenu(browser: Browser, tab: LiveTab, p: ContextMenuP
       items.push(addToCanvasItem(browser, 'Add Image to Canvas', (canvasId) => void browser.canvases.addImage(tab, p.srcURL, canvasId)))
     }
     items.push(
-      { label: 'Save Image As…', click: () => wc.downloadURL(p.srcURL) },
+      {
+        label: 'Save Image As…',
+        click: () => {
+          browser.downloads.expectSaveAs(wc, p.srcURL)
+          wc.downloadURL(p.srcURL)
+        }
+      },
       { label: 'Copy Image', click: () => wc.copyImageAt(p.x, p.y) },
       { label: 'Copy Image Address', click: () => clipboard.writeText(p.srcURL) }
     )
+    sep()
+  }
+  if (p.mediaType === 'video' || p.mediaType === 'audio') {
+    const label = p.mediaType === 'video' ? 'Video' : 'Audio'
+    const mediaOpts = { frame: p.frame, mediaType: p.mediaType, srcUrl: p.srcURL }
+    items.push(
+      { label: p.mediaFlags.isPaused ? 'Play' : 'Pause', click: () => void controlMediaAt(wc, p.x, p.y, 'togglePlay', mediaOpts) },
+      { label: p.mediaFlags.isMuted ? 'Unmute' : 'Mute', click: () => void controlMediaAt(wc, p.x, p.y, 'toggleMute', mediaOpts) },
+      { label: 'Loop', type: 'checkbox', checked: p.mediaFlags.isLooping, click: () => void controlMediaAt(wc, p.x, p.y, 'toggleLoop', mediaOpts) }
+    )
+    if (p.mediaType === 'video') {
+      items.push({ label: 'Picture in Picture', click: () => void controlMediaAt(wc, p.x, p.y, 'pip', mediaOpts) })
+    }
+    if (p.srcURL && isHttp(p.srcURL)) {
+      items.push(
+        { label: `Open ${label} in New Tab`, click: () => browser.tabs.open(p.srcURL, 'background') },
+        {
+          label: `Save ${label} As…`,
+          click: () => {
+            browser.downloads.expectSaveAs(wc, p.srcURL)
+            wc.downloadURL(p.srcURL)
+          }
+        },
+        { label: `Copy ${label} Address`, click: () => clipboard.writeText(p.srcURL) }
+      )
+    }
     sep()
   }
   if (p.isEditable) {
@@ -169,19 +218,20 @@ export function buildContextMenu(browser: Browser, tab: LiveTab, p: ContextMenuP
       { role: 'selectAll' }
     )
     sep()
-  } else if (p.selectionText.trim()) {
+  }
+  if (p.selectionText.trim()) {
     const text = p.selectionText.trim()
     const engine = browser.store.state.settings.searchEngine
     const short = text.length > 24 ? `${text.slice(0, 24)}…` : text
-    items.push(
-      { role: 'copy' },
-      { label: `Search ${SEARCH_ENGINES[engine].name} for “${short}”`, click: () => browser.tabs.open(searchUrl(text, engine), 'tab') }
-    )
-    if (!browser.incognito) items.push(addToCanvasItem(browser, 'Add Selection to Canvas', (canvasId) => void browser.canvases.addSelection(tab, text, canvasId)))
-    items.push(addToWorkItem(browser, 'Send Selection to Work Canvas', (canvasId) => void browser.workPages.addSelection(tab, text, canvasId)))
+    if (!p.isEditable) items.push({ role: 'copy' })
+    items.push({ label: `Search ${SEARCH_ENGINES[engine].name} for “${short}”`, click: () => browser.tabs.open(searchUrl(text, engine), 'tab') })
+    if (!p.isEditable) {
+      if (!browser.incognito) items.push(addToCanvasItem(browser, 'Add Selection to Canvas', (canvasId) => void browser.canvases.addSelection(tab, text, canvasId)))
+      items.push(addToWorkItem(browser, 'Send Selection to Work Canvas', (canvasId) => void browser.workPages.addSelection(tab, text, canvasId)))
+    }
     sep()
   }
-  if (!p.linkURL && !p.isEditable && !p.selectionText.trim() && p.mediaType !== 'image') {
+  if (!p.linkURL && !p.isEditable && !p.selectionText.trim() && p.mediaType !== 'image' && p.mediaType !== 'video' && p.mediaType !== 'audio') {
     const pageUrl = wc.getURL()
     const found = findItem(browser.store.state, tab.itemId)
     const profile = browser.store.profile(tab.profileId)
@@ -191,7 +241,7 @@ export function buildContextMenu(browser: Browser, tab: LiveTab, p: ContextMenuP
       { label: 'Forward', enabled: wc.navigationHistory.canGoForward(), click: () => wc.navigationHistory.goForward() },
       { label: 'Reload', click: () => wc.reload() },
       { type: 'separator' },
-      { label: 'Save Page As…', click: () => void savePageAs(browser, wc) },
+      { label: 'Save Page As…', click: () => void savePageAs(wc, browser.window.win, (msg) => browser.toast(msg)) },
       { label: 'Print…', click: () => wc.print() },
       { type: 'separator' },
       { label: 'Copy URL', click: () => browser.dispatch({ type: 'copyUrl' }) },
@@ -258,7 +308,18 @@ export function buildContextMenu(browser: Browser, tab: LiveTab, p: ContextMenuP
       items.push(addToWorkItem(browser, 'Send Page to Work Canvas', (canvasId) => browser.workPages.addPage(tab, canvasId)))
     }
     if (chromeInstalled()) items.push({ label: 'Open in Chrome', click: () => browser.dispatch({ type: 'openInChrome', id: tab.itemId }) })
-    items.push({ type: 'separator' }, { label: 'View Page Source', click: () => browser.tabs.open(`view-source:${pageUrl}`, 'tab') })
+    const canViewSource = /^(https?|file):/i.test(pageUrl) && !/^view-source:/i.test(pageUrl)
+    if (canViewSource) {
+      items.push({ type: 'separator' }, { label: 'View Page Source', click: () => browser.tabs.open(`view-source:${pageUrl}`, 'tab') })
+    }
+    sep()
+  }
+  if (p.frameURL && p.frameURL !== p.pageURL && isHttp(p.frameURL)) {
+    sep()
+    items.push(
+      { label: 'Reload Frame', enabled: !!p.frame, click: () => p.frame?.reload() },
+      { label: 'View Frame Source', click: () => browser.tabs.open(`view-source:${p.frameURL}`, 'tab') }
+    )
     sep()
   }
   const fromExtensions = browser.extensions.contextMenuItems(tab, p)
@@ -269,21 +330,6 @@ export function buildContextMenu(browser: Browser, tab: LiveTab, p: ContextMenuP
   }
   items.push({ label: 'Inspect', click: () => browser.inspect(tab, p.x, p.y) })
   return Menu.buildFromTemplate(items)
-}
-
-async function savePageAs(browser: Browser, wc: WebContents): Promise<void> {
-  const name = wc.getTitle().replace(/[\\/:*?"<>|]/g, '-').trim() || 'Page'
-  const { canceled, filePath } = await dialog.showSaveDialog(browser.window.win, {
-    defaultPath: join(app.getPath('downloads'), `${name}.html`),
-    filters: [{ name: 'Web Page, Complete', extensions: ['html'] }]
-  })
-  if (canceled || !filePath) return
-  try {
-    if (wc.isDestroyed()) throw new Error('The tab closed while the dialog was open')
-    await wc.savePage(filePath, 'HTMLComplete')
-  } catch {
-    browser.toast('Couldn’t save the page')
-  }
 }
 
 /** Waits until a reopened window shows: showing moves focus, which would close a just-opened command bar. */

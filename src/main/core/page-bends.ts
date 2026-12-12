@@ -67,6 +67,16 @@ const served = new WeakMap<WebContents, Set<string>>()
 const watched = new WeakSet<WebContents>()
 const listening = new WeakSet<WebContents>()
 const zoomedHosts = new WeakMap<Session, Set<string>>()
+let fallbackZoom: ((page: WebContents, url: string) => number | undefined) | undefined
+
+export function setFallbackZoom(lookup: (page: WebContents, url: string) => number | undefined): void {
+  fallbackZoom = lookup
+}
+
+export function hasBendZoom(page: WebContents, url: string): boolean {
+  const site = URL.parse(url)?.host ?? ''
+  return !!site && !!zoomedHosts.get(page.session)?.has(site)
+}
 const probes = new Map<number, { frame: WebFrameMain; done: (probed: ZapProbed | undefined) => void }>()
 let lastProbe = 0
 
@@ -103,7 +113,10 @@ function setZoom(page: WebContents, url: string, percent: number | undefined): v
   if (percent) {
     zoomed.add(site)
     if (Math.abs(page.getZoomFactor() - percent / 100) > 0.001) page.setZoomFactor(percent / 100)
-  } else if (zoomed.delete(site)) page.setZoomFactor(1)
+  } else if (zoomed.delete(site)) {
+    const saved = fallbackZoom?.(page, url)
+    page.setZoomFactor(saved ?? 1)
+  }
 }
 
 function listenToScripts(page: WebContents): void {

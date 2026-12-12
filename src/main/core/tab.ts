@@ -1,7 +1,9 @@
 import {
   BrowserWindow,
+  dialog,
   nativeImage,
   nativeTheme,
+  screen,
   WebContentsView,
   type BrowserWindowConstructorOptions,
   type ContextMenuParams,
@@ -42,6 +44,8 @@ export interface TabHost {
   peekLink?(tab: LiveTab, url: string): boolean
   onPageMouseDown?(tab: LiveTab): void
   onPopupBlocked?(tab: LiveTab, url: string): void
+  onTabZoom?(tab: LiveTab, direction: 'in' | 'out'): void
+  onBeforeUnloadCanceled?(tab: LiveTab): void
 }
 
 const USER_ACTIVATION_MS = 5000
@@ -58,6 +62,7 @@ const WEB_SCHEMES = /^(https?|file|about|data|blob|chrome-extension|view-source|
 export function adoptedTabView(options: BrowserWindowConstructorOptions): WebContentsView {
   const view = new WebContentsView({ webContents: (options as { webContents?: WebContents }).webContents, webPreferences: options.webPreferences })
   view.setBackgroundColor('#ffffff')
+  void view.webContents.setVisualZoomLevelLimits(1, 5).catch(() => {})
   return view
 }
 
@@ -73,6 +78,7 @@ export function createTabView(session: Session): WebContentsView {
     view.setBackgroundColor('#ffffff')
   }
   view.setBorderRadius(8)
+  void view.webContents.setVisualZoomLevelLimits(1, 5).catch(() => {})
   return view
 }
 
@@ -195,6 +201,31 @@ export class LiveTab {
     this.host.onTabChanged(this, {})
   }
 
+  clearTargetUrl(): void {
+    this.sendTargetUrl('')
+  }
+
+  private sendTargetUrl(url: string): void {
+    if (this.wc.isDestroyed()) return
+    let right = false
+    if (url) {
+      const win = BrowserWindow.fromWebContents(this.wc)
+      if (win && !win.isDestroyed()) {
+        const cursor = screen.getCursorScreenPoint()
+        const winBounds = win.getContentBounds()
+        const viewBounds = this.view.getBounds()
+        const relX = cursor.x - winBounds.x - viewBounds.x
+        const relY = cursor.y - winBounds.y - viewBounds.y
+        if (relX < 480 && relY > viewBounds.height - 56) right = true
+      }
+    }
+    this.wc.send(PAGE_IPC.targetUrl, { url, right })
+  }
+
+  closeGracefully(): void {
+    if (!this.destroyed) this.wc.close({ waitForBeforeUnload: true })
+  }
+
   destroy(): void {
     this.faviconAbort?.abort()
     this.faviconAbort = undefined
@@ -230,16 +261,48 @@ export class LiveTab {
       this.host.onTabChanged(this, {})
       if (this.sampledFor !== undefined) this.sampleBarColor(true)
     })
-    wc.on('did-navigate', (_e, url) => this.host.onTabChanged(this, { url, navigated: true }))
+    wc.on('dom-ready', () => {
+      void wc.setVisualZoomLevelLimits(1, 5).catch(() => {})
+    })
+    wc.on('did-navigate', (_e, url) => {
+      void wc.setVisualZoomLevelLimits(1, 5).catch(() => {})
+      this.host.onTabChanged(this, { url, navigated: true })
+    })
     wc.on('did-navigate-in-page', (_e, url, isMainFrame) => {
       if (isMainFrame) this.host.onTabChanged(this, { url })
     })
     wc.on('audio-state-changed', () => this.host.onTabChanged(this, {}))
-    wc.on('zoom-changed', () => this.host.onTabChanged(this, {}))
+    wc.on('zoom-changed', (_event, direction) => {
+      if (this.host.onTabZoom) this.host.onTabZoom(this, direction)
+      else this.host.onTabChanged(this, {})
+    })
+    wc.on('update-target-url', (_event, url) => this.sendTargetUrl(url))
+    wc.on('blur', () => this.sendTargetUrl(''))
     wc.on('media-started-playing', () => this.setPlaying(true))
     wc.on('media-paused', () => this.setPlaying(false))
     wc.on('did-start-navigation', (details) => {
-      if (details.isMainFrame && !details.isSameDocument) this.setPlaying(false)
+      if (details.isMainFrame) {
+        this.sendTargetUrl('')
+        if (!details.isSameDocument) this.setPlaying(false)
+      }
+    })
+    wc.on('will-prevent-unload', (event) => {
+      if (process.env.YARC_TEST === '1' && !(globalThis as { __yarcTestBeforeUnload?: unknown }).__yarcTestBeforeUnload) {
+        event.preventDefault()
+        return
+      }
+      const parent = BrowserWindow.fromWebContents(wc)
+      const opts = {
+        type: 'question' as const,
+        buttons: ['Leave', 'Cancel'],
+        defaultId: 1,
+        cancelId: 1,
+        message: 'Leave site?',
+        detail: 'Changes you made may not be saved.'
+      }
+      const response = parent ? dialog.showMessageBoxSync(parent, opts) : dialog.showMessageBoxSync(opts)
+      if (response === 0) event.preventDefault()
+      else this.host.onBeforeUnloadCanceled?.(this)
     })
     wc.on('before-input-event', (e, input) => this.host.onTabInput(this, e, input))
     wc.on('focus', () => this.host.onTabFocus(this))

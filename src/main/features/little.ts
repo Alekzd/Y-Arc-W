@@ -7,19 +7,23 @@ import {
   type ContextMenuParams,
   type Event,
   type Input,
-  type Rectangle
+  type Rectangle,
+  type WebContents
 } from 'electron'
 import { IPC, type LittleAnchor, type LittleOp, type LittleState } from '../../shared/ipc'
-import { matches } from '../../shared/keymap'
+import { matches, type KeyInput } from '../../shared/keymap'
 import type { ID, Space } from '../../shared/types'
 import { hostOf, withoutTracking } from '../../shared/url'
+import { stepZoomFactor, zoomOrigin } from '../../shared/zoom'
 import type { Browser } from '../browser'
+import { hasBendZoom } from '../core/page-bends'
 import { littleBarColor, littleBounds, littleExpired } from './little-layout'
 import { buildContextMenu } from './menus'
 import { exitPageFullscreen } from '../core/page-scripts'
 import type { PermissionQueue } from '../core/permission-queue'
 import type { ProfileRuntime } from '../core/profiles'
 import { PromptView } from '../core/prompt-view'
+import { isPinchZoomActive } from '../core/swipe-nav'
 import { LiveTab, type OpenDisposition, type TabHost } from '../core/tab'
 import { uiWindow } from '../core/ui-view'
 
@@ -37,6 +41,11 @@ export class LittleWindow implements TabHost {
   /** Reopened with another profile, or an incognito window's. */
   private discarded = false
   private lastActive = Date.now()
+  private lastNavAt = 0
+  private pendingZoomTimer: ReturnType<typeof setTimeout> | undefined
+  private lastWheelAckAt = 0
+  private lastFallbackWheelZoom: { dir: 'in' | 'out'; at: number } | undefined
+  private pendingPageKey: { key: KeyInput; timer: ReturnType<typeof setTimeout>; run: () => void } | undefined
   private prompt: PromptView
 
   constructor(
@@ -87,8 +96,14 @@ export class LittleWindow implements TabHost {
       if (direction === 'right') this.op('forward')
     })
     this.win.on('app-command', (_e, command) => {
-      if (command === 'browser-backward') this.op('back')
-      if (command === 'browser-forward') this.op('forward')
+      if (command === 'browser-backward' || command === 'browser-forward') {
+        const now = Date.now()
+        if (now - this.lastNavAt < 120) return
+        this.lastNavAt = now
+        this.op(command === 'browser-backward' ? 'back' : 'forward')
+      }
+      if (command === 'browser-refresh') this.op('reload')
+      if (command === 'browser-stop') this.tab?.wc.stop()
     })
     this.win.on('close', () => {
       if (this.released || this.discarded || !this.tab || this.tab.destroyed) return
@@ -239,11 +254,17 @@ export class LittleWindow implements TabHost {
     Menu.buildFromTemplate(items).popup({ window: this.win, x: at?.x, y: at?.y })
   }
 
-  onTabChanged = () => this.push()
+  onTabChanged = (tab: LiveTab, change: { url?: string; navigated?: boolean }) => {
+    if (change.navigated && change.url && zoomOrigin(change.url) && !hasBendZoom(tab.wc, change.url)) {
+      const desired = this.browser.savedSiteZoom(tab.profileId, change.url) ?? 1
+      if (Math.abs(tab.wc.getZoomFactor() - desired) > 0.005) tab.wc.setZoomFactor(desired)
+    }
+    this.push()
+  }
   adoptOpenedPage = (opener: LiveTab, options: BrowserWindowConstructorOptions | undefined, disposition: OpenDisposition, url: string) =>
     this.browser.adoptOpenedPage(opener, options, disposition, url)
 
-  onTabInput(_tab: LiveTab | undefined, e: Event, input: Input): void {
+  onTabInput(tab: LiveTab | undefined, e: Event, input: Input): void {
     if (input.type !== 'keyDown') return
     const mod = isMac ? 'Cmd' : 'Ctrl'
     const run = (op: LittleOp) => {
@@ -254,9 +275,117 @@ export class LittleWindow implements TabHost {
     if (matches(input, `${mod}+O`)) return run('openInMain')
     if (matches(input, `${mod}+Shift+O`)) return run('spaceMenu')
     if (matches(input, `${mod}+Shift+C`)) return run('copyUrl')
-    if (matches(input, `${mod}+R`)) return run('reload')
+    if (matches(input, `${mod}+R`) || matches(input, 'F5')) return run('reload')
+    const armOrRun = (action: () => void) => {
+      if (tab) {
+        if (this.pendingPageKey) clearTimeout(this.pendingPageKey.timer)
+        const timer = setTimeout(() => {
+          this.pendingPageKey = undefined
+          if (this.tab && !this.tab.destroyed) action()
+        }, 120)
+        this.pendingPageKey = { key: input, timer, run: action }
+        return
+      }
+      e.preventDefault()
+      if (this.tab && !this.tab.destroyed) action()
+    }
+    if (matches(input, `${mod}+P`)) {
+      return armOrRun(() => this.tab?.wc.print())
+    }
+    if (matches(input, isMac ? 'Cmd+Alt+U' : 'Ctrl+U')) {
+      return armOrRun(() => {
+        const url = this.tab?.wc.getURL() ?? ''
+        if (/^(https?|file):/i.test(url) && !/^view-source:/i.test(url)) {
+          this.browser.ensureWindow()
+          this.browser.tabs.newTab(`view-source:${url}`)
+        }
+      })
+    }
+    if (matches(input, 'F12') || matches(input, `${mod}+Shift+I`)) {
+      e.preventDefault()
+      if (this.tab && !this.tab.destroyed) {
+        if (this.tab.wc.isDevToolsOpened()) this.tab.wc.closeDevTools()
+        else this.tab.wc.openDevTools({ mode: 'detach' })
+      }
+      return
+    }
+    const zoomDelta =
+      matches(input, `${mod}+Equal`) || matches(input, `${mod}+Shift+Equal`) || matches(input, `${mod}+NumpadAdd`)
+        ? 1
+        : matches(input, `${mod}+Minus`) || matches(input, `${mod}+NumpadSubtract`)
+          ? -1
+          : matches(input, `${mod}+Digit0`) || matches(input, `${mod}+Numpad0`)
+            ? 0
+            : undefined
+    if (zoomDelta !== undefined) {
+      e.preventDefault()
+      if (this.tab && !this.tab.destroyed) {
+        this.tab.wc.setZoomFactor(stepZoomFactor(this.tab.wc.getZoomFactor(), zoomDelta))
+      }
+      return
+    }
     if (matches(input, isMac ? 'Cmd+BracketLeft' : 'Alt+Left')) return run('back')
     if (matches(input, isMac ? 'Cmd+BracketRight' : 'Alt+Right')) return run('forward')
+  }
+
+  onTabZoom(tab: LiveTab, direction: 'in' | 'out'): void {
+    if (tab.destroyed || isPinchZoomActive(tab.wc)) return
+    if (Date.now() - this.lastWheelAckAt < 180) return
+    if (this.pendingZoomTimer) clearTimeout(this.pendingZoomTimer)
+    this.pendingZoomTimer = setTimeout(() => {
+      this.pendingZoomTimer = undefined
+      if (tab.destroyed || isPinchZoomActive(tab.wc)) return
+      if (Date.now() - this.lastWheelAckAt < 180) return
+      this.lastFallbackWheelZoom = { dir: direction, at: Date.now() }
+      const next = stepZoomFactor(tab.wc.getZoomFactor(), direction === 'in' ? 1 : -1)
+      tab.wc.setZoomFactor(next)
+    }, 120)
+  }
+
+  resolveWheelZoomIfWc(wc: WebContents, direction: 'in' | 'out', prevented: boolean): boolean {
+    if (!this.tab || this.tab.destroyed || this.tab.wc !== wc) return false
+    const now = Date.now()
+    this.lastWheelAckAt = now
+    const hadPending = !!this.pendingZoomTimer
+    if (this.pendingZoomTimer) {
+      clearTimeout(this.pendingZoomTimer)
+      this.pendingZoomTimer = undefined
+    }
+    if (prevented) return true
+    if (!hadPending && this.lastFallbackWheelZoom && this.lastFallbackWheelZoom.dir === direction && now - this.lastFallbackWheelZoom.at < 500) {
+      this.lastFallbackWheelZoom = undefined
+      return true
+    }
+    if (isPinchZoomActive(wc)) return true
+    const next = stepZoomFactor(this.tab.wc.getZoomFactor(), direction === 'in' ? 1 : -1)
+    this.tab.wc.setZoomFactor(next)
+    return true
+  }
+
+  navigateIfWc(wc: WebContents, dir: 'back' | 'forward'): boolean {
+    if (!this.tab || this.tab.destroyed || this.tab.wc !== wc) return false
+    const now = Date.now()
+    if (now - this.lastNavAt < 120) return true
+    this.lastNavAt = now
+    this.op(dir)
+    return true
+  }
+
+  handlePageKeyIfWc(wc: WebContents, key: KeyInput, prevented: boolean): boolean {
+    if (!this.tab || this.tab.destroyed || this.tab.wc !== wc) return false
+    const pending = this.pendingPageKey
+    if (!pending) return true
+    const matchesChord =
+      pending.key.code === key.code &&
+      pending.key.control === key.control &&
+      pending.key.meta === key.meta &&
+      pending.key.alt === key.alt &&
+      pending.key.shift === key.shift
+    if (!matchesChord) return true
+    clearTimeout(pending.timer)
+    this.pendingPageKey = undefined
+    if (!prevented) pending.run()
+    return true
   }
 
   onTabFocus(): void {}

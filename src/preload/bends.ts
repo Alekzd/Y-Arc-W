@@ -75,6 +75,28 @@ function probe(asked: { selectors?: unknown; anchors?: unknown }): { counts: num
   return { counts, found: counts.map((count, index) => (count ? null : anchored(anchors[index] ?? null))) }
 }
 
+function installPromptBridge(bridgeKey: string): void {
+  const keyLiteral = JSON.stringify(bridgeKey)
+  const code = `(() => {
+    const fn = window[${keyLiteral}];
+    try { delete window[${keyLiteral}]; } catch {}
+    if (typeof fn === 'function') {
+      window.prompt = function prompt(message = '', defaultValue = '') {
+        return fn(message, defaultValue);
+      };
+    }
+  })()`
+  void webFrame.executeJavaScriptInIsolatedWorld(0, [{ code }]).catch(() => {})
+}
+
+const promptGlobals = globalThis as Record<string, unknown>
+if (typeof promptGlobals.__yarcPromptBridgeKey === 'string') {
+  installPromptBridge(promptGlobals.__yarcPromptBridgeKey)
+  delete promptGlobals.__yarcPromptBridgeKey
+} else {
+  promptGlobals.__yarcInstallPrompt = installPromptBridge
+}
+
 // Electron runs a preload in a page's top frame only (frames would need nodeIntegrationInSubFrames); main refuses any other frame too.
 if (window === window.top && (location.protocol === 'https:' || location.protocol === 'http:')) {
   take(ipcRenderer.sendSync(PAGE_IPC.bends, location.href), true)

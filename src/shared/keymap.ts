@@ -41,6 +41,12 @@ export type CommandId =
   | 'downloads'
   | 'library'
   | 'devtools'
+  | 'devtoolsConsole'
+  | 'toggleFullscreen'
+  | 'print'
+  | 'savePage'
+  | 'viewSource'
+  | 'openFile'
   | 'reload'
   | 'hardReload'
   | 'stop'
@@ -105,7 +111,7 @@ const numbered = (prefix: 'space' | 'tab', title: string, mac: string, other: st
 
 export const BINDINGS: Binding[] = [
   { id: 'newTab', title: 'New Tab', ...both('Mod+T'), palette: false },
-  { id: 'editUrl', title: 'Edit URL', mac: ['Cmd+L'], other: ['Ctrl+L', 'Alt+D'] },
+  { id: 'editUrl', title: 'Edit URL', mac: ['Cmd+L'], other: ['Ctrl+L', 'Alt+D', 'Ctrl+K', 'Ctrl+E', 'F6'] },
   { id: 'toggleSidebar', title: 'Toggle Sidebar', ...both('Mod+S', 'Mod+Alt+C'), palette: true, alias: 'Compact Mode' },
   { id: 'toggleTopToolbar', title: 'Toggle Top Toolbar', mac: [], other: [], palette: true },
   { id: 'toggleBookmarkBar', title: 'Toggle Bookmark Bar', ...both('Mod+Shift+B'), palette: true },
@@ -119,7 +125,7 @@ export const BINDINGS: Binding[] = [
   { id: 'reopenClosed', title: 'Reopen Closed Tab', ...both('Mod+Shift+T'), palette: true },
   { id: 'togglePin', title: 'Pin / Unpin Tab', ...both('Mod+D'), palette: true },
   { id: 'resetToSaved', title: 'Back to Pinned URL', ...both(), palette: true },
-  { id: 'muteTab', title: 'Mute / Unmute Tab', ...both('Mod+Shift+M'), palette: true },
+  { id: 'muteTab', title: 'Mute / Unmute Tab', mac: ['Cmd+Shift+M'], other: ['Ctrl+M', 'Ctrl+Shift+M'], palette: true },
   { id: 'unloadTab', title: 'Unload Tab', mac: [], other: [], palette: true },
   { id: 'clearToday', title: 'Clear Unpinned Tabs', ...both('Mod+Shift+K'), palette: true },
   { id: 'tidyToday', title: 'Tidy Today Tabs', mac: [], other: [], palette: true, alias: 'Sort Today Tabs by Domain' },
@@ -144,6 +150,12 @@ export const BINDINGS: Binding[] = [
   { id: 'downloads', title: 'Show Downloads', mac: ['Cmd+Shift+J'], other: ['Ctrl+J'], palette: true },
   { id: 'library', title: 'Open Library', mac: ['Cmd+Shift+L'], other: ['Ctrl+Shift+L'], palette: true, alias: 'Archive' },
   { id: 'devtools', title: 'Developer Tools', mac: ['Cmd+Alt+I', 'F12'], other: ['Ctrl+Shift+I', 'F12'], palette: true },
+  { id: 'devtoolsConsole', title: 'Developer Console', mac: ['Cmd+Alt+J'], other: ['Ctrl+Shift+J'], palette: true },
+  { id: 'toggleFullscreen', title: 'Toggle Fullscreen', mac: ['Cmd+Ctrl+F'], other: ['F11'], palette: true },
+  { id: 'print', title: 'Print Page', ...both('Mod+P'), palette: true },
+  { id: 'savePage', title: 'Save Page As…', ...both('Mod+Alt+S'), palette: true },
+  { id: 'viewSource', title: 'View Page Source', mac: ['Cmd+Alt+U'], other: ['Ctrl+U'], palette: true },
+  { id: 'openFile', title: 'Open Local File…', ...both('Mod+O'), palette: true },
   { id: 'reload', title: 'Reload Page', ...both('Mod+R', 'F5'), palette: true },
   { id: 'hardReload', title: 'Hard Reload', ...both('Mod+Shift+R', 'Ctrl+F5'), palette: true },
   { id: 'stop', title: 'Stop Loading', mac: ['Cmd+Period'], other: [] },
@@ -340,6 +352,21 @@ export function commandForInput(input: KeyInput, mac: boolean, shortcuts: Shortc
     for (const accel of keys) if (matches(input, accel)) return id
   }
   return undefined
+}
+
+const PAGE_OVERRIDEABLE_BY_CMD: Partial<Record<CommandId, readonly string[]>> = {
+  editUrl: ['Ctrl+K', 'Ctrl+E', 'F6'],
+  muteTab: ['Ctrl+M'],
+  print: ['Ctrl+P', 'Cmd+P'],
+  openFile: ['Ctrl+O', 'Cmd+O'],
+  viewSource: ['Ctrl+U', 'Cmd+Alt+U'],
+  savePage: ['Ctrl+Alt+S', 'Cmd+Alt+S']
+}
+
+/** Shortcuts web apps commonly intercept via keydown preventDefault (Docs, Notion, Slack, VS Code Web, Figma, Meet). */
+export function isPageOverrideableInput(cmd: CommandId, input: KeyInput): boolean {
+  const keys = PAGE_OVERRIDEABLE_BY_CMD[cmd]
+  return !!keys && keys.some((accel) => matches(input, accel))
 }
 
 const KEY_SYMBOLS: Record<string, string> = { Equal: '=', Minus: '-', Comma: ',', Left: '←', Right: '→', Up: '↑', Down: '↓', BracketLeft: '[', BracketRight: ']', Period: '.', Slash: '/', Backslash: '\\', Semicolon: ';', Quote: "'", Backquote: '`' }

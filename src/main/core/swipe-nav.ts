@@ -35,7 +35,20 @@ const watched = new WeakSet<WebContents>()
 const watchedSessions = new WeakSet<Session>()
 const scrolling = new WeakSet<WebContents>()
 const nonPrecise = new WeakSet<WebContents>()
+const pinching = new WeakSet<WebContents>()
+const pinchEndedAt = new WeakMap<WebContents, number>()
+const lastDiscreteWheelAt = new WeakMap<WebContents, number>()
+const lastPreciseWheelAt = new WeakMap<WebContents, number>()
 let listening = false
+
+export function isPinchZoomActive(wc: WebContents): boolean {
+  const now = Date.now()
+  const discreteAt = lastDiscreteWheelAt.get(wc) ?? 0
+  const preciseAt = lastPreciseWheelAt.get(wc) ?? 0
+  if (preciseAt >= discreteAt && now - preciseAt < 120) return true
+  if (discreteAt > preciseAt && now - discreteAt < 120) return false
+  return pinching.has(wc) || now - (pinchEndedAt.get(wc) ?? 0) < 250
+}
 
 export function setSwipeStage(s: SwipeStage): void {
   stage = s
@@ -82,13 +95,25 @@ function watchLift(page: WebContents): void {
   watched.add(page)
   // The page can't tell when the fingers leave the trackpad; Chromium ends the scroll gesture then.
   page.on('input-event', (_e, input) => {
+    if (input.type === 'gesturePinchBegin') {
+      pinching.add(page)
+      return
+    }
+    if (input.type === 'gesturePinchEnd') {
+      pinching.delete(page)
+      pinchEndedAt.set(page, Date.now())
+      return
+    }
     if (input.type === 'gestureScrollBegin') {
       scrolling.add(page)
       nonPrecise.delete(page)
       return
     }
     if (input.type === 'mouseWheel') {
-      if ((input as { hasPreciseScrollingDeltas?: boolean }).hasPreciseScrollingDeltas === false) {
+      const precise = (input as { hasPreciseScrollingDeltas?: boolean }).hasPreciseScrollingDeltas
+      if (precise === true) lastPreciseWheelAt.set(page, Date.now())
+      else lastDiscreteWheelAt.set(page, Date.now())
+      if (precise === false) {
         nonPrecise.add(page)
       } else {
         nonPrecise.delete(page)
@@ -115,6 +140,7 @@ function watchLift(page: WebContents): void {
     swiping.delete(page)
     scrolling.delete(page)
     nonPrecise.delete(page)
+    pinching.delete(page)
     stage?.hide(page)
   })
 }

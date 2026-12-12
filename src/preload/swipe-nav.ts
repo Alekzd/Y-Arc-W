@@ -1,5 +1,5 @@
 // Chromium's two-finger history swipe is Chrome's code, not Electron's: report the page's sideways scrolls to main, which slides the page and decides when the fingers lift.
-import { ipcRenderer } from 'electron'
+import { contextBridge, ipcRenderer, webFrame } from 'electron'
 import { PAGE_IPC } from '../shared/ipc'
 
 /** The leftover momentum a page loads into needs no lift to end: it stops by itself. */
@@ -50,9 +50,178 @@ if (window === window.top) {
     gesture.over = true
     gesture = newGesture(lastWheelAt || performance.now(), true, SWIPE_END_GAP_MS)
   })
+  installTargetUrlBubble()
 }
 
+window.addEventListener('wheel', onCtrlWheel, { capture: true, passive: true })
+window.addEventListener('mouseup', onMouseSideButton, { capture: true })
 window.addEventListener('click', onAltClick, { capture: true })
+window.addEventListener('keydown', onPageKeyDown, { capture: true })
+
+const PAGE_OVERRIDEABLE_CODES = new Set(['KeyK', 'KeyE', 'KeyM', 'KeyO', 'KeyP', 'KeyU', 'KeyS'])
+
+function onPageKeyDown(e: KeyboardEvent): void {
+  if (!e.isTrusted || e.isComposing) return
+  if (e.code !== 'F6' && !((e.ctrlKey || e.metaKey) && PAGE_OVERRIDEABLE_CODES.has(e.code))) return
+  const payload = {
+    type: 'keyDown' as const,
+    key: e.key,
+    code: e.code,
+    control: e.ctrlKey,
+    meta: e.metaKey,
+    alt: e.altKey,
+    shift: e.shiftKey
+  }
+  window.setTimeout(() => {
+    ipcRenderer.send(PAGE_IPC.pageKey, { ...payload, prevented: e.defaultPrevented })
+  }, 0)
+}
+
+const promptBridgeKey = '__yarc_prompt_' + Math.random().toString(36).slice(2) + '_' + Date.now().toString(36)
+contextBridge.exposeInMainWorld(promptBridgeKey, (message: unknown, defaultValue: unknown) =>
+  ipcRenderer.sendSync(PAGE_IPC.jsPrompt, message === undefined ? '' : String(message), defaultValue === undefined ? '' : String(defaultValue))
+)
+const promptGlobals = globalThis as Record<string, unknown>
+if (typeof promptGlobals.__yarcInstallPrompt === 'function') {
+  ;(promptGlobals.__yarcInstallPrompt as (key: string) => void)(promptBridgeKey)
+  delete promptGlobals.__yarcInstallPrompt
+} else {
+  promptGlobals.__yarcPromptBridgeKey = promptBridgeKey
+}
+
+function onCtrlWheel(e: WheelEvent): void {
+  if (!e.isTrusted || !e.ctrlKey || e.altKey || e.deltaY === 0) return
+  const direction: 'in' | 'out' = e.deltaY < 0 ? 'in' : 'out'
+  // Macrotask runs strictly after every capture/target/bubble listener (including page window listeners) has finished.
+  window.setTimeout(() => {
+    ipcRenderer.send(PAGE_IPC.wheelZoom, { dir: direction, prevented: e.defaultPrevented })
+  }, 0)
+}
+
+function onMouseSideButton(e: MouseEvent): void {
+  if (!e.isTrusted || e.defaultPrevented || (e.button !== 3 && e.button !== 4)) return
+  const direction: 'back' | 'forward' = e.button === 3 ? 'back' : 'forward'
+  window.setTimeout(() => {
+    if (e.defaultPrevented) return
+    ipcRenderer.send(PAGE_IPC.mouseNav, direction)
+  }, 0)
+}
+
+function installTargetUrlBubble(): void {
+  let pointerX = -1
+  let pointerY = -1
+  let forcedRight: boolean | undefined
+  let host: HTMLDivElement | null = null
+  let bubble: HTMLDivElement | null = null
+  let currentUrl = ''
+
+  const updateSide = (): void => {
+    if (!bubble || !host) return
+    const flipRight = typeof forcedRight === 'boolean' ? forcedRight : pointerX >= 0 && pointerX < 480 && pointerY > window.innerHeight - 48
+    bubble.classList.toggle('right', flipRight)
+    const zoom = webFrame.getZoomFactor() || 1
+    bubble.style.transform = zoom === 1 ? '' : `scale(${1 / zoom})`
+    bubble.style.transformOrigin = flipRight ? 'bottom right' : 'bottom left'
+    const rootFilter = document.documentElement ? getComputedStyle(document.documentElement).filter : 'none'
+    if (rootFilter && rootFilter !== 'none') {
+      host.style.position = 'fixed'
+      host.style.inset = 'auto'
+      host.style.top = `${window.scrollY}px`
+      host.style.left = `${window.scrollX}px`
+      host.style.width = `${window.innerWidth}px`
+      host.style.height = `${window.innerHeight}px`
+    } else {
+      host.style.position = 'fixed'
+      host.style.top = ''
+      host.style.left = ''
+      host.style.width = ''
+      host.style.height = ''
+      host.style.inset = '0'
+    }
+  }
+
+  const ensureBubble = (): HTMLDivElement | null => {
+    if (!(document instanceof HTMLDocument) || !document.documentElement) return null
+    const root = document.documentElement
+    if (!host || !bubble) {
+      host = document.createElement('div')
+      host.style.cssText = 'all:initial;position:fixed;inset:0;pointer-events:none;z-index:2147483647;'
+      const shadow = host.attachShadow({ mode: 'closed' })
+      const style = document.createElement('style')
+      style.textContent = `
+        .bubble {
+          position: fixed;
+          bottom: 6px;
+          left: 6px;
+          max-width: min(460px, 50vw);
+          padding: 3px 8px;
+          border-radius: 6px;
+          font: 11px/1.35 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+          color: #1f2328;
+          background: rgba(246, 248, 250, 0.94);
+          border: 1px solid rgba(31, 35, 40, 0.14);
+          box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          pointer-events: none;
+          opacity: 0;
+          transition: opacity 120ms ease;
+        }
+        .bubble.visible { opacity: 1; }
+        .bubble.right { left: auto; right: 8px; }
+        @media (prefers-color-scheme: dark) {
+          .bubble {
+            color: #e6edf3;
+            background: rgba(28, 31, 38, 0.94);
+            border-color: rgba(240, 246, 252, 0.14);
+            box-shadow: 0 2px 10px rgba(0, 0, 0, 0.4);
+          }
+        }
+      `
+      bubble = document.createElement('div')
+      bubble.className = 'bubble'
+      shadow.append(style, bubble)
+    }
+    if (!host.isConnected) root.appendChild(host)
+    return bubble
+  }
+
+  window.addEventListener(
+    'pointermove',
+    (e: PointerEvent) => {
+      pointerX = e.clientX
+      pointerY = e.clientY
+      if (currentUrl) updateSide()
+    },
+    { passive: true }
+  )
+
+  ipcRenderer.on(PAGE_IPC.targetUrl, (_e, payload: unknown) => {
+    let url = ''
+    forcedRight = undefined
+    if (typeof payload === 'string') {
+      url = payload.trim()
+    } else if (typeof payload === 'object' && payload !== null) {
+      const data = payload as { url?: unknown; right?: unknown }
+      if (typeof data.url === 'string') url = data.url.trim()
+      if (typeof data.right === 'boolean') forcedRight = data.right
+    }
+    currentUrl = url
+    if (!url) {
+      if (bubble) bubble.classList.remove('visible')
+      if (host?.isConnected) host.remove()
+      return
+    }
+    const el = ensureBubble()
+    if (!el) return
+    el.textContent = url
+    updateSide()
+    requestAnimationFrame(() => {
+      if (currentUrl === url && bubble === el) el.classList.add('visible')
+    })
+  })
+}
 
 const isEditableEl = (node: EventTarget | null): boolean =>
   node instanceof HTMLInputElement ||
@@ -100,7 +269,7 @@ function onAltClick(event: MouseEvent): void {
 }
 
 function onWheel(e: WheelEvent): void {
-  if (!e.isTrusted || e.ctrlKey || e.deltaMode !== WheelEvent.DOM_DELTA_PIXEL) return
+  if (!e.isTrusted || e.ctrlKey || e.shiftKey || e.deltaMode !== WheelEvent.DOM_DELTA_PIXEL) return
   lastWheelAt = e.timeStamp
   const shouldReset =
     gesture.over ||

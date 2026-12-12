@@ -30,7 +30,7 @@ import { isSidebarAutoHidden, isTopToolbarAutoHidden, normalizeCompactModePolicy
 import type { CliRunInfo, ClusterActivitySnapshot } from '../shared/cli-presets'
 import { withPin } from '../shared/extension-pins'
 import { IPC, TOAST_MS } from '../shared/ipc'
-import type { CommandId } from '../shared/keymap'
+import type { CommandId, KeyInput } from '../shared/keymap'
 import { findCanvas, findItem, isAwayFromSaved, profileOfItem, spaceItems } from '../shared/tree'
 import type {
   AppState,
@@ -47,6 +47,7 @@ import { layoutPanes, PANE_BAR, paneIds, SPLIT_GAP, splitOf } from '../shared/sp
 import { afterEvent, startTour, type TourEvent, type TourProgress } from '../shared/tour'
 import { matchingRoute, resolvePeekRoute } from '../shared/link-routes'
 import { addressAfterNavigation, hostOf } from '../shared/url'
+import { stepZoomFactor, zoomFactorToPercent, zoomOrigin } from '../shared/zoom'
 import type { ImportSummary } from '../shared/onboarding'
 import { AdBlock } from './net/adblock'
 import { BEND_SCREENS, Bends } from './features/bends'
@@ -72,7 +73,9 @@ import { PageSwipe, type SwipeTarget } from './features/page-swipe'
 import { AgentBarView } from './core/agent-bar-view'
 import { PromptView } from './core/prompt-view'
 import { SharePicker } from './core/share-picker'
-import { abortSwipe, setSwipeStage } from './core/swipe-nav'
+import { abortSwipe, isPinchZoomActive, setSwipeStage } from './core/swipe-nav'
+import { onMouseNav, onPageKey, onWheelZoom } from './core/page-ipc'
+import { hasBendZoom, setFallbackZoom } from './core/page-bends'
 import { incognitoState, newId, Store } from './core/store'
 import { HistorySync } from './sync'
 import { adoptedTabView, createTabView, LiveTab, type OpenDisposition, type TabHost } from './core/tab'
@@ -179,6 +182,13 @@ export class Browser implements TabHost {
   private reportedLost: WindowSession | undefined
   readonly live = new Map<ID, LiveTab>()
   private readonly tabByWc = new WeakMap<WebContents, LiveTab>()
+  private readonly lastZoomAt = new WeakMap<WebContents, number>()
+  private readonly pendingWheelZoom = new WeakMap<WebContents, ReturnType<typeof setTimeout>>()
+  private readonly lastWheelAckAt = new WeakMap<WebContents, number>()
+  private readonly lastFallbackWheelZoom = new WeakMap<WebContents, { dir: 'in' | 'out'; at: number }>()
+  private readonly pendingPageKeys = new WeakMap<WebContents, { key: KeyInput; timer: ReturnType<typeof setTimeout>; run: () => void }>()
+  private readonly lastNavAt = new WeakMap<WebContents, number>()
+  private readonly beforeUnloadWaiters = new WeakMap<LiveTab, Array<(closed: boolean) => void>>()
   private readonly workCanvasCache = new Map<string, ReturnType<WorkService['listCanvases']>>()
   readonly toasts = new Toasts()
   readonly canvases = new Canvases(this)
@@ -247,7 +257,8 @@ export class Browser implements TabHost {
     },
     changed: () => this.emitSoon(),
     progressed: () => this.emitSlowly(),
-    finished: (path, unasked) => this.reviewDownloadedBend(path, unasked)
+    finished: (path, unasked) => this.reviewDownloadedBend(path, unasked),
+    windowFor: (wc) => BrowserWindow.fromWebContents(wc) ?? this.cur?.main.win
   })
   extensionList: Record<ID, ExtensionInfo[]> = {}
   private emitTimer: NodeJS.Timeout | undefined
@@ -343,7 +354,7 @@ export class Browser implements TabHost {
         this.focusWindow()
         return () => {
           if (!this.cur?.open) return
-          this.tabs.close(tab.id)
+          void this.tabs.close(tab.id)
           if (this.cur?.open) this.setOverlay({ kind: 'settings', section: 'sync' })
         }
       }
@@ -483,6 +494,56 @@ export class Browser implements TabHost {
         }
       })
       setLogContext(() => [...Browser.all].map((browser) => browser.describeWindows()).join('; '))
+      setFallbackZoom((page, url) => {
+        for (const browser of Browser.all) {
+          const tab = browser.findTabByWc(page)
+          if (tab) return browser.savedSiteZoom(tab.profileId, url)
+        }
+        return undefined
+      })
+      onWheelZoom((wc, dir, prevented) => {
+        for (const browser of Browser.all) {
+          const tab = browser.findTabByWc(wc)
+          if (tab) {
+            browser.resolveWheelZoom(tab, dir, prevented)
+            return
+          }
+          for (const little of browser.openLittles()) {
+            if (little.resolveWheelZoomIfWc(wc, dir, prevented)) return
+          }
+        }
+      })
+      onMouseNav((wc, dir) => {
+        for (const browser of Browser.all) {
+          const tab = browser.findTabByWc(wc)
+          if (tab) {
+            if (!browser.markNavHandled(wc)) return
+            const win = browser.winOf(tab)
+            if (!win?.open) return
+            browser.inWin(win, () => {
+              const kind = browser.window.overlayMode.kind
+              if (!browser.pageInFront() && kind !== 'peek' && kind !== 'sidebar') return
+              void browser.dispatch({ type: dir, id: browser.live.has(tab.itemId) ? tab.itemId : undefined })
+            })
+            return
+          }
+          for (const little of browser.openLittles()) {
+            if (little.navigateIfWc(wc, dir)) return
+          }
+        }
+      })
+      onPageKey((wc, key, prevented) => {
+        for (const browser of Browser.all) {
+          const tab = browser.findTabByWc(wc)
+          if (tab) {
+            browser.resolvePendingPageKey(wc, key, prevented)
+            return
+          }
+          for (const little of browser.openLittles()) {
+            if (little.handlePageKeyIfWc(wc, key, prevented)) return
+          }
+        }
+      })
     }
     this.store.beforeWrite = () => this.captureCurrent()
     const saved = this.state.windows
@@ -643,8 +704,18 @@ export class Browser implements TabHost {
       if (direction === 'right') stepHistory('forward')
     })
     win.on('app-command', (_event, command) => {
-      if (command === 'browser-backward') stepHistory('back')
-      if (command === 'browser-forward') stepHistory('forward')
+      if (command === 'browser-backward' || command === 'browser-forward') {
+        const step = command === 'browser-backward' ? 'back' : 'forward'
+        this.inWin(window, () => {
+          const target = this.activeTab()
+          if (target && !this.markNavHandled(target.wc)) return
+          stepHistory(step)
+        })
+      } else if (command === 'browser-refresh') {
+        this.inWin(window, () => this.runCommand('reload'))
+      } else if (command === 'browser-stop') {
+        this.inWin(window, () => this.runCommand('stop'))
+      }
     })
     for (const eventName of ['maximize', 'unmaximize', 'enter-full-screen', 'leave-full-screen'] as const) {
       win.on(eventName as 'maximize', () =>
@@ -717,17 +788,23 @@ export class Browser implements TabHost {
     return window
   }
 
-  openNewWindow(): void {
-    if (this.main) return this.main.openNewWindow()
+  openNewWindow(url?: string): void {
+    if (this.main) return this.main.openNewWindow(url)
     this.useFocused()
     const from = this.cur?.open ? this.cur.main.win.getNormalBounds() : undefined
     const bounds = from ? cascade(from, screen.getDisplayMatching(from).workArea) : undefined
     const view = newView(newId(), this.state.activeSpaceId, bounds)
     this.state.windows.push(view)
     const window = this.openWindow(view)
+    if (url) {
+      this.inWin(window, () => {
+        this.tabs.newTab(url)
+      })
+    } else {
+      // Showing moves the focus, which would close a command bar opened before.
+      window.main.win.once('show', () => this.inWin(window, () => this.runCommand('newTab')))
+    }
     this.store.save()
-    // Showing moves the focus, which would close a command bar opened before.
-    window.main.win.once('show', () => this.inWin(window, () => this.runCommand('newTab')))
   }
 
   private onWindowClosed(window: WindowSession): void {
@@ -1266,9 +1343,43 @@ export class Browser implements TabHost {
     this.setOverlay({ kind: 'none' }, false)
   }
 
+  markNavHandled(wc: WebContents | undefined): boolean {
+    if (!wc || wc.isDestroyed()) return false
+    const now = Date.now()
+    if (now - (this.lastNavAt.get(wc) ?? 0) < 120) return false
+    this.lastNavAt.set(wc, now)
+    return true
+  }
+
+  private settleBeforeUnload(tab: LiveTab, closed: boolean): void {
+    const waiters = this.beforeUnloadWaiters.get(tab)
+    if (!waiters) return
+    this.beforeUnloadWaiters.delete(tab)
+    for (const resolve of waiters) resolve(closed)
+  }
+
+  onBeforeUnloadCanceled(tab: LiveTab): void {
+    this.settleBeforeUnload(tab, false)
+  }
+
+  requestCloseLiveTab(id: ID): Promise<boolean> {
+    const tab = this.live.get(id)
+    if (!tab || tab.destroyed) return Promise.resolve(true)
+    const existing = this.beforeUnloadWaiters.get(tab)
+    if (existing) {
+      return new Promise<boolean>((resolve) => existing.push(resolve))
+    }
+    return new Promise<boolean>((resolve) => {
+      this.beforeUnloadWaiters.set(tab, [resolve])
+      tab.wc.once('destroyed', () => this.settleBeforeUnload(tab, true))
+      tab.closeGracefully()
+    })
+  }
+
   dropLive(id: ID): void {
     const tab = this.live.get(id)
     if (!tab) return
+    this.settleBeforeUnload(tab, true)
     if (!tab.destroyed) abortSwipe(tab.wc)
     for (const window of this.wins) {
       if (!window.open || window.main.overlayMode.kind !== 'find') continue
@@ -1310,6 +1421,7 @@ export class Browser implements TabHost {
     if (prevTab?.itemId !== id) {
       this.closeFindIfOpen(prevTab)
       if (prevTab && !prevTab.destroyed) abortSwipe(prevTab.wc)
+      this.clearTargetUrl(prevTab)
     }
     if (this.cur.fullscreenTab && this.cur.fullscreenTab.itemId !== id) {
       this.clearFullscreenTab(this.cur)
@@ -1352,6 +1464,7 @@ export class Browser implements TabHost {
     const prevTab = this.activeTab()
     this.closeFindIfOpen(prevTab)
     if (prevTab && !prevTab.destroyed) abortSwipe(prevTab.wc)
+    this.clearTargetUrl(prevTab)
     this.clearFullscreenTab(this.cur)
     this.closePeek()
     this.state.activeSpaceId = hit.space.id
@@ -1639,8 +1752,33 @@ export class Browser implements TabHost {
     })
   }
 
-  handleInput(event: Event, input: Input): void {
-    handleInput(this, event, input)
+  handleInput(event: Event, input: Input, fromPage = false, sourceWc?: WebContents): void {
+    handleInput(this, event, input, fromPage, sourceWc)
+  }
+
+  armPendingPageKey(wc: WebContents, key: KeyInput, run: () => void): void {
+    const existing = this.pendingPageKeys.get(wc)
+    if (existing) clearTimeout(existing.timer)
+    const timer = setTimeout(() => {
+      this.pendingPageKeys.delete(wc)
+      if (!wc.isDestroyed()) run()
+    }, 120)
+    this.pendingPageKeys.set(wc, { key, timer, run })
+  }
+
+  resolvePendingPageKey(wc: WebContents, key: KeyInput, prevented: boolean): void {
+    const existing = this.pendingPageKeys.get(wc)
+    if (!existing) return
+    const matchesChord =
+      existing.key.code === key.code &&
+      existing.key.control === key.control &&
+      existing.key.meta === key.meta &&
+      existing.key.alt === key.alt &&
+      existing.key.shift === key.shift
+    if (!matchesChord) return
+    clearTimeout(existing.timer)
+    this.pendingPageKeys.delete(wc)
+    if (!prevented) existing.run()
   }
 
   runCommand(cmd: CommandId | string): void {
@@ -1668,6 +1806,7 @@ export class Browser implements TabHost {
       case 'createSpace': {
         if (action.type !== 'switchSpace' || action.id !== this.state.activeSpaceId) {
           this.clearFullscreenTab(this.cur)
+          this.clearTargetUrl()
         }
         await dispatch(this, action)
         this.scheduleBookmarkBackfill(this.space.profileId)
@@ -2090,6 +2229,7 @@ export class Browser implements TabHost {
   }
 
   closePeek(): void {
+    this.clearTargetUrl()
     if (this.window.overlayMode.kind === 'peek') this.setOverlay({ kind: 'none' })
     else this.dropPeek()
   }
@@ -2153,7 +2293,13 @@ export class Browser implements TabHost {
   }
 
   onPeekChanged(tab: LiveTab, change: { url?: string; navigated?: boolean }): void {
-    if (change.navigated && change.url) this.recordHistory(tab, (history) => history.visit(change.url!, tab.wc.getTitle()))
+    if (change.navigated && change.url) {
+      if (zoomOrigin(change.url) && !hasBendZoom(tab.wc, change.url)) {
+        const desired = this.savedSiteZoom(tab.profileId, change.url) ?? 1
+        if (Math.abs(tab.wc.getZoomFactor() - desired) > 0.005) tab.wc.setZoomFactor(desired)
+      }
+      this.recordHistory(tab, (history) => history.visit(change.url!, tab.wc.getTitle()))
+    }
 
     this.emitSoon()
   }
@@ -2218,6 +2364,10 @@ export class Browser implements TabHost {
 
   onTabChanged(tab: LiveTab, change: { url?: string; title?: string; favicon?: string; navigated?: boolean }): void {
     if (tab.wc.isLoading()) this.practice.forget(tab.itemId)
+    if (change.navigated && change.url && zoomOrigin(change.url) && !hasBendZoom(tab.wc, change.url)) {
+      const desired = this.savedSiteZoom(tab.profileId, change.url) ?? 1
+      if (Math.abs(tab.wc.getZoomFactor() - desired) > 0.005) tab.wc.setZoomFactor(desired)
+    }
     const found = findItem(this.state, tab.itemId)
     const item = found?.item
     if (!item) return
@@ -2249,13 +2399,114 @@ export class Browser implements TabHost {
     this.emitSoon()
   }
 
+  private findTabByWc(wc: WebContents): LiveTab | undefined {
+    const main = this.tabByWc.get(wc)
+    if (main && !main.destroyed) return main
+    for (const window of this.wins) {
+      if (window.peek && !window.peek.tab.destroyed && window.peek.tab.wc === wc) return window.peek.tab
+    }
+    return undefined
+  }
+
+  savedSiteZoom(profileId: ID, url: string): number | undefined {
+    const origin = zoomOrigin(url)
+    if (!origin) return undefined
+    const factor = this.store.profile(profileId)?.siteZoom?.[origin]
+    return typeof factor === 'number' && Number.isFinite(factor) && factor >= 0.25 && factor <= 5 ? factor : undefined
+  }
+
+  zoomTab(tab: LiveTab, delta: 1 | -1 | 0, dedupe = false): void {
+    if (tab.destroyed) return
+    const now = Date.now()
+    if (dedupe) {
+      const prev = this.lastZoomAt.get(tab.wc) ?? 0
+      if (now - prev < 40) return
+    }
+    this.lastZoomAt.set(tab.wc, now)
+    const next = stepZoomFactor(tab.wc.getZoomFactor(), delta)
+    tab.wc.setZoomFactor(next)
+    if (!this.incognito) {
+      const origin = zoomOrigin(tab.wc.getURL())
+      const profile = origin ? this.store.profile(tab.profileId) : undefined
+      if (origin && profile) {
+        if (Math.abs(next - 1) < 0.005) {
+          if (profile.siteZoom) {
+            delete profile.siteZoom[origin]
+            if (Object.keys(profile.siteZoom).length === 0) delete profile.siteZoom
+          }
+        } else {
+          const map = profile.siteZoom ?? (profile.siteZoom = {})
+          map[origin] = next
+          const keys = Object.keys(map)
+          if (keys.length > 500) delete map[keys[0]]
+        }
+        this.store.save()
+      }
+    }
+    const win = this.winOf(tab)
+    if (win?.open) {
+      this.inWin(win, () => {
+        this.toast(`${zoomFactorToPercent(next)}%`)
+        this.emitSoon()
+      })
+    } else {
+      this.emitSoon()
+    }
+  }
+
+  resolveWheelZoom(tab: LiveTab, direction: 'in' | 'out', prevented: boolean): void {
+    if (tab.destroyed) return
+    const now = Date.now()
+    this.lastWheelAckAt.set(tab.wc, now)
+    const existing = this.pendingWheelZoom.get(tab.wc)
+    if (existing) {
+      clearTimeout(existing)
+      this.pendingWheelZoom.delete(tab.wc)
+    }
+    if (prevented) return
+    if (!existing) {
+      const fb = this.lastFallbackWheelZoom.get(tab.wc)
+      if (fb && fb.dir === direction && now - fb.at < 500) {
+        this.lastFallbackWheelZoom.delete(tab.wc)
+        return
+      }
+    }
+    if (isPinchZoomActive(tab.wc)) return
+    this.zoomTab(tab, direction === 'in' ? 1 : -1, true)
+  }
+
+  onTabZoom(tab: LiveTab, direction: 'in' | 'out'): void {
+    if (tab.destroyed || isPinchZoomActive(tab.wc)) return
+    if (Date.now() - (this.lastWheelAckAt.get(tab.wc) ?? 0) < 180) return
+    const existing = this.pendingWheelZoom.get(tab.wc)
+    if (existing) clearTimeout(existing)
+    // Wait briefly so main-frame swipe-nav.ts can report preventDefault(); iframes/PDFs/error pages zoom via fallback.
+    const timer = setTimeout(() => {
+      this.pendingWheelZoom.delete(tab.wc)
+      if (tab.destroyed || isPinchZoomActive(tab.wc)) return
+      if (Date.now() - (this.lastWheelAckAt.get(tab.wc) ?? 0) < 180) return
+      this.lastFallbackWheelZoom.set(tab.wc, { dir: direction, at: Date.now() })
+      this.zoomTab(tab, direction === 'in' ? 1 : -1, true)
+    }, 120)
+    this.pendingWheelZoom.set(tab.wc, timer)
+  }
+
+  clearTargetUrl(tab?: LiveTab): void {
+    ;(tab ?? this.activeTab())?.clearTargetUrl()
+    this.cur?.peek?.tab.clearTargetUrl()
+  }
+
   onTabDestroyed(tab: LiveTab): void {
     this.adblock.resetCount(tab.wc)
+    if (this.beforeUnloadWaiters.has(tab)) {
+      this.settleBeforeUnload(tab, true)
+      return
+    }
     if (this.live.get(tab.itemId) !== tab) return
     for (const window of this.wins) if (window.fullscreenTab === tab) this.clearFullscreenTab(window)
     this.media.gone(tab.itemId)
     const found = findItem(this.state, tab.itemId)
-    if (found?.loc.kind === 'today') this.tabs.close(tab.itemId)
+    if (found?.loc.kind === 'today') void this.tabs.close(tab.itemId)
     else {
       this.live.delete(tab.itemId)
       this.tabByWc.delete(tab.wc)
@@ -2275,7 +2526,7 @@ export class Browser implements TabHost {
 
   onTabInput(tab: LiveTab, event: Event, input: Input): void {
     this.use(this.winOf(tab))
-    this.handleInput(event, input)
+    this.handleInput(event, input, true, tab.wc)
   }
 
   onTabFocus(tab: LiveTab): void {

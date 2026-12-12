@@ -6,6 +6,7 @@ import { MAX_PANES, paneIds, planTidyToday, type SplitPreset } from '../../share
 import { locationName, type HistorySyncStatus } from '../../shared/sync'
 import { spaceCanvases, walkPinned } from '../../shared/tree'
 import { SIDEBAR_WIDTH, type AppState, type ID, type FeatureBoard, type OverlayMode, type PinnedCanvas, type TabItem, type UpdateStatus } from '../../shared/types'
+import { zoomFactorToPercent } from '../../shared/zoom'
 import { activeSpace, activeTab, arc, cx, dispatch, displayHost, isMac, openMenu, useRafValue } from './api'
 import { AgentMiniChip, resolveAgentBrand } from './agent-brand'
 import { ExtensionBar } from './ExtensionBar'
@@ -26,23 +27,69 @@ const SIDEBAR_BLANK_DRAG_IGNORE =
   '.live-note, .favorites-drop, .empty-hint, .media-cards, .selection-action-bar, ' +
   '.update-pill, .sign-in-pill, .downloads-pill, .whats-new-hint'
 
-function readDroppedUrl(dataTransfer: DataTransfer): string | undefined {
+const MAX_DROPPED_FILES = 5
+const MAX_DROPPED_TEXT_LENGTH = 500
+
+function pathToFileUrl(filePath: string): string {
+  const normalized = filePath.replaceAll('\\', '/')
+  if (normalized.startsWith('//')) {
+    const rest = normalized.slice(2)
+    const slash = rest.indexOf('/')
+    if (slash < 0) return `file://${rest}`
+    const host = rest.slice(0, slash)
+    const segments = rest.slice(slash + 1).split('/').map(encodeURIComponent).join('/')
+    return `file://${host}/${segments}`
+  }
+  if (/^[a-zA-Z]:\//.test(normalized)) {
+    const [drive, ...segments] = normalized.split('/')
+    return `file:///${drive}/${segments.map(encodeURIComponent).join('/')}`
+  }
+  if (normalized.startsWith('/')) {
+    return `file://${normalized.split('/').map(encodeURIComponent).join('/')}`
+  }
+  return `file:///${normalized.split('/').map(encodeURIComponent).join('/')}`
+}
+
+export function readDroppedTargets(dataTransfer: DataTransfer): string[] {
+  if (dataTransfer.files && dataTransfer.files.length > 0 && typeof arc.getPathForFile === 'function') {
+    const fileUrls: string[] = []
+    for (const file of Array.from(dataTransfer.files).slice(0, MAX_DROPPED_FILES)) {
+      const filePath = arc.getPathForFile(file)
+      if (filePath) fileUrls.push(pathToFileUrl(filePath))
+    }
+    if (fileUrls.length > 0) return fileUrls
+  }
   const uriList = dataTransfer.getData('text/uri-list')
   const rawUri = uriList
     ?.split(/\r?\n/)
     .map((line) => line.trim())
     .find((line) => line.length > 0 && !line.startsWith('#'))
-  const candidate = rawUri || dataTransfer.getData('text/plain')?.trim() || ''
-  if (!candidate) return undefined
-  const parsed = URL.parse(candidate)
-  return parsed && (parsed.protocol === 'http:' || parsed.protocol === 'https:') ? parsed.href : undefined
+  if (rawUri) {
+    const parsed = URL.parse(rawUri)
+    if (parsed && (parsed.protocol === 'http:' || parsed.protocol === 'https:')) return [parsed.href]
+  }
+  const plain = dataTransfer.getData('text/plain')?.trim() || ''
+  if (!plain) return []
+  const parsed = URL.parse(plain)
+  if (parsed) {
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? [parsed.href] : []
+  }
+  if (/^[a-z][a-z0-9+.-]*:/i.test(plain) || plain.startsWith('//')) return []
+  if (plain.length <= MAX_DROPPED_TEXT_LENGTH) return [plain]
+  return []
+}
+
+export function hasExternalDrop(dataTransfer: DataTransfer): boolean {
+  const types = Array.from(dataTransfer.types ?? [])
+  if (types.includes(SPACE_DRAG_TYPE) || types.includes(DRAG_TYPE)) return false
+  return types.includes('Files') || types.includes('text/uri-list') || types.includes('text/plain')
 }
 
 function canDropIntoBlankZone(dataTransfer: DataTransfer, dragging: boolean, dragCanvasId: ID | undefined, dragWorkId: ID | undefined): boolean {
   if (dragCanvasId || dragWorkId) return false
   const types = Array.from(dataTransfer.types ?? [])
   if (types.includes(SPACE_DRAG_TYPE)) return false
-  return dragging || types.includes(DRAG_TYPE) || types.includes('text/uri-list') || types.includes('text/plain')
+  return dragging || types.includes(DRAG_TYPE) || types.includes('Files') || types.includes('text/uri-list') || types.includes('text/plain')
 }
 
 export function Sidebar({ state, floating }: { state: AppState; floating?: boolean }) {
@@ -119,6 +166,7 @@ export function Sidebar({ state, floating }: { state: AppState; floating?: boole
   const dragWorkId = dragId && (state.workCanvases ?? []).some((c) => c.id === dragId) ? dragId : undefined
   const ctx: Ctx = { state, space, edit, setEdit, hint, setHint, dragging, dragTab, dragCanvasId, dragWorkId, selectedIds: selectedSet, inSplitIds, onToggleSelect: toggleSelect, onClearSelect: clearSelect }
   const { live, url } = activeTab(state, space)
+  const zoomPct = live ? zoomFactorToPercent(live.zoom) : 100
   const favorites = rawFavorites ?? EMPTY_FAVORITES
   const hideInlineControls = !!state.settings.topToolbar
   const belowToolbar = !!state.settings.topToolbar && state.topToolbarRevealed === undefined
@@ -179,8 +227,9 @@ export function Sidebar({ state, floating }: { state: AppState; floating?: boole
       dispatch({ type: 'move', id, to })
       return
     }
-    const droppedUrl = readDroppedUrl(event.dataTransfer)
-    if (droppedUrl) dispatch({ type: 'open', url: droppedUrl, where: 'tab' })
+    for (const target of readDroppedTargets(event.dataTransfer)) {
+      dispatch({ type: 'open', url: target, where: 'tab' })
+    }
   }
 
   const blankDropHandlers = (
@@ -257,10 +306,37 @@ export function Sidebar({ state, floating }: { state: AppState; floating?: boole
                 void arc.dispatch({ type: 'command', id: 'editUrl' })
               }
             }}
+            onDragOver={(event) => {
+              if (!hasExternalDrop(event.dataTransfer)) return
+              event.preventDefault()
+              event.dataTransfer.dropEffect = 'copy'
+            }}
+            onDrop={(event) => {
+              if (!hasExternalDrop(event.dataTransfer)) return
+              event.preventDefault()
+              event.stopPropagation()
+              for (const target of readDroppedTargets(event.dataTransfer)) {
+                dispatch({ type: 'open', url: target, where: 'tab' })
+              }
+            }}
             title={url}
           >
             <Icon name={!url ? 'search' : url.startsWith('https:') ? 'lock' : 'globe'} size={13} />
             <span className={cx('host', !url && 'placeholder')}>{url ? displayHost(url) : 'Search or Enter URL…'}</span>
+            {live && (!belowToolbar || zoomPct !== 100) && zoomPct !== 100 ? (
+              <button
+                type="button"
+                className="urlbar-zoom"
+                title="Reset zoom to 100%"
+                aria-label={`Reset zoom (${zoomPct}%)`}
+                onClick={(event) => {
+                  event.stopPropagation()
+                  dispatch({ type: 'zoom', delta: 0 })
+                }}
+              >
+                {zoomPct}%
+              </button>
+            ) : null}
             {live && state.adblockOn && /^https?:/.test(live.url) ? (
               <button
                 className={cx('icon-btn shield', !live.shielded && 'off')}

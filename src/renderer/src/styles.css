@@ -318,6 +318,18 @@ body.sea-space .sidebar.floating {
   font-variant-numeric: tabular-nums;
 }
 
+.findbar .find-case {
+  font-size: var(--type-xs);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--text-2);
+}
+
+.findbar .find-case.active {
+  background: color-mix(in oklab, var(--accent) 18%, var(--hover));
+  color: var(--accent);
+}
+
 .switcher {
   top: 50%;
   transform: translate(-50%, -50%);

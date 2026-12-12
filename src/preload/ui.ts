@@ -1,5 +1,5 @@
 // Never used for web pages. Runs sandboxed: everything it imports is bundled into it (electron.vite.config.ts).
-import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
+import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron'
 import { injectBrowserAction } from 'electron-chrome-extensions/browser-action'
 import { IPC, type ArcApi } from '../shared/ipc'
 
@@ -18,6 +18,7 @@ const api: ArcApi = {
   onOverlay: (cb) => listen(IPC.overlay, cb),
   onToast: (cb) => listen(IPC.toast, cb),
   onFind: (cb) => listen(IPC.find, cb),
+  getPathForFile: (file) => webUtils.getPathForFile(file),
   onLittle: (cb) => listen(IPC.little, cb),
   onEdit: (cb) => listen(IPC.edit, cb),
   onStill: (cb) => listen(IPC.still, cb),

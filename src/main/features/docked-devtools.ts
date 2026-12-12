@@ -1,5 +1,6 @@
 import type { Event, Input, WebContentsView } from 'electron'
 import { devtoolsViewFor } from '../core/page-devtools'
+import { showDevToolsPanel } from '../core/page-scripts'
 import type { LiveTab } from '../core/tab'
 
 interface Docked {
@@ -36,6 +37,19 @@ export class DockedDevtools {
     const opened = this.dock(tab)
     this.onChange(tab)
     return opened
+  }
+
+  async openPanel(tab: LiveTab, panel: 'console'): Promise<void> {
+    if (tab.destroyed) return
+    if (!this.docked.has(tab) && !tab.wc.isDevToolsOpened()) {
+      await this.open(tab)
+    }
+    if (tab.destroyed) return
+    const dtWc = this.viewOf(tab)?.webContents ?? tab.wc.devToolsWebContents
+    if (dtWc && !dtWc.isDestroyed()) {
+      await showDevToolsPanel(dtWc, panel)
+      dtWc.focus()
+    }
   }
 
   private dock(tab: LiveTab): Promise<void> {

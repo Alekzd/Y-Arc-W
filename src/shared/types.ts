@@ -75,6 +75,8 @@ export interface Profile {
   otherBookmarks?: BookmarkNode[]
   /** Per-profile auto-archive override in hours; undefined inherits global setting, 0 = never. */
   archiveAfterHours?: number
+  /** Per-origin saved page zoom factor (omitted when 1.0). */
+  siteZoom?: Record<string, number>
 }
 
 export interface CustomSiteSearch {
@@ -307,6 +309,9 @@ export interface DownloadItemInfo {
   path: string
   url: string
   state: 'progressing' | 'completed' | 'cancelled' | 'interrupted'
+  active?: boolean
+  paused?: boolean
+  canResume?: boolean
   received: number
   total: number
   startedAt: number

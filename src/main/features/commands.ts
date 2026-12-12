@@ -1,5 +1,5 @@
 // What every shortcut, command and UI action does.
-import { app, dialog, nativeTheme, type Event, type Input, type Menu } from 'electron'
+import { app, dialog, nativeTheme, type Event, type Input, type Menu, type WebContents } from 'electron'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -7,7 +7,7 @@ import type { Action } from '../../shared/actions'
 import { normalizeHexColor, validateSeaPhase, validateSpaceChromeTheme } from '../../shared/chrome-theme'
 import { IPC } from '../../shared/ipc'
 import { markGetStartedUsed } from '../../shared/get-started'
-import { commandForInput, type CommandId } from '../../shared/keymap'
+import { commandForInput, isPageOverrideableInput, type CommandId } from '../../shared/keymap'
 import { validSettingsPatch } from '../../shared/settings'
 import { normalizeCompactModePolicy } from '../../shared/sidebar-geometry'
 import { MAX_PANES, resizeGroup, splitOf } from '../../shared/split'
@@ -15,6 +15,7 @@ import { findCanvas, findFolder, findItem, spaceItems, visibleSpaceItems } from 
 import type { ID } from '../../shared/types'
 import type { Browser } from '../browser'
 import { openInChrome } from '../core/chrome'
+import { showDevToolsPanel } from '../core/page-scripts'
 import type { LiveTab } from '../core/tab'
 import { importChoices, runImport } from '../importers'
 import { finishOnboarding, importForWelcome } from './onboarding'
@@ -22,7 +23,7 @@ import { bookmarksHtml } from './export-files'
 import { exportEverything } from './export-everything'
 import { FLOATING_DEMO_URL } from './floating-demo'
 import { buildAppMenu, buildCanvasMenu, buildFolderMenu, buildItemMenu, buildSpaceMenu, buildSplitMenu, buildTopToolbarMenu, confirmDeleteCanvas } from './menus'
-import { runPageAction } from './page-actions'
+import { openLocalFile, runPageAction, savePageAs } from './page-actions'
 import { applyCompactPolicy, setViewCompact } from './window-state'
 
 const isMac = process.platform === 'darwin'
@@ -57,6 +58,12 @@ const COMMAND_ACTIONS: Partial<Record<CommandId, Action>> = {
   prevSpace: { type: 'switchSpaceRelative', delta: -1 },
   splitClose: { type: 'unsplit' },
   devtools: { type: 'devtools' },
+  devtoolsConsole: { type: 'devtoolsConsole' },
+  toggleFullscreen: { type: 'toggleFullscreen' },
+  print: { type: 'print' },
+  savePage: { type: 'savePage' },
+  viewSource: { type: 'viewSource' },
+  openFile: { type: 'openFile' },
   reload: { type: 'reload' },
   hardReload: { type: 'reload', hard: true },
   stop: { type: 'stop' },
@@ -119,7 +126,7 @@ function letSwitcherSeeRelease(browser: Browser): void {
   })
 }
 
-export function handleInput(browser: Browser, event: Event, input: Input): void {
+export function handleInput(browser: Browser, event: Event, input: Input, fromPage = false, sourceWc?: WebContents): void {
   if (browser.cur.switcher && input.type === 'keyUp' && (input.key === 'Control' || input.key === 'Meta')) {
     const target = browser.cur.switcher.order[browser.cur.switcher.index]
     browser.cur.switcher = undefined
@@ -150,9 +157,24 @@ export function handleInput(browser: Browser, event: Event, input: Input): void 
       browser.focusWhatIsShown()
       return
     }
+    const active = browser.activeTab()
+    if (active?.wc.isLoading()) {
+      event.preventDefault()
+      active.wc.stop()
+      return
+    }
   }
   const cmd = commandForInput(input, isMac, browser.state.settings.shortcuts)
   if (!cmd) return
+  if (fromPage && isPageOverrideableInput(cmd, input)) {
+    if (sourceWc && !sourceWc.isDestroyed()) {
+      const targetWin = browser.cur
+      browser.armPendingPageKey(sourceWc, input, () => {
+        if (targetWin?.open) browser.inWin(targetWin, () => runCommand(browser, cmd))
+      })
+    }
+    return
+  }
   event.preventDefault()
   runCommand(browser, cmd)
 }
@@ -212,7 +234,7 @@ export function runCommand(browser: Browser, cmd: CommandId | string): void {
           browser.focusWhatIsShown()
           return
         }
-        browser.tabs.close(space.activeItemId)
+        void browser.tabs.close(space.activeItemId)
       }
       return
     case 'togglePin':
@@ -228,7 +250,7 @@ export function runCommand(browser: Browser, cmd: CommandId | string): void {
       return
     case 'unloadTab':
       if (browser.cur.peek) return
-      if (space.activeItemId && findItem(browser.state, space.activeItemId)) browser.tabs.unload(space.activeItemId)
+      if (space.activeItemId && findItem(browser.state, space.activeItemId)) void browser.tabs.unload(space.activeItemId)
       return
     case 'flipSplit':
       if (browser.cur.peek) return
@@ -260,13 +282,21 @@ export function runCommand(browser: Browser, cmd: CommandId | string): void {
       return
     }
     case 'findNext':
-    case 'findPrev':
+    case 'findPrev': {
+      const step = cmd === 'findNext' ? 1 : -1
       if (browser.window.overlayMode.kind !== 'find') {
-        if (tab) browser.setOverlay({ kind: 'find' })
+        if (!tab) return
+        browser.setOverlay({ kind: 'find' })
+        setImmediate(() => {
+          if (browser.window.overlayMode.kind === 'find') {
+            browser.window.sendToOverlay(IPC.find, { step })
+          }
+        })
         return
       }
-      browser.window.sendToOverlay(IPC.find, { step: cmd === 'findNext' ? 1 : -1 })
+      browser.window.sendToOverlay(IPC.find, { step })
       return
+    }
     case 'duplicate':
       if (browser.cur.peek) {
         if (tab) browser.tabs.newTab(tab.wc.getURL())
@@ -327,7 +357,7 @@ export function runCommand(browser: Browser, cmd: CommandId | string): void {
   }
 }
 
-const PANE_BAR_ACTIONS = new Set<Action['type']>(['back', 'forward', 'reload', 'stop', 'copyUrl', 'devtools', 'devtoolsPopOut'])
+const PANE_BAR_ACTIONS = new Set<Action['type']>(['back', 'forward', 'reload', 'stop', 'copyUrl', 'devtools', 'devtoolsConsole', 'devtoolsPopOut', 'print', 'savePage', 'viewSource'])
 
 function liveTab(browser: Browser, id: ID): LiveTab | undefined {
   const tab = browser.live.get(id)
@@ -420,11 +450,14 @@ export async function dispatch(browser: Browser, action: Action): Promise<void> 
     }
     case 'media':
       return browser.media.card(action.id, action.op)
+    case 'zoom': {
+      if (!tab) return
+      return browser.zoomTab(tab, action.delta)
+    }
     case 'back':
     case 'forward':
     case 'reload':
     case 'stop':
-    case 'zoom':
     case 'copyUrl':
     case 'devtools':
     case 'find': {
@@ -435,10 +468,47 @@ export async function dispatch(browser: Browser, action: Action): Promise<void> 
       if (action.type === 'devtools' && browser.docksDevtools(tab)) return browser.devtools.toggle(tab)
       const toast = runPageAction(tab.wc, action)
       if (toast) browser.toast(toast)
-      return action.type === 'zoom' ? browser.emitSoon() : undefined
+      return
+    }
+    case 'devtoolsConsole': {
+      if (!tab) return
+      if (browser.docksDevtools(tab)) return void browser.devtools.openPanel(tab, 'console')
+      if (tab.wc.isDevToolsOpened()) {
+        void showDevToolsPanel(tab.wc.devToolsWebContents, 'console')
+        tab.wc.devToolsWebContents?.focus()
+      } else {
+        tab.wc.once('devtools-opened', () => {
+          if (!tab.destroyed) {
+            void showDevToolsPanel(tab.wc.devToolsWebContents, 'console')
+            tab.wc.devToolsWebContents?.focus()
+          }
+        })
+        tab.wc.openDevTools({ mode: 'detach' })
+      }
+      return
     }
     case 'devtoolsPopOut':
       return tab && browser.devtools.popOut(tab)
+    case 'toggleFullscreen':
+      return browser.window.win.setFullScreen(!browser.window.win.isFullScreen())
+    case 'print':
+      if (tab && !tab.destroyed) tab.wc.print()
+      return
+    case 'savePage':
+      if (tab && !tab.destroyed) return savePageAs(tab.wc, browser.window.win, (msg) => browser.toast(msg))
+      return
+    case 'viewSource': {
+      const url = tab && !tab.destroyed ? tab.wc.getURL() : ''
+      if (/^(https?|file):/i.test(url) && !/^view-source:/i.test(url)) {
+        browser.tabs.newTab(`view-source:${url}`)
+      }
+      return
+    }
+    case 'openFile': {
+      const urls = await openLocalFile(browser.window.win)
+      for (const url of urls) browser.tabs.newTab(url)
+      return
+    }
     case 'newFolder':
       return void browser.spaces.createFolder(space, action.name, action.parentId)
     case 'toggleFolder': {
@@ -596,6 +666,8 @@ export async function dispatch(browser: Browser, action: Action): Promise<void> 
       return browser.setOverlay({ kind: 'none' })
     case 'downloadOpen':
       return browser.downloads.open(action.id, action.reveal, browser.window.win)
+    case 'downloadOp':
+      return browser.downloads.op(action.id, action.op)
     case 'sharePick':
       if (browser.sharePicker.answer(action.id, action.sourceId, action.systemAudio === true) && browser.window.overlayMode.kind === 'share-picker') browser.setOverlay({ kind: 'none' })
       return

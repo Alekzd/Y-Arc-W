@@ -260,5 +260,20 @@ function normalizeProfile(profile: Profile): Profile {
   const next: Profile = { ...profile, favorites: profile.favorites ?? [] }
   if (profile.bookmarks !== undefined) next.bookmarks = normalizeBookmarks(profile.bookmarks)
   if (profile.otherBookmarks !== undefined) next.otherBookmarks = normalizeBookmarks(profile.otherBookmarks)
+  if (profile.siteZoom && typeof profile.siteZoom === 'object') {
+    const cleaned: Record<string, number> = {}
+    let count = 0
+    for (const [origin, factor] of Object.entries(profile.siteZoom)) {
+      if (count >= 500) break
+      if (typeof factor === 'number' && Number.isFinite(factor) && factor >= 0.25 && factor <= 5 && Math.abs(factor - 1) >= 0.005) {
+        cleaned[origin] = factor
+        count++
+      }
+    }
+    if (count > 0) next.siteZoom = cleaned
+    else delete next.siteZoom
+  } else {
+    delete next.siteZoom
+  }
   return next
 }
