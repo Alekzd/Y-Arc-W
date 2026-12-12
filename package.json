@@ -1,7 +1,7 @@
 {
   "name": "yarc-work",
   "productName": "YARC Work",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "YARC Work: open-source desktop browser with Work Canvas, MCP Worker Pool, and Local CLI Bridge, forked from yenebeb/yarc. Not affiliated with The Browser Company or Zen Browser.",
   "license": "GPL-3.0-or-later",
   "author": "YARC contributors",
