@@ -610,7 +610,8 @@ body.sea-space .top-toolbar-overlay-layer:not(.sidebar-hidden) .floating-top-chr
   transform: scale(0.95);
 }
 
-.bookmarks-popover-title {
+.bookmarks-popover-title,
+.bookmarks-popover-row-title {
   flex: 1;
   min-width: 0;
   overflow: hidden;
@@ -658,14 +659,6 @@ body.sea-space .top-toolbar-overlay-layer:not(.sidebar-hidden) .floating-top-chr
 
 .bookmarks-popover-row:disabled {
   opacity: var(--disabled-opacity);
-}
-
-.bookmarks-popover-row-title {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .bookmarks-popover-line {

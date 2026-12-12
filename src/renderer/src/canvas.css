@@ -1,5 +1,4 @@
 @import './tokens.css';
-@import './work/work-picker.css';
 
 html,
 body,
@@ -493,7 +492,9 @@ svg.draft path {
 
 .toolbar svg,
 .zoombar svg,
-.board-menu-button svg {
+.board-menu-button svg,
+.canvas-find svg,
+.canvas-ai-drawer svg {
   fill: none;
   stroke: currentColor;
   stroke-linecap: round;
@@ -591,13 +592,6 @@ svg.draft path {
   background: var(--canvas-hover);
 }
 
-.canvas-find svg {
-  fill: none;
-  stroke: currentColor;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
 .item.found-current {
   outline: 2px solid var(--canvas-accent);
   outline-offset: 4px;
@@ -651,7 +645,6 @@ svg.draft path {
   width: 36px;
   height: 36px;
   border-radius: var(--radius-lg);
-  background: var(--chrome);
 }
 
 .appearance-button {
@@ -694,15 +687,7 @@ svg.draft path {
   -webkit-user-select: text;
 }
 
-.canvas-ai-drawer svg {
-  fill: none;
-  stroke: currentColor;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
 .canvas-ai-drawer svg.agent-brand-svg {
-  fill: none;
   stroke: none;
 }
 
@@ -1151,18 +1136,6 @@ svg.draft path {
 
 .canvas-ai-composer textarea:focus {
   border-color: var(--canvas-accent);
-}
-
-.canvas-ai-composer-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.canvas-ai-hint {
-  font-size: var(--type-xs);
-  color: var(--muted);
 }
 
 .canvas-ai-send-btn {

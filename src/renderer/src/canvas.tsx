@@ -1,11 +1,10 @@
-import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import { boundsOf, freeSpot, IMAGE_TYPES, intersects, resized, smoothPath, snapMove, withBox, type BoardItem, type Box, type CanvasLoad, type DrawItem, type Guide, type Handle, type TextItem } from '../../shared/canvas'
 import { MIN_WRAP_WIDTH, NOTE_WIDTH, rewrapped, toggledCheckbox } from '../../shared/canvas-notes'
 import type { AppState } from '../../shared/types'
 import { arc, cx, isMac, useChromeTheme } from './api'
 import { boardActions, useStyle } from './canvas-actions'
-import { CanvasAiDrawer, sanitizeSvg } from './canvas-ai'
 import { StyleBar, Toolbar, TOOLS, ZoomBar } from './canvas-bars'
 import { isBlankText, isTyping, keepsShape, newId, titleOf, useBoard, type Tool } from './canvas-board'
 import { FindBar, useCanvasFind } from './canvas-find'
@@ -22,6 +21,7 @@ import { Icon } from './icons'
 import './canvas.css'
 
 const SNAP_SCREEN_PX = 6
+const CanvasAiDrawer = lazy(() => import('./canvas-ai').then((m) => ({ default: m.CanvasAiDrawer })))
 
 type Gesture =
   | { kind: 'pan'; start: Point; view: View }
@@ -179,7 +179,12 @@ function BoardView({ loaded }: { loaded: CanvasLoad }) {
   const lastDown = useRef<{ at: number; id: string | undefined }>({ at: 0, id: undefined })
   const spaceDown = useRef(false)
 
-  useSceneSave(() => ({ items: itemsRef.current.filter((item) => !isBlankText(item)), view: viewRef.current, snapping: snappingRef.current, appearance, background }), board.files, Object.keys(loaded.files))
+  useSceneSave(
+    () => ({ items: itemsRef.current.filter((item) => !isBlankText(item)), view: viewRef.current, snapping: snappingRef.current, appearance, background }),
+    board.files,
+    Object.keys(loaded.files),
+    [items, view, snapping, appearance, background]
+  )
   useLiveCards(boardRef, items, view, !!menu || aiOpen)
 
   useEffect(() => {
@@ -242,6 +247,7 @@ function BoardView({ loaded }: { loaded: CanvasLoad }) {
   }
 
   const pinSvgToBoard = async (svgMarkup: string, title?: string) => {
+    const { sanitizeSvg } = await import('./canvas-ai')
     const cleanSvg = sanitizeSvg(svgMarkup)
     if (!cleanSvg) return
     const svgDataUrl = `data:image/svg+xml;base64,${encodeUtf8Base64(cleanSvg)}`
@@ -686,15 +692,19 @@ function BoardView({ loaded }: { loaded: CanvasLoad }) {
         <Icon name="more" size={18} />
       </button>
 
-      <CanvasAiDrawer
-        open={aiOpen}
-        onClose={() => setAiOpen(false)}
-        items={items}
-        selectedIds={selected}
-        initialPrompt={initialPrompt}
-        onPinToBoard={pinTextToBoard}
-        onPinSvgToBoard={(svgMarkup, svgTitle) => void pinSvgToBoard(svgMarkup, svgTitle)}
-      />
+      {aiOpen ? (
+        <Suspense fallback={null}>
+          <CanvasAiDrawer
+            open={aiOpen}
+            onClose={() => setAiOpen(false)}
+            items={items}
+            selectedIds={selected}
+            initialPrompt={initialPrompt}
+            onPinToBoard={pinTextToBoard}
+            onPinSvgToBoard={(svgMarkup, svgTitle) => void pinSvgToBoard(svgMarkup, svgTitle)}
+          />
+        </Suspense>
+      ) : null}
 
       {menu ? (
         <Menu at={menu.at} entries={menuEntries(menu.board ? [] : board.selectedItems(), actions, { on: snapping, toggle: () => setSnapping(!snapping) })} onClose={() => setMenu(undefined)} />

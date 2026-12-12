@@ -1,7 +1,6 @@
 import { useRef, useState } from 'react'
 import type { Node, NodeProps } from '@xyflow/react'
-import type { WorkObjectiveData } from '../../../../shared/work'
-import { estimateWorkNodeSize } from '../../../../shared/work'
+import { WORK_NODE_DIMENSIONS, type WorkObjectiveData } from '../../../../shared/work'
 import type { WorkFlowNodeData } from '../WorkCanvasApp'
 import { WorkInlineText } from './WorkInlineText'
 import { WorkNodeShell } from './WorkNodeShell'
@@ -18,7 +17,6 @@ export function ObjectiveNode({ data, selected }: NodeProps<ObjectiveFlowNode>) 
     onUpdateNode,
     onDeleteNode,
     onSelectCluster,
-    onDeleteCluster,
     onOpenChatLog
   } = data
   const nodeData = workNode.data as WorkObjectiveData
@@ -32,10 +30,7 @@ export function ObjectiveNode({ data, selected }: NodeProps<ObjectiveFlowNode>) 
   const hasReply = Boolean(latestReply && latestReply.text.trim().length > 0)
   const logCount = messageCount ?? (hasReply ? 1 : 0)
   const hasActions = Boolean(isRunning || logs.length > 0 || (onOpenChatLog && (logCount > 0 || hasReply)))
-  const heightBudget = estimateWorkNodeSize(workNode, {
-    latestReplyText: hasReply ? latestReply?.text : undefined,
-    hasActions
-  }).height
+  const heightBudget = data.heightBudget ?? WORK_NODE_DIMENSIONS.objective.height
 
   const handleStop = async () => {
     if (stopping) return
@@ -81,7 +76,6 @@ export function ObjectiveNode({ data, selected }: NodeProps<ObjectiveFlowNode>) 
       onUpdateNode={onUpdateNode}
       onDeleteNode={onDeleteNode}
       onSelectCluster={onSelectCluster}
-      onDeleteCluster={onDeleteCluster}
     >
       {isRunning ? <div className="work-objective-stream" aria-hidden="true" /> : null}
       {nodeData.presetId ? <div className="work-meta-tag">Preset: {nodeData.presetId}</div> : null}

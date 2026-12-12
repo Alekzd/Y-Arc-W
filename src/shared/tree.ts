@@ -1,4 +1,4 @@
-import { paneIds, splitOf } from './split.ts'
+import { paneIds } from './split.ts'
 import type { ID, PersistedState, PinnedCanvas, PinnedFolder, PinnedNode, Space, TabItem } from './types'
 
 export type ItemLocation =
@@ -109,16 +109,17 @@ export function visibleSpaceItems(
   live: Readonly<Record<ID, unknown>> | ReadonlySet<ID> | ReadonlyMap<ID, unknown>
 ): TabItem[] {
   const out: TabItem[] = [...favoritesOf(state, space)]
-  const peekIds = folderPeekVisibleIds(space, live)
-  const isPeekVisible = (id: ID): boolean => {
-    if (peekIds.has(id)) return true
-    const split = splitOf(space.splits, id)
-    return !!split && paneIds(split.root).some((paneId) => peekIds.has(paneId))
+  const visibleIds = folderPeekVisibleIds(space, live)
+  for (const split of space.splits) {
+    const panes = paneIds(split.root)
+    if (panes.some((paneId) => visibleIds.has(paneId))) {
+      for (const paneId of panes) visibleIds.add(paneId)
+    }
   }
   const visit = (nodes: PinnedNode[], peekOnly: boolean): void => {
     for (const node of nodes) {
       if (node.kind === 'tab') {
-        if (!peekOnly || isPeekVisible(node.id)) out.push(node)
+        if (!peekOnly || visibleIds.has(node.id)) out.push(node)
       } else if (node.kind === 'folder') {
         visit(node.children, peekOnly || !node.open)
       }

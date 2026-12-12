@@ -11,6 +11,7 @@ import type { LiveTab } from '../core/tab'
 import { inAnyView } from './window-state.ts'
 
 const UNLOAD_HIDDEN_AFTER = 3600_000
+const MAX_HIDDEN_LIVE_TABS = 16
 
 interface ClosedTab {
   url: string
@@ -111,34 +112,29 @@ export class Tabs {
       return this.browser.changed()
     }
     const found = findItem(this.browser.state, id)
-    if (!found) return
-    const loc = found.loc
-    const spaces = this.spacesForFound(found)
-    if (spaces.length === 0) return
-    const removedIds = new Set([id])
-    const splitCanvasId = this.browser.workPages.clearSplitForTab(id)
-    const workCanvasByTab = splitCanvasId ? new Map([[id, splitCanvasId]]) : undefined
-    const affected = spaces.map((space) => this.detachFromSpace(space, removedIds, { workCanvasByTab }))
-    this.browser.dropLive(id)
-    this.mru = this.mru.filter((recent) => recent !== id)
-    if (loc.kind === 'today') {
-      loc.list.splice(loc.index, 1)
-      this.archiveClosed(found.item, spaces[0].id)
-    } else if (found.item.savedUrl) found.item.url = found.item.savedUrl
-    this.finishDetach(affected, { layoutDirty: true })
+    if (found) this.removeTabItem(found, found.loc.kind === 'today')
   }
 
   removePinned(id: ID): void {
     const found = findItem(this.browser.state, id)
     if (!found || found.loc.kind !== 'pinned') return
-    const space = this.browser.store.space(found.loc.spaceId)
-    if (!space) return
-    const detached = this.detachFromSpace(space, new Set([id]), { clearWorkSplit: true })
-    this.browser.dropLive(id)
-    this.mru = this.mru.filter((r) => r !== id)
-    found.loc.list.splice(found.loc.index, 1)
-    this.archiveClosed(found.item, space.id)
-    this.finishDetach([detached], { layoutDirty: true })
+    this.removeTabItem(found, true)
+  }
+
+  private removeTabItem(found: FoundItem, removeFromList: boolean): void {
+    const { item, loc } = found
+    const spaces = this.spacesForFound(found)
+    if (spaces.length === 0) return
+    const splitCanvasId = this.browser.workPages.clearSplitForTab(item.id)
+    const workCanvasByTab = splitCanvasId ? new Map([[item.id, splitCanvasId]]) : undefined
+    const affected = spaces.map((space) => this.detachFromSpace(space, new Set([item.id]), { workCanvasByTab }))
+    this.browser.dropLive(item.id)
+    this.mru = this.mru.filter((recent) => recent !== item.id)
+    if (removeFromList) {
+      loc.list.splice(loc.index, 1)
+      this.archiveClosed(item, spaces[0].id)
+    } else if (item.savedUrl) item.url = item.savedUrl
+    this.finishDetach(affected, { layoutDirty: true })
   }
 
   archive(item: Pick<TabItem, 'url' | 'title' | 'favicon'>, spaceId: ID): void {
@@ -196,29 +192,53 @@ export class Tabs {
   unloadHiddenTabs(): void {
     const now = Date.now()
     this.browser.captureCurrent()
+    const visibleIds = new Set<ID>()
+    for (const window of this.browser.wins ?? []) {
+      if (!window.open) continue
+      for (const pane of window.layout.views) if (!pane.elsewhere) visibleIds.add(pane.id)
+    }
     let dirty = false
+    let unloaded = 0
+    const unloadTab = (id: ID): void => {
+      const item = findItem(this.browser.state, id)?.item
+      if (item?.savedUrl) {
+        item.url = item.savedUrl
+        dirty = true
+      }
+      this.browser.dropLive(id)
+      this.hiddenSince.delete(id)
+      unloaded++
+    }
+    const hiddenLive: ID[] = []
     for (const [id, tab] of [...this.browser.live]) {
       if (tab.destroyed) continue
       const inUse =
-        inAnyView(this.browser.state.windows, id) ||
+        visibleIds.has(id) ||
         tab.wc.isCurrentlyAudible() ||
         this.browser.media.keepsLoaded(id) ||
         this.browser.workPages.canvasForSplitTab(id) !== undefined
       const since = this.hiddenSince.get(id)
-      if (inUse) this.hiddenSince.delete(id)
-      else if (since === undefined) this.hiddenSince.set(id, now)
-      else if (now - since >= UNLOAD_HIDDEN_AFTER) {
-        const item = findItem(this.browser.state, id)?.item
-        if (item?.savedUrl) {
-          item.url = item.savedUrl
-          dirty = true
-        }
-        this.browser.dropLive(id)
+      if (inUse) {
+        this.hiddenSince.delete(id)
+      } else if (since !== undefined && now - since >= UNLOAD_HIDDEN_AFTER) {
+        unloadTab(id)
+      } else {
+        if (since === undefined) this.hiddenSince.set(id, now)
+        hiddenLive.push(id)
       }
+    }
+    if (hiddenLive.length > MAX_HIDDEN_LIVE_TABS) {
+      const mruRank = new Map(this.mru.map((id, idx) => [id, idx]))
+      hiddenLive.sort(
+        (a, b) =>
+          (mruRank.get(a) ?? Infinity) - (mruRank.get(b) ?? Infinity) ||
+          (this.hiddenSince.get(b) ?? 0) - (this.hiddenSince.get(a) ?? 0)
+      )
+      for (const id of hiddenLive.slice(MAX_HIDDEN_LIVE_TABS)) unloadTab(id)
     }
     for (const id of this.hiddenSince.keys()) if (!this.browser.live.has(id)) this.hiddenSince.delete(id)
     if (dirty) this.browser.store.save()
-    this.browser.emitSoon()
+    if (unloaded > 0) this.browser.emitSoon()
   }
 
   clearToday(): void {

@@ -4,7 +4,6 @@ import type { ZapPick } from './bend-views'
 import type { ClearBrowsingDataRequest, ClearBrowsingDataResult } from './browsing-data'
 import type { CanvasFindOp } from './canvas-find'
 import type { CanvasImage, CanvasLoad, CanvasScene, InboxItem, LiveCard } from './canvas'
-import type { ThemePackV1 } from './chrome-theme'
 import type { CliPresetsConfig, CliRunInfo, CliRunRequest, ClusterActivitySnapshot } from './cli-presets'
 import type {
   ApiProvidersSnapshot,
@@ -13,7 +12,7 @@ import type {
   ProviderEnvironmentReport
 } from './api-providers'
 import type { T3Catalog, T3RunRequest, WorkCanvasT3Binding, WorkCanvasT3BindingPatch } from './t3-bridge'
-import type { AppState, ID, OverlayMode, Rect, SearchResult, ThemePackSummary } from './types'
+import type { AppState, ID, OverlayMode, Rect, SearchResult } from './types'
 import type {
   WorkCanvasMessage,
   WorkCanvasSnapshot,
@@ -108,8 +107,6 @@ export const IPC = {
   workT3Binding: 'arc:work-t3-binding',
   workT3SetBinding: 'arc:work-t3-set-binding',
   workRunT3: 'arc:work-run-t3',
-  themePacksList: 'arc:theme-packs-list',
-  themePacksGet: 'arc:theme-packs-get',
   themePacksImport: 'arc:theme-packs-import',
   themePacksExport: 'arc:theme-packs-export',
   themePacksDelete: 'arc:theme-packs-delete',
@@ -305,8 +302,6 @@ export interface ArcApi {
   workT3Binding(): Promise<WorkCanvasT3Binding | null>
   workT3SetBinding(patch: WorkCanvasT3BindingPatch): Promise<WorkCanvasT3Binding | null>
   workRunT3(req: T3RunRequest): Promise<CliRunInfo>
-  themePacksList(): Promise<ThemePackSummary[]>
-  themePacksGet(id: string): Promise<{ pack: ThemePackV1 } | null>
   themePacksImport(rawJson: string): Promise<ThemePackImportResult>
   themePacksExport(id?: string, spaceId?: ID): Promise<string | undefined>
   themePacksDelete(id: string): Promise<boolean>

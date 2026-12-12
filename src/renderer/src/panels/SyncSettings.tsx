@@ -26,7 +26,6 @@ export function SyncSettings({ state }: { state: AppState }) {
   )
 }
 
-/** Where history syncs through. */
 function WhereRow({ location, peers }: { location: SyncLocation; peers?: number }) {
   if (location.kind === 'nearby') {
     const connected = peers === undefined ? undefined : peers === 1 ? '1 computer connected' : `${peers} computers connected`
@@ -296,6 +295,4 @@ function SyncOn({ status, profiles, reminderHidden, syncSpaces }: { status: Stat
   )
 }
 
-function capitalized(text: string): string {
-  return text.charAt(0).toUpperCase() + text.slice(1)
-}
+const capitalized = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)

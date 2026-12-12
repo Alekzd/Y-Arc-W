@@ -457,11 +457,55 @@ export class T3Bridge {
   private readonly lastSettled = new Map<ID, CliRunInfo>()
   private catalogTimer?: NodeJS.Timeout
   private messageSyncHook?: (canvasId: ID, threadId: string, messages: T3ThreadMessage[]) => void
+  private cachedLauncher?: T3Launcher
+  private cachedLauncherKey?: string
+  private threadSyncDb?: DatabaseSync
 
   constructor(opts?: { t3Home?: string; hooks?: T3BridgeHooks }) {
     this.t3Home = opts?.t3Home ?? (process.env.YARC_T3_HOME?.trim() ||
       (process.env.YARC_TEST === '1' ? '' : process.env.T3CODE_HOME || join(homedir(), '.t3')))
     this.hooks = opts?.hooks
+  }
+
+  private launcher(): T3Launcher | undefined {
+    const key = `${this.t3Home}\0${process.env.T3CODE_CLI_PATH ?? ''}`
+    if (this.cachedLauncher && this.cachedLauncherKey === key) return this.cachedLauncher
+    const found = findLauncher(this.t3Home)
+    if (found) {
+      this.cachedLauncher = found
+      this.cachedLauncherKey = key
+    }
+    return found
+  }
+
+  private openStateDb(): DatabaseSync {
+    return new DatabaseSync(join(this.t3Home, 'userdata', 'statev2.sqlite'), { readOnly: true })
+  }
+
+  private closeThreadSyncDb(): void {
+    if (!this.threadSyncDb) return
+    try {
+      this.threadSyncDb.close()
+    } catch {}
+    this.threadSyncDb = undefined
+  }
+
+  private withStateDb<T>(fn: (db: DatabaseSync) => T): T {
+    if (this.active.size > 0) {
+      if (!this.threadSyncDb) this.threadSyncDb = this.openStateDb()
+      try {
+        return fn(this.threadSyncDb)
+      } catch (err) {
+        this.closeThreadSyncDb()
+        throw err
+      }
+    }
+    const db = this.openStateDb()
+    try {
+      return fn(db)
+    } finally {
+      db.close()
+    }
   }
 
   homeDir(): string {
@@ -476,8 +520,7 @@ export class T3Bridge {
     const cleanId = threadId.trim()
     if (!this.t3Home || !cleanId) return []
     try {
-      const db = new DatabaseSync(join(this.t3Home, 'userdata', 'statev2.sqlite'), { readOnly: true })
-      try {
+      return this.withStateDb((db) => {
         try {
           const rows = db.prepare(`
             SELECT message_id, role, streaming, created_at, updated_at, payload_json
@@ -525,9 +568,7 @@ export class T3Bridge {
         } catch {
           return []
         }
-      } finally {
-        db.close()
-      }
+      })
     } catch {
       return []
     }
@@ -538,8 +579,7 @@ export class T3Bridge {
     const title = `Work: ${canvasTitle}`.slice(0, 120)
     const sinceIso = new Date(startedAfterMs - 5000).toISOString()
     try {
-      const db = new DatabaseSync(join(this.t3Home, 'userdata', 'statev2.sqlite'), { readOnly: true })
-      try {
+      return this.withStateDb((db) => {
         try {
           const row = db.prepare(`
             SELECT thread_id
@@ -566,16 +606,14 @@ export class T3Bridge {
         } catch {
           return undefined
         }
-      } finally {
-        db.close()
-      }
+      })
     } catch {
       return undefined
     }
   }
 
   getCatalog(): T3Catalog {
-    return this.readCatalog(findLauncher(this.t3Home))
+    return this.readCatalog(this.launcher())
   }
 
   startWatching(onChange: (catalog: T3Catalog) => void): void {
@@ -598,11 +636,12 @@ export class T3Bridge {
   stopWatching(): void {
     clearInterval(this.catalogTimer)
     this.catalogTimer = undefined
+    this.closeThreadSyncDb()
   }
 
   startRun(input: T3StartInput): CliRunInfo {
     if (this.active.has(input.canvasId)) throw new Error('A T3 run is already active for this canvas')
-    const launcher = findLauncher(this.t3Home)
+    const launcher = this.launcher()
     if (!launcher) throw new Error('T3 CLI launcher is unavailable')
 
     const catalog = this.readCatalog(launcher)
@@ -864,6 +903,7 @@ export class T3Bridge {
       error = undefined
     }
     this.active.delete(info.canvasId)
+    if (this.active.size === 0) this.closeThreadSyncDb()
     const message = error ? this.cleanLine(error.replace(/\r?\n/g, ' '), entry.mcpToken) : undefined
     this.publishSettled(info, status, code, message)
   }

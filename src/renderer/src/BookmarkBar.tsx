@@ -9,9 +9,7 @@ const PAD = 8
 const ITEM_GAP = 2
 const OVERFLOW_BTN_WIDTH = 26
 const DRAG_MIME = 'text/x-yarc-bookmark'
-const BOOKMARK_BAR_DRAG_IGNORE =
-  'button, a, input, select, textarea, [role="button"], [draggable="true"], [contenteditable="true"], ' +
-  '.bookmark-item, .bookmark-overflow, .bookmark-other, .bookmark-add-empty'
+const BOOKMARK_BAR_DRAG_IGNORE = '.bookmark-item, .bookmark-overflow, .bookmark-other, .bookmark-add-empty'
 
 type DropHint = { index: number; side: 'before' | 'after' }
 
@@ -82,9 +80,19 @@ export function BookmarkBar({ state, floating }: { state: AppState; floating?: b
   useEffect(() => {
     const track = trackRef.current
     if (!track) return
-    const observer = new ResizeObserver(() => recomputeRef.current())
+    let rafId: number | undefined
+    const observer = new ResizeObserver(() => {
+      if (rafId !== undefined) return
+      rafId = requestAnimationFrame(() => {
+        rafId = undefined
+        recomputeRef.current()
+      })
+    })
     observer.observe(track)
-    return () => observer.disconnect()
+    return () => {
+      if (rafId !== undefined) cancelAnimationFrame(rafId)
+      observer.disconnect()
+    }
   }, [profile?.id])
 
   if (!profile) return null

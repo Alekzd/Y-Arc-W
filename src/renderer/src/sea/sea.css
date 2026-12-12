@@ -96,6 +96,9 @@
   left: 0;
   width: 200%;
   animation: sea-drift linear infinite;
+}
+
+.sea[data-moving='true'] .sea-wave {
   will-change: transform;
 }
 

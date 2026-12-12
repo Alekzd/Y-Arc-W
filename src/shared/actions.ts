@@ -176,7 +176,6 @@ export type Action =
   | { type: 'bookmarkToggleCurrent' }
   | { type: 'bookmarkMenu'; profileId: ID; id: ID; section: BookmarkSection }
   | { type: 'bookmarkBarMenu'; profileId: ID }
-  | { type: 'bookmarkRefreshFavicons'; profileId: ID }
   | { type: 'bookmarksPopover'; profileId: ID; section: BookmarkSection | 'overflow'; folderId?: ID; overflowFrom?: number; anchor: Rect }
   | { type: 'workCreate'; title?: string; spaceId?: ID; initialPrompt?: string }
   | { type: 'workOpen'; id: ID }

@@ -90,7 +90,7 @@ export function useBoard(loaded: CanvasLoad, boardRef: RefObject<HTMLDivElement 
       return { ...item, width, height }
     })
     if (changed) setItems(measured)
-  })
+  }, [items])
   useLayoutEffect(() => {
     const title = titleOf(itemsRef.current)
     if (!centerTitle.current || !title?.width) return

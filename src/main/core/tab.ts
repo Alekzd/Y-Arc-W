@@ -6,6 +6,7 @@ import {
   type ContextMenuParams,
   type Event,
   type Input,
+  type InputEvent,
   type PostBody,
   type Result,
   type Session,
@@ -79,11 +80,10 @@ export class LiveTab {
   playing = false
   private lastClick = 0
   private lastShiftInputAt = 0
-  private lastActivation = 0
-  private lastUnrequestedPopup = 0
+  private isUserActivated: () => boolean = () => false
 
   get userActivated(): boolean {
-    return Date.now() - this.lastActivation < USER_ACTIVATION_MS
+    return this.isUserActivated()
   }
 
   constructor(
@@ -195,7 +195,6 @@ export class LiveTab {
 
   private wire(): void {
     const wc = this.wc
-    wc.on('dom-ready', () => void wc.insertCSS(IGNORE_APP_REGIONS, { cssOrigin: 'user' }).catch(() => {}))
     wc.on('page-title-updated', (_e, title) => this.host.onTabChanged(this, { title }))
     wc.on('page-favicon-updated', (_e, icons) => {
       this.faviconAbort?.abort()
@@ -257,18 +256,6 @@ export class LiveTab {
       this.crashed = true
       this.host.onTabChanged(this, {})
     })
-    wc.on('input-event', (_e, input) => {
-      if (input.type === 'mouseDown') this.host.onPageMouseDown?.(this)
-      if (input.type === 'mouseUp') this.lastClick = Date.now()
-      if (isActivationInput(input)) this.lastActivation = Date.now()
-      if (
-        (input.type === 'mouseDown' || input.type === 'mouseUp' || input.type === 'keyDown' || input.type === 'rawKeyDown') &&
-        Array.isArray((input as { modifiers?: string[] }).modifiers) &&
-        (input as { modifiers: string[] }).modifiers.includes('shift')
-      ) {
-        this.lastShiftInputAt = Date.now()
-      }
-    })
     wc.ipc.on(PAGE_IPC.peekLink, (event, rawUrl: unknown) => {
       if (this.destroyed || !event.senderFrame || event.senderFrame.isDestroyed() || event.senderFrame.top !== wc.mainFrame) return
       if (typeof rawUrl !== 'string' || rawUrl.length > 8192) return
@@ -281,49 +268,47 @@ export class LiveTab {
       if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return
       this.host.peekLink?.(this, parsed.href)
     })
-    wc.on('will-navigate', (e, url) => {
-      if (!WEB_SCHEMES.test(url)) {
-        e.preventDefault()
-        void openExternalLink(wc, url, this.userActivated, frameUrl(e.initiator) ?? frameUrl(e.frame))
-        return
-      }
-      const clicked = Date.now() - this.lastClick < LINK_CLICK_MS
-      if (clicked && this.host.interceptLink?.(this, url)) e.preventDefault()
-    })
-    wc.setWindowOpenHandler(({ url, disposition, features, postBody, referrer }) => {
-      if (!WEB_SCHEMES.test(url)) {
-        void openExternalLink(wc, url, this.userActivated, referrer?.url || undefined)
-        return { action: 'deny' }
-      }
-      if (!this.userActivated) {
-        if (Date.now() - this.lastUnrequestedPopup < UNREQUESTED_POPUP_MS) {
-          this.host.onPopupBlocked?.(this, url)
+    const { userActivated } = wireExternalAndPopups(wc, this.session, {
+      onInput: (input) => {
+        if (input.type === 'mouseDown') this.host.onPageMouseDown?.(this)
+        if (input.type === 'mouseUp') this.lastClick = Date.now()
+        if (
+          (input.type === 'mouseDown' || input.type === 'mouseUp' || input.type === 'keyDown' || input.type === 'rawKeyDown') &&
+          Array.isArray((input as { modifiers?: string[] }).modifiers) &&
+          (input as { modifiers: string[] }).modifiers.includes('shift')
+        ) {
+          this.lastShiftInputAt = Date.now()
+        }
+      },
+      onNavigate: (e, url) => {
+        const clicked = Date.now() - this.lastClick < LINK_CLICK_MS
+        if (clicked && this.host.interceptLink?.(this, url)) e.preventDefault()
+      },
+      onPopupBlocked: (url) => this.host.onPopupBlocked?.(this, url),
+      onWindowOpen: ({ url, disposition, features, postBody }) => {
+        if (this.host.openedByApp?.(this, url, postBody)) return { action: 'deny' }
+        const shiftClicked =
+          disposition === 'new-window' &&
+          !features &&
+          (Date.now() - this.lastShiftInputAt < LINK_CLICK_MS || Date.now() - this.lastClick < LINK_CLICK_MS)
+        if (shiftClicked && this.host.peekLink?.(this, url)) return { action: 'deny' }
+        // Sized windows (OAuth/SSO) stay popups so window.opener works.
+        if (disposition === 'new-window' && features) {
+          return { action: 'allow', overrideBrowserWindowOptions: popupOptions(this.session) }
+        }
+        // A window.open page keeps the session's UA in navigator.userAgent whatever setUserAgent says, so Teams opens with loadURL.
+        const ua = this.session.getUserAgent()
+        if (userAgentFor(url, ua) !== ua) {
+          this.host.adoptOpenedPage(this, undefined, disposition as OpenDisposition, url)
           return { action: 'deny' }
         }
-        this.lastUnrequestedPopup = Date.now()
-      }
-      if (this.host.openedByApp?.(this, url, postBody)) return { action: 'deny' }
-      const shiftClicked =
-        disposition === 'new-window' &&
-        !features &&
-        (Date.now() - this.lastShiftInputAt < LINK_CLICK_MS || Date.now() - this.lastClick < LINK_CLICK_MS)
-      if (shiftClicked && this.host.peekLink?.(this, url)) return { action: 'deny' }
-      // Sized windows (OAuth/SSO) stay popups so window.opener works.
-      if (disposition === 'new-window' && features) {
-        return { action: 'allow', overrideBrowserWindowOptions: popupOptions(this.session) }
-      }
-      // A window.open page keeps the session's UA in navigator.userAgent whatever setUserAgent says, so Teams opens with loadURL.
-      const ua = this.session.getUserAgent()
-      if (userAgentFor(url, ua) !== ua) {
-        this.host.adoptOpenedPage(this, undefined, disposition as OpenDisposition, url)
-        return { action: 'deny' }
-      }
-      return {
-        action: 'allow',
-        createWindow: (options) => this.host.adoptOpenedPage(this, options, disposition as OpenDisposition, url)
+        return {
+          action: 'allow',
+          createWindow: (options) => this.host.adoptOpenedPage(this, options, disposition as OpenDisposition, url)
+        }
       }
     })
-    wc.on('did-create-window', (win) => wirePopup(win, this.session))
+    this.isUserActivated = userActivated
   }
 }
 
@@ -348,41 +333,64 @@ function frameUrl(frame: WebFrameMain | null | undefined): string | undefined {
   return frame.url || undefined
 }
 
-function wirePopup(win: BrowserWindow, session: Session): void {
-  const wc = win.webContents
+type WindowOpenHandler = Parameters<WebContents['setWindowOpenHandler']>[0]
+
+function wireExternalAndPopups(
+  wc: WebContents,
+  session: Session,
+  opts?: {
+    onInput?: (input: InputEvent) => void
+    onNavigate?: (e: Event, url: string) => void
+    onWindowOpen?: WindowOpenHandler
+    onPopupBlocked?: (url: string) => void
+  }
+): { userActivated: () => boolean } {
   let lastActivation = 0
   let lastUnrequestedPopup = 0
   const userActivated = () => Date.now() - lastActivation < USER_ACTIVATION_MS
+  wc.on('dom-ready', () => void wc.insertCSS(IGNORE_APP_REGIONS, { cssOrigin: 'user' }).catch(() => {}))
+  wc.on('input-event', (_e, input) => {
+    if (isActivationInput(input)) lastActivation = Date.now()
+    opts?.onInput?.(input)
+  })
+  wc.on('will-navigate', (e, url) => {
+    if (!WEB_SCHEMES.test(url)) {
+      e.preventDefault()
+      void openExternalLink(wc, url, userActivated(), frameUrl(e.initiator) ?? frameUrl(e.frame))
+      return
+    }
+    opts?.onNavigate?.(e, url)
+  })
+  wc.setWindowOpenHandler((details) => {
+    if (!WEB_SCHEMES.test(details.url)) {
+      void openExternalLink(wc, details.url, userActivated(), details.referrer?.url || undefined)
+      return { action: 'deny' }
+    }
+    if (!userActivated()) {
+      if (Date.now() - lastUnrequestedPopup < UNREQUESTED_POPUP_MS) {
+        opts?.onPopupBlocked?.(details.url)
+        return { action: 'deny' }
+      }
+      lastUnrequestedPopup = Date.now()
+    }
+    return opts?.onWindowOpen?.(details) ?? { action: 'allow', overrideBrowserWindowOptions: popupOptions(session) }
+  })
+  wc.on('did-create-window', (child) => wirePopup(child, session))
+  return { userActivated }
+}
+
+function wirePopup(win: BrowserWindow, session: Session): void {
+  const wc = win.webContents
   const show = () => {
     if (!win.isDestroyed()) win.setTitle(popupTitle(wc.getURL()))
   }
-  wc.on('input-event', (_e, input) => {
-    if (isActivationInput(input)) lastActivation = Date.now()
-  })
   wc.on('page-title-updated', (e) => {
     e.preventDefault()
     show()
   })
   wc.on('did-navigate', show)
   wc.on('did-navigate-in-page', show)
-  wc.on('will-navigate', (e, url) => {
-    if (WEB_SCHEMES.test(url)) return
-    e.preventDefault()
-    void openExternalLink(wc, url, userActivated(), frameUrl(e.initiator) ?? frameUrl(e.frame))
-  })
-  wc.on('dom-ready', () => void wc.insertCSS(IGNORE_APP_REGIONS, { cssOrigin: 'user' }).catch(() => {}))
-  wc.setWindowOpenHandler(({ url, referrer }) => {
-    if (!WEB_SCHEMES.test(url)) {
-      void openExternalLink(wc, url, userActivated(), referrer?.url || undefined)
-      return { action: 'deny' }
-    }
-    if (!userActivated()) {
-      if (Date.now() - lastUnrequestedPopup < UNREQUESTED_POPUP_MS) return { action: 'deny' }
-      lastUnrequestedPopup = Date.now()
-    }
-    return { action: 'allow', overrideBrowserWindowOptions: popupOptions(session) }
-  })
-  wc.on('did-create-window', (child) => wirePopup(child, session))
+  wireExternalAndPopups(wc, session)
   show()
 }
 
@@ -462,6 +470,50 @@ function isValidSvgPayload(svgText: string): boolean {
   return /<svg\b/i.test(svgText) && SVG_DRAWABLE_RE.test(svgText)
 }
 
+const FAVICON_CACHE_MAX = 256
+const faviconCaches = new WeakMap<Session, Map<string, string | null>>()
+
+function sessionFaviconCache(session: Session): Map<string, string | null> {
+  let cache = faviconCaches.get(session)
+  if (!cache) {
+    cache = new Map()
+    faviconCaches.set(session, cache)
+  }
+  return cache
+}
+
+function setFaviconCache(cache: Map<string, string | null>, url: string, value: string | null): void {
+  if (cache.has(url)) cache.delete(url)
+  else if (cache.size >= FAVICON_CACHE_MAX) {
+    const oldest = cache.keys().next().value
+    if (oldest !== undefined) cache.delete(oldest)
+  }
+  cache.set(url, value)
+}
+
+function normalizeFaviconImage(buf: Buffer, mime: string, existingUrl?: string): string | undefined {
+  const tooLarge = existingUrl ? existingUrl.length > FAVICON_MAX * 1.4 : buf.length > FAVICON_MAX
+  const encode = () => existingUrl ?? `data:${mime};base64,${buf.toString('base64')}`
+  if (mime === 'image/svg+xml') {
+    if (existingUrl && tooLarge) return undefined
+    return isValidSvgPayload(buf.toString('utf8')) ? encode() : undefined
+  }
+  const img = nativeImage.createFromBuffer(buf)
+  if (!img.isEmpty()) {
+    const { width, height } = img.getSize()
+    if (width <= 1 || height <= 1) return undefined
+    if (tooLarge) {
+      const resized = img.resize({ width: 32, height: 32 }).toPNG()
+      if (resized.length === 0 || resized.length > FAVICON_MAX) return undefined
+      return `data:image/png;base64,${resized.toString('base64')}`
+    }
+    return encode()
+  }
+  if (tooLarge || buf.length < 16) return undefined
+  if (mime === 'image/png' || mime === 'image/jpeg' || mime === 'image/jpg') return undefined
+  return encode()
+}
+
 function validateDataImageUrl(url: string): string | undefined {
   const match = /^data:(image\/[a-z0-9.+-]+)(;[^,]*)?,(.*)$/i.exec(url)
   if (!match) return undefined
@@ -483,31 +535,25 @@ function validateDataImageUrl(url: string): string | undefined {
     return undefined
   }
   if (buf.length === 0) return undefined
-  if (mime === 'image/svg+xml') {
-    if (url.length > FAVICON_MAX * 1.4) return undefined
-    return isValidSvgPayload(buf.toString('utf8')) ? url : undefined
-  }
-  const img = nativeImage.createFromBuffer(buf)
-  if (!img.isEmpty()) {
-    const { width, height } = img.getSize()
-    if (width <= 1 || height <= 1) return undefined
-    if (url.length > FAVICON_MAX * 1.4) {
-      const resized = img.resize({ width: 32, height: 32 }).toPNG()
-      if (resized.length === 0 || resized.length > FAVICON_MAX) return undefined
-      return `data:image/png;base64,${resized.toString('base64')}`
-    }
-    return url
-  }
-  if (mime === 'image/png' || mime === 'image/jpeg' || mime === 'image/jpg') return undefined
-  if (buf.length < 16 || url.length > FAVICON_MAX * 1.4) return undefined
-  return url
+  return normalizeFaviconImage(buf, mime, url)
 }
 
 /** With the tab's own session (in memory for incognito), so YARC's UI never loads anything from the network itself. */
 export async function faviconData(session: Session, url: string | undefined, signal?: AbortSignal): Promise<string | undefined> {
   if (!url) return undefined
-  if (/^data:image\//i.test(url)) return validateDataImageUrl(url)
-  if (!/^https?:/i.test(url) || isBlockedMetadataHost(url)) return undefined
+  const cache = sessionFaviconCache(session)
+  if (cache.has(url)) {
+    const hit = cache.get(url) ?? null
+    cache.delete(url)
+    cache.set(url, hit)
+    return hit ?? undefined
+  }
+  const remember = (result: string | undefined): string | undefined => {
+    setFaviconCache(cache, url, result ?? null)
+    return result
+  }
+  if (/^data:image\//i.test(url)) return remember(validateDataImageUrl(url))
+  if (!/^https?:/i.test(url) || isBlockedMetadataHost(url)) return remember(undefined)
   if (signal?.aborted) return undefined
   try {
     const timeoutSignal = AbortSignal.timeout(10_000)
@@ -515,17 +561,17 @@ export async function faviconData(session: Session, url: string | undefined, sig
     const res = await session.fetch(url, { signal: fetchSignal })
     if (!res.ok) {
       await res.body?.cancel().catch(() => {})
-      return undefined
+      return remember(undefined)
     }
     const finalUrl = res.url || url
     if (!/^https?:/i.test(finalUrl) || isBlockedMetadataHost(finalUrl) || (!isLoopbackHost(url) && isLoopbackHost(finalUrl))) {
       await res.body?.cancel().catch(() => {})
-      return undefined
+      return remember(undefined)
     }
     const rawType = (res.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase()
     if (REJECTED_FAVICON_MIMES.has(rawType)) {
       await res.body?.cancel().catch(() => {})
-      return undefined
+      return remember(undefined)
     }
     let type = rawType
     if (!type.startsWith('image/')) {
@@ -534,52 +580,39 @@ export async function faviconData(session: Session, url: string | undefined, sig
     }
     if (!type) {
       await res.body?.cancel().catch(() => {})
-      return undefined
+      return remember(undefined)
     }
     const maxRead = type === 'image/svg+xml' ? FAVICON_MAX : FAVICON_FETCH_MAX
     const body = await readFaviconBody(res, maxRead)
-    if (!body || body.length === 0) return undefined
-    if (!EXPLICIT_IMAGE_MIMES.has(rawType) && looksLikeTextOrHtmlPayload(body)) return undefined
-    if (type === 'image/svg+xml') {
-      if (!isValidSvgPayload(body.toString('utf8'))) return undefined
-      return `data:${type};base64,${body.toString('base64')}`
-    }
-    const img = nativeImage.createFromBuffer(body)
-    if (!img.isEmpty()) {
-      const { width, height } = img.getSize()
-      if (width <= 1 || height <= 1) return undefined
-      if (body.length > FAVICON_MAX) {
-        const resized = img.resize({ width: 32, height: 32 }).toPNG()
-        if (resized.length === 0 || resized.length > FAVICON_MAX) return undefined
-        return `data:image/png;base64,${resized.toString('base64')}`
-      }
-      return `data:${type};base64,${body.toString('base64')}`
-    }
-    if (body.length > FAVICON_MAX) return undefined
-    if (type === 'image/png' || type === 'image/jpeg' || type === 'image/jpg') return undefined
-    if (body.length < 16) return undefined
-    return `data:${type};base64,${body.toString('base64')}`
+    if (signal?.aborted) return undefined
+    if (!body || body.length === 0) return remember(undefined)
+    if (!EXPLICIT_IMAGE_MIMES.has(rawType) && looksLikeTextOrHtmlPayload(body)) return remember(undefined)
+    return remember(normalizeFaviconImage(body, type))
   } catch {
-    return undefined
+    if (signal?.aborted) return undefined
+    return remember(undefined)
   }
 }
 
 function commonColor(bgra: Buffer): string | undefined {
-  const buckets = new Map<number, { n: number; r: number; g: number; b: number }>()
+  if (bgra.length < 4) return undefined
+  const buckets = new Uint32Array(4096 * 4)
+  let bestIdx = -1
+  let bestCount = 0
   for (let i = 0; i + 3 < bgra.length; i += 4) {
     const b = bgra[i]
     const g = bgra[i + 1]
     const r = bgra[i + 2]
-    const key = ((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4)
-    const s = buckets.get(key) ?? { n: 0, r: 0, g: 0, b: 0 }
-    s.n++
-    s.r += r
-    s.g += g
-    s.b += b
-    buckets.set(key, s)
+    const base = (((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4)) << 2
+    const n = ++buckets[base]
+    buckets[base + 1] += r
+    buckets[base + 2] += g
+    buckets[base + 3] += b
+    if (n > bestCount) {
+      bestCount = n
+      bestIdx = base
+    }
   }
-  let best: { n: number; r: number; g: number; b: number } | undefined
-  for (const s of buckets.values()) if (!best || s.n > best.n) best = s
-  if (!best) return undefined
-  return `rgb(${Math.round(best.r / best.n)}, ${Math.round(best.g / best.n)}, ${Math.round(best.b / best.n)})`
+  if (bestIdx < 0) return undefined
+  return `rgb(${Math.round(buckets[bestIdx + 1] / bestCount)}, ${Math.round(buckets[bestIdx + 2] / bestCount)}, ${Math.round(buckets[bestIdx + 3] / bestCount)})`
 }

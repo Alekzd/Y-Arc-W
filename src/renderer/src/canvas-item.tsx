@@ -1,10 +1,11 @@
-import { useLayoutEffect, useRef, type CSSProperties, type ReactNode } from 'react'
+import { lazy, Suspense, useLayoutEffect, useRef, type CSSProperties, type ReactNode } from 'react'
 import { arrowEnds, arrowHead, smoothPath, type ArrowItem, type BoardItem, type CanvasImage, type CaptureSource, type CardItem, type Color, type DrawItem, type ImageItem, type TextItem, type TextSize } from '../../shared/canvas'
 import { isListed, linkParts, noteLine, type NoteLine } from '../../shared/canvas-notes'
 import { arc, cx } from './api'
 import { keepTypingOrFinish } from './canvas-text-keys'
 import { Icon } from './icons'
-import { SpotlightPicture } from './panels/spotlight-pictures'
+
+const SpotlightPicture = lazy(() => import('./panels/spotlight-pictures').then((m) => ({ default: m.SpotlightPicture })))
 
 export const STROKE = 2.5
 export const DRAW_STROKE = 3
@@ -186,7 +187,13 @@ export function ItemView({
     const spotlight = item.fileId.startsWith('spotlight-') ? item.fileId.slice('spotlight-'.length) : undefined
     return (
       <div className={classes} data-id={item.id} style={place}>
-        {spotlight ? <SpotlightPicture id={spotlight} /> : <img src={files.get(item.fileId)?.dataURL} alt="" draggable={false} />}
+        {spotlight ? (
+          <Suspense fallback={null}>
+            <SpotlightPicture id={spotlight} />
+          </Suspense>
+        ) : (
+          <img src={files.get(item.fileId)?.dataURL} alt="" draggable={false} />
+        )}
       </div>
     )
   }

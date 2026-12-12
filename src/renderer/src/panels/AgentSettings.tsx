@@ -1,9 +1,11 @@
+import { lazy, Suspense } from 'react'
 import { AGENT_LEVELS } from '../../../shared/agent'
 import type { AppState, Space } from '../../../shared/types'
 import { dispatch } from '../api'
 import { Icon } from '../icons'
-import { ProviderSetupContent } from '../work/ProviderSetupModal'
 import { Group, patch, Row, ToggleRow } from './settings-controls'
+
+const ProviderSetupContent = lazy(() => import('../work/ProviderSetupModal').then((m) => ({ default: m.ProviderSetupContent })))
 
 const AGENT_RISKS = [
   'What a page says reaches the AI app, and a page can try to steer it (prompt injection). Only share spaces whose pages you’d show the app.',
@@ -70,7 +72,9 @@ export function AgentSettings({ state }: { state: AppState }) {
       </p>
       <Group title="Work Canvas AI Providers">
         <div className="set-provider-setup" data-testid="settings-work-providers">
-          <ProviderSetupContent variant="embedded" />
+          <Suspense fallback={null}>
+            <ProviderSetupContent variant="embedded" />
+          </Suspense>
         </div>
       </Group>
     </>

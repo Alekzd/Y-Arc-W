@@ -1,6 +1,6 @@
 // Not enableBlockingInSession(): it registers global IPC handlers per session (a second profile throws).
 import { ElectronBlocker } from '@ghostery/adblocker-electron'
-import { utilityProcess, type HeadersReceivedResponse, type InsertCSSOptions, type IpcMainEvent, type OnBeforeRequestListenerDetails, type OnHeadersReceivedListenerDetails, type Session, type WebContents } from 'electron'
+import { utilityProcess, webContents, type HeadersReceivedResponse, type InsertCSSOptions, type IpcMainEvent, type OnBeforeRequestListenerDetails, type OnHeadersReceivedListenerDetails, type Session, type WebContents } from 'electron'
 import { readFile, rm, stat } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
@@ -15,18 +15,22 @@ const SCRIPTLETS_PRELOAD = join(__dirname, '../preload/adblock-scriptlets.js')
 const FILTERS_MAX_AGE = 24 * 3600_000
 const FILTERS_CHECK_INTERVAL = 3600_000
 
+const MAX_BLOCKED_HOSTS = 200
+
 export class AdBlock {
   private engine: ElectronBlocker | undefined
   private sessions = new WeakSet<Session>()
   private blocked = new Map<number, { total: number; hosts: Map<string, number> }>()
   private pendingReloads = new Map<WebContents, NodeJS.Timeout>()
+  private timer: NodeJS.Timeout | undefined
+  private readonly cacheFile: string
+  private readonly onChange: () => void
   enabled = true
   allowlist = new Set<string>()
 
-  constructor(
-    private cacheFile: string,
-    private onChange: () => void
-  ) {
+  constructor(cacheFile: string, onChange: () => void) {
+    this.cacheFile = cacheFile
+    this.onChange = onChange
     onPage(PAGE_IPC.adblockScriptlets, (e, url) => {
       e.returnValue = this.engine && this.activeFor(e.sender, String(url)) ? firstInjection(this.engine, e, String(url)) : []
     })
@@ -42,6 +46,7 @@ export class AdBlock {
 
   /** Pages load unfiltered until it's ready. Checked hourly: YouTube's fixes go stale within days in an app left open. */
   async load(): Promise<void> {
+    if (!this.enabled) return
     try {
       const age = await stat(this.cacheFile).then((info) => Date.now() - info.mtimeMs, () => Infinity)
       const built = age >= FILTERS_MAX_AGE && (await buildEngine(this.cacheFile))
@@ -50,7 +55,7 @@ export class AdBlock {
         let cached = await readFile(this.cacheFile).catch(() => undefined)
         if (cached) {
           try {
-            this.use(ElectronBlocker.deserialize(new Uint8Array(cached)))
+            this.use(ElectronBlocker.deserialize(cached))
           } catch (err) {
             console.warn('[adblock] corrupt filter cache, rebuilding:', err)
             await rm(this.cacheFile, { force: true }).catch(() => {})
@@ -58,7 +63,7 @@ export class AdBlock {
               cached = await readFile(this.cacheFile).catch(() => undefined)
               if (cached) {
                 try {
-                  this.use(ElectronBlocker.deserialize(new Uint8Array(cached)))
+                  this.use(ElectronBlocker.deserialize(cached))
                 } catch (rebuildErr) {
                   console.warn('[adblock] failed to deserialize rebuilt filter cache:', rebuildErr)
                 }
@@ -68,7 +73,10 @@ export class AdBlock {
         }
       }
     } finally {
-      setTimeout(() => void this.load(), FILTERS_CHECK_INTERVAL).unref()
+      if (this.enabled) {
+        clearTimeout(this.timer)
+        this.timer = setTimeout(() => void this.load(), FILTERS_CHECK_INTERVAL).unref()
+      }
     }
   }
 
@@ -78,11 +86,17 @@ export class AdBlock {
     const count = (request: { tabId?: number | string; domain?: string; hostname?: string }) => {
       const id = request.tabId
       if (typeof id !== 'number') return
-      const page = this.blocked.get(id) ?? { total: 0, hosts: new Map<string, number>() }
+      let page = this.blocked.get(id)
+      if (!page) {
+        page = { total: 0, hosts: new Map<string, number>() }
+        this.blocked.set(id, page)
+        webContents.fromId(id)?.once('destroyed', () => this.blocked.delete(id))
+      }
       const host = request.domain || request.hostname || '?'
       page.total++
-      page.hosts.set(host, (page.hosts.get(host) ?? 0) + 1)
-      this.blocked.set(id, page)
+      if (page.hosts.has(host) || page.hosts.size < MAX_BLOCKED_HOSTS) {
+        page.hosts.set(host, (page.hosts.get(host) ?? 0) + 1)
+      }
       this.onChange()
     }
     engine.on('request-blocked', count)
@@ -121,9 +135,19 @@ export class AdBlock {
     if (this.blocked.delete(wc.id)) this.onChange()
   }
 
+  setEnabled(on: boolean): void {
+    const was = this.enabled
+    this.enabled = on
+    if (on && !was && (!this.engine || !this.timer)) void this.load()
+    else if (!on) {
+      clearTimeout(this.timer)
+      this.timer = undefined
+    }
+  }
+
   sync(settings: Pick<Settings, 'adblock' | 'adblockAllowlist'>): void {
-    this.enabled = settings.adblock
     this.allowlist = new Set(settings.adblockAllowlist)
+    this.setEnabled(settings.adblock)
   }
 
   /** Undefined for a page without a host. */

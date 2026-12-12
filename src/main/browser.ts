@@ -100,12 +100,16 @@ import { MainWindow, PAD, type ViewSlot } from './core/window'
 import { applyCompactPolicy, applyView, captureView, cascade, isViewCompact, newView, setViewCompact, stateForView, viewFromState } from './features/window-state'
 
 const HOUSEKEEPING_EVERY = 5 * 60_000
+const DEFAULT_BROWSER_TTL_MS = 60_000
+const RESIZE_LAYOUT_MS = 16
+const SAVE_BOUNDS_DEBOUNCE_MS = 250
 const SIDEBAR_REVEAL_TRIGGER_PX = 8
 // Slack past the revealed sidebar's edge: room to grab it to resize, and no enter/leave flicker at the screen's edge.
 const SIDEBAR_REVEAL_GRACE_PX = 32
-const SIDEBAR_REVEAL_HIDE_DELAY_MS = 300
-const TOP_TOOLBAR_REVEAL_HIDE_DELAY_MS = 300
+const REVEAL_HIDE_DELAY_MS = 300
 const TOP_TOOLBAR_PINNING_OVERLAYS = new Set<OverlayMode['kind']>(['extensions', 'adblock', 'bends', 'bookmarks-popover', 'bookmark-editor', 'command'])
+
+type RevealEdge = 'sidebar' | 'top'
 
 class WindowSession {
   peek: Peek | undefined
@@ -119,19 +123,33 @@ class WindowSession {
   tabDrag: ID | undefined
   sidebarRevealHide: ReturnType<typeof setTimeout> | undefined
   topToolbarRevealHide: ReturnType<typeof setTimeout> | undefined
+  resizeLayoutTimer: ReturnType<typeof setTimeout> | undefined
+  saveBoundsTimer: ReturnType<typeof setTimeout> | undefined
   fullscreenTab: LiveTab | undefined
   fullscreenWasWindowFullscreen = false
-  extensionPopupOpen = false
   extensionPopupCount = 0
   switcher: { order: ID[]; index: number } | undefined
   appliedBackdrop: ChromeBackdrop = 'none'
+  appliedAppearance: 'light' | 'dark' | undefined
+  requestedBackdrop: ChromeBackdrop | undefined
   lastOverlayThemeKey = ''
+  windowSize: { width: number; height: number }
+  focused = false
+  fullscreen = false
+  pointerWatching = false
+  pointerHandler: ((pointer: Point) => void) | undefined
   layout: AppState['layout'] = { content: { x: 0, y: 0, width: 0, height: 0 }, views: [] }
 
   constructor(
     readonly main: MainWindow,
     readonly view: WindowView
-  ) {}
+  ) {
+    this.windowSize = main.size()
+    if (!main.win.isDestroyed()) {
+      this.focused = main.win.isFocused()
+      this.fullscreen = main.win.isFullScreen()
+    }
+  }
 
   get open(): boolean {
     return !this.main.win.isDestroyed()
@@ -160,6 +178,8 @@ export class Browser implements TabHost {
   cur!: WindowSession
   private reportedLost: WindowSession | undefined
   readonly live = new Map<ID, LiveTab>()
+  private readonly tabByWc = new WeakMap<WebContents, LiveTab>()
+  private readonly workCanvasCache = new Map<string, ReturnType<WorkService['listCanvases']>>()
   readonly toasts = new Toasts()
   readonly canvases = new Canvases(this)
   readonly work: WorkService
@@ -221,7 +241,10 @@ export class Browser implements TabHost {
   recordingShortcut = false
   readonly downloads = new DownloadList({
     toast: (text) => this.toast(text),
-    startedByPage: (page) => [...this.live.values()].some((tab) => tab.wc === page && !tab.userActivated),
+    startedByPage: (page) => {
+      const tab = this.tabByWc.get(page)
+      return !!tab && !tab.userActivated
+    },
     changed: () => this.emitSoon(),
     progressed: () => this.emitSlowly(),
     finished: (path, unasked) => this.reviewDownloadedBend(path, unasked)
@@ -230,6 +253,8 @@ export class Browser implements TabHost {
   private emitTimer: NodeJS.Timeout | undefined
   private slowEmitTimer: NodeJS.Timeout | undefined
   private housekeepingTimer: ReturnType<typeof setInterval> | undefined
+  private deferredStart: ReturnType<typeof setImmediate> | undefined
+  private adblockLoaded = false
   readonly littles = new Set<LittleWindow>()
 
   /** Read this, not `littles`: Electron marks a closing window destroyed before 'closed' takes it off the list. */
@@ -238,6 +263,7 @@ export class Browser implements TabHost {
   }
   tour: TourProgress | undefined
   defaultBrowser: DefaultBrowserState = defaultBrowserState()
+  private defaultBrowserCheckedAt = Date.now()
   lastImport: ImportSummary | undefined
   sidebarArrivesUntil = 0
   readonly imports = new ImportScan(() => this.emitSoon())
@@ -249,17 +275,23 @@ export class Browser implements TabHost {
   /** Pass `main` for an incognito window: state and history in memory, no extensions, all gone when it closes. */
   constructor(main?: Browser) {
     this.main = main
-    this.t3Bridge = main ? undefined : new T3Bridge({
-      hooks: {
-        onLog: (run, line) => this.work.onCliLog(run, line),
-        onStatus: (run) => this.onCliStatus(run),
-        onThreadBound: (canvasId, threadId) => this.work.onT3ThreadBound(canvasId, threadId),
-        onCleanup: (run) => this.onCliCleanup(run)
-      }
-    })
+    const baseRunnerHooks = {
+      onLog: (run: CliRunInfo, line: string) => this.work.onCliLog(run, line),
+      onStatus: (run: CliRunInfo) => this.onCliEvent('status', run),
+      onCleanup: (run: CliRunInfo) => this.onCliEvent('cleanup', run)
+    }
+    this.t3Bridge = main
+      ? undefined
+      : new T3Bridge({
+          hooks: {
+            ...baseRunnerHooks,
+            onThreadBound: (canvasId, threadId) => this.work.onT3ThreadBound(canvasId, threadId)
+          }
+        })
     this.work = new WorkService(
       (profileId) => (this.incognito ? undefined : this.profiles.dir(profileId)),
       (profileId, canvasId) => {
+        this.workCanvasCache.clear()
         this.workPages.notifyChanged(profileId, canvasId)
         this.emitSoon()
       },
@@ -317,23 +349,13 @@ export class Browser implements TabHost {
       }
     })
     this.adblock.sync(this.state.settings)
-    void this.adblock.load()
     nativeTheme.themeSource = this.store.state.settings.theme
     this.ownBends = new Bends(this)
     this.agent = new Agent(this)
-    this.cliRunner = new CliRunner(userData, {
-      onLog: (run, line) => this.work.onCliLog(run, line),
-      onStatus: (run) => this.onCliStatus(run),
-      onCleanup: (run) => this.onCliCleanup(run)
-    })
+    this.cliRunner = new CliRunner(userData, baseRunnerHooks)
     this.apiRunner = new ApiRunner(
       userData,
-      {
-        onLog: (run, line) => this.work.onCliLog(run, line),
-        onStatus: (run) => this.onCliStatus(run),
-        onOutput: (run, output) => this.work.onApiOutput(run, output),
-        onCleanup: (run) => this.onCliCleanup(run)
-      },
+      { ...baseRunnerHooks, onOutput: (run, output) => this.work.onApiOutput(run, output) },
       { storage: credentialStorage() }
     )
     this.work.setApiRunner(this.apiRunner)
@@ -427,10 +449,26 @@ export class Browser implements TabHost {
     return this.store.activeSpace
   }
 
-  /** Call before start(), so pages load with last run's session cookies. Waits a second at most. */
+  /** Call before start(), so pages load with last run's session cookies. Waits a second at most for the active profile. */
   async restoreSessions(): Promise<void> {
-    const restored = this.profiles.restoreSessionCookies(this.state.profiles.map((profile) => profile.id))
-    await Promise.race([restored, sleep(1000)])
+    const activeId = this.space?.profileId
+    if (!activeId) return
+    const others = this.state.profiles.map((profile) => profile.id).filter((id) => id !== activeId)
+    await Promise.race([this.profiles.restoreSessionCookies([activeId]), sleep(1000, undefined, { ref: false })])
+    if (others.length) void this.profiles.restoreSessionCookies(others)
+  }
+
+  private loadAdblockIfEnabled(): void {
+    if (this.incognito || this.adblockLoaded || !this.state.settings.adblock) return
+    this.adblockLoaded = true
+    void this.adblock.load()
+  }
+
+  private refreshDefaultBrowser(force = false): void {
+    const now = Date.now()
+    if (!force && now - this.defaultBrowserCheckedAt < DEFAULT_BROWSER_TTL_MS) return
+    this.defaultBrowserCheckedAt = now
+    this.defaultBrowser = defaultBrowserState()
   }
 
   start(): void {
@@ -452,27 +490,33 @@ export class Browser implements TabHost {
     const lastFocused = saved[saved.length - 1]
     saved.forEach((view) => this.openWindow(view, view !== lastFocused))
     if (this.incognito) return
+    this.whatsNew.showStartupScreen()
     this.housekeepingTimer = setInterval(() => {
       this.tabs.autoArchive()
       this.tabs.unloadHiddenTabs()
       this.closeIdleLittles()
     }, HOUSEKEEPING_EVERY)
     this.housekeepingTimer.unref?.()
-    this.tabs.autoArchive()
-    this.liveFolders.start()
-    this.updater.sync()
-    this.whatsNew.showStartupScreen()
-    this.historySync?.start()
-    void this.agent?.sync()
-    if (this.clusterActivity) {
-      this.latestClusterActivity = this.clusterActivity.snapshot()
-      this.clusterActivity.start((snap) => {
+    this.scheduleBookmarkBackfill(this.space.profileId)
+    this.deferredStart = setImmediate(() => {
+      this.deferredStart = undefined
+      if (this.quitting) return
+      this.loadAdblockIfEnabled()
+      this.tabs.autoArchive()
+      this.liveFolders.start()
+      this.updater.sync()
+      this.historySync?.start()
+      void this.agent?.sync()
+      this.t3Bridge?.startWatching((catalog) => {
+        this.workPages.broadcastT3Catalog(catalog)
+        this.canvases.broadcastT3Catalog(catalog)
+      })
+      this.clusterActivity?.start((snap) => {
         this.latestClusterActivity = snap
         this.workPages.broadcastClusterActivity(snap)
         this.emitSoon()
       })
-    }
-    this.scheduleBookmarkBackfill(this.space.profileId)
+    })
   }
 
   private scheduleBookmarkBackfill(profileId: ID): void {
@@ -550,35 +594,43 @@ export class Browser implements TabHost {
       onInput
     )
     win.on('focus', () => {
+      window.focused = true
       this.use(window)
-      this.defaultBrowser = defaultBrowserState()
+      const kind = window.main.overlayMode.kind
+      this.refreshDefaultBrowser(kind === 'onboarding' || kind === 'settings')
       this.saveAsLastFocused(window)
-      // Takes back the pages it shares with other windows.
-      this.layout()
+      if (this.wins.length > 1) this.layout()
+      else this.emitSoon()
     })
     // The reveal hides when the pointer leaves it, but a pointer over another app sends this window no moves.
     win.on('blur', () =>
       this.inWin(window, () => {
+        window.focused = false
         for (const pane of window.layout.views) {
           const tab = !pane.elsewhere ? this.live.get(pane.id) : undefined
           if (tab && !tab.destroyed) abortSwipe(tab.wc)
         }
-        if (window.extensionPopupOpen) return
+        if (window.extensionPopupCount > 0) return
         this.hideReveals(window, {
           sidebar: window.sidebarReveal && !window.tabDrag && window.main.overlayMode.kind === 'sidebar' && !window.sidebarMenuOpen,
           top: window.topToolbarRevealed && !window.topToolbarMenuOpen && !TOP_TOOLBAR_PINNING_OVERLAYS.has(window.main.overlayMode.kind)
         })
+        this.emitSoon()
       })
     )
-    win.on('resize', () =>
-      this.inWin(window, () => {
-        this.closeTransientPopovers(window)
-        this.layout()
-        this.saveBounds(window)
-      })
-    )
+    win.on('resize', () => {
+      window.windowSize = window.main.size()
+      this.inWin(window, () => this.closeTransientPopovers(window))
+      if (!window.resizeLayoutTimer) {
+        window.resizeLayoutTimer = setTimeout(() => {
+          window.resizeLayoutTimer = undefined
+          if (window.open) this.inWin(window, () => this.layout())
+        }, RESIZE_LAYOUT_MS)
+      }
+      this.scheduleSaveBounds(window)
+    })
     win.on('move', () => {
-      if (!window.main.isDraggingWindow()) this.saveBounds(window)
+      if (!window.main.isDraggingWindow()) this.scheduleSaveBounds(window)
     })
     const stepHistory = (step: 'back' | 'forward') =>
       this.inWin(window, () => {
@@ -597,12 +649,19 @@ export class Browser implements TabHost {
     for (const eventName of ['maximize', 'unmaximize', 'enter-full-screen', 'leave-full-screen'] as const) {
       win.on(eventName as 'maximize', () =>
         this.inWin(window, () => {
-          if (eventName === 'leave-full-screen' && window.fullscreenTab) {
-            window.fullscreenTab = undefined
-            window.fullscreenWasWindowFullscreen = false
-            if (window.main.overlayMode.kind === 'notice') this.setOverlay({ kind: 'none' }, false)
-            this.syncPointerWatch(window)
+          if (eventName === 'enter-full-screen') window.fullscreen = true
+          if (eventName === 'leave-full-screen') {
+            window.fullscreen = false
+            if (window.fullscreenTab) {
+              window.fullscreenTab = undefined
+              window.fullscreenWasWindowFullscreen = false
+              if (window.main.overlayMode.kind === 'notice') this.setOverlay({ kind: 'none' }, false)
+              this.syncPointerWatch(window)
+            }
           }
+          clearTimeout(window.resizeLayoutTimer)
+          window.resizeLayoutTimer = undefined
+          window.windowSize = window.main.size()
           this.closeTransientPopovers(window)
           this.layout()
           this.emit()
@@ -618,12 +677,16 @@ export class Browser implements TabHost {
     )
     win.on('restore', () =>
       this.inWin(window, () => {
+        window.windowSize = window.main.size()
         this.layout()
         this.emit()
       })
     )
     // Detach the pages before the window goes, so they stay alive for the other windows.
     win.on('close', () => {
+      clearTimeout(window.resizeLayoutTimer)
+      window.resizeLayoutTimer = undefined
+      this.flushSaveBounds(window)
       window.main.show([])
       window.main.setTop(undefined)
     })
@@ -651,12 +714,6 @@ export class Browser implements TabHost {
     else this.layout()
     this.wireSystemContextMenu(window)
     this.syncPointerWatch(window)
-    if (!this.incognito && !this.quitting && this.wins.length === 1) {
-      this.t3Bridge?.startWatching((catalog) => {
-        this.workPages.broadcastT3Catalog(catalog)
-        this.canvases.broadcastT3Catalog(catalog)
-      })
-    }
     return window
   }
 
@@ -678,6 +735,9 @@ export class Browser implements TabHost {
     logInfo(`${this.incognito ? 'incognito ' : ''}window ${short(window.view.id)} closed, ${this.wins.length} left`)
     clearTimeout(window.sidebarRevealHide)
     clearTimeout(window.topToolbarRevealHide)
+    clearTimeout(window.resizeLayoutTimer)
+    clearTimeout(window.saveBoundsTimer)
+    window.resizeLayoutTimer = window.saveBoundsTimer = undefined
     if (this.colorPreview?.window === window) this.colorPreview = undefined
     window.peek?.destroy()
     window.peek = undefined
@@ -694,7 +754,10 @@ export class Browser implements TabHost {
     this.cliRunner?.stopAll()
     this.apiRunner?.stopAll()
     this.t3Bridge?.stopAll()
-    for (const tab of this.live.values()) tab.destroy()
+    for (const tab of this.live.values()) {
+      this.tabByWc.delete(tab.wc)
+      tab.destroy()
+    }
     this.live.clear()
     if (this.incognito) this.dispose()
   }
@@ -795,14 +858,15 @@ export class Browser implements TabHost {
     const window = this.wins.find((candidate) => candidate.main.win === win)
     if (!window) return
     window.extensionPopupCount = Math.max(0, window.extensionPopupCount + (open ? 1 : -1))
-    window.extensionPopupOpen = window.extensionPopupCount > 0
   }
 
   isMainWindow(win: BaseWindow): boolean {
     return this.wins.some((window) => window.main.win === win)
   }
 
-  private dispose(): void {
+  private teardownSubsystems(): void {
+    clearImmediate(this.deferredStart)
+    this.deferredStart = undefined
     clearInterval(this.housekeepingTimer)
     this.housekeepingTimer = undefined
     clearTimeout(this.emitTimer)
@@ -810,22 +874,44 @@ export class Browser implements TabHost {
     this.emitTimer = this.slowEmitTimer = undefined
     clearTimeout(this.bookmarkBackfillTimer)
     this.bookmarkBackfillTimer = undefined
-    Browser.all.delete(this)
-    for (const little of this.openLittles()) little.discard()
+    this.liveFolders.stop()
+    this.mirror.watch(new Set())
+    this.workCanvasCache.clear()
     this.workPages.destroyAll()
     this.workPool.closeAll()
     this.work.closeAll()
     this.ownBends?.dispose()
+  }
+
+  private dispose(): void {
+    Browser.all.delete(this)
+    for (const little of this.openLittles()) little.discard()
+    this.teardownSubsystems()
     for (const runtime of this.profiles.all()) void runtime.session.clearData()
     this.profiles.closeAll()
   }
 
   private saveBounds(window: WindowSession): void {
+    clearTimeout(window.saveBoundsTimer)
+    window.saveBoundsTimer = undefined
     const win = window.main.win
     if (win.isDestroyed() || win.isFullScreen()) return
     window.view.bounds = win.getNormalBounds()
     window.view.maximized = win.isMaximized()
     this.store.save()
+  }
+
+  private scheduleSaveBounds(window: WindowSession): void {
+    clearTimeout(window.saveBoundsTimer)
+    window.saveBoundsTimer = setTimeout(() => {
+      window.saveBoundsTimer = undefined
+      this.saveBounds(window)
+    }, SAVE_BOUNDS_DEBOUNCE_MS)
+  }
+
+  private flushSaveBounds(window: WindowSession): void {
+    if (!window.saveBoundsTimer) return
+    this.saveBounds(window)
   }
 
   private legacyBounds(): Pick<WindowView, 'bounds' | 'maximized'> {
@@ -839,7 +925,7 @@ export class Browser implements TabHost {
   }
 
   readonly sharePicker = new SharePicker((mode, page) => {
-    const tab = page && [...this.live.values()].find((live) => live.wc === page)
+    const tab = page && this.tabByWc.get(page)
     if (tab) this.use(this.winOf(tab))
     this.setOverlay(mode)
   })
@@ -899,21 +985,51 @@ export class Browser implements TabHost {
     return live
   }
 
-  private snapshotWith(window: WindowSession, live: AppState['live'], mode: OverlayMode = window.main.overlayMode): AppState {
-    const win = window.main.win
-    const open = !win.isDestroyed()
-    const baseState = this.withColorPreview(
+  private workCanvasesFor(profileId: ID, spaceId: ID): ReturnType<WorkService['listCanvases']> {
+    const key = `${profileId}:${spaceId}`
+    let list = this.workCanvasCache.get(key)
+    if (!list) this.workCanvasCache.set(key, (list = this.work.listCanvases(profileId, spaceId)))
+    return list
+  }
+
+  private baseStateOf(window: WindowSession) {
+    return this.withColorPreview(
       window,
       window === this.cur ? this.state : stateForView(this.state, window.view, this.hasWorkCanvasInSpace)
     )
+  }
+
+  private syncChromeTheme(window: WindowSession, baseState = this.baseStateOf(window)) {
+    const { resolved } = this.effectiveTheme(window, baseState)
+    let backdropChanged = false
+    if (window.appliedAppearance !== resolved.appearance || window.requestedBackdrop !== resolved.backdrop) {
+      window.appliedAppearance = resolved.appearance
+      window.requestedBackdrop = resolved.backdrop
+      window.main.setAppearance(resolved.appearance)
+      const applied = window.main.applyBackdrop(resolved.backdrop)
+      backdropChanged = applied !== window.appliedBackdrop
+      window.appliedBackdrop = applied
+    }
+    resolved.backdrop = window.appliedBackdrop
+    return { resolved, backdropChanged }
+  }
+
+  private snapshotWith(
+    window: WindowSession,
+    live: AppState['live'],
+    mode: OverlayMode = window.main.overlayMode,
+    baseState = this.baseStateOf(window),
+    resolvedChromeTheme?: ReturnType<typeof resolveSpaceChromeTheme>
+  ): AppState {
+    const win = window.main.win
+    const open = !win.isDestroyed()
     const activeSpace = baseState.spaces.find((s) => s.id === baseState.activeSpaceId) ?? this.space
     const compactActive = window === this.cur ? window.compactActive : isViewCompact(window.view, baseState.settings)
     const topAutoHidden = !window.fullscreenTab && isTopToolbarAutoHidden(baseState.settings, compactActive)
-    const { resolved: resolvedChromeTheme } = this.effectiveTheme(window, baseState)
-    window.main.setAppearance(resolvedChromeTheme.appearance)
-    const appliedBackdrop = window.main.applyBackdrop(resolvedChromeTheme.backdrop)
-    resolvedChromeTheme.backdrop = appliedBackdrop
-    window.appliedBackdrop = appliedBackdrop
+    if (!resolvedChromeTheme) {
+      resolvedChromeTheme = this.effectiveTheme(window, baseState).resolved
+      resolvedChromeTheme.backdrop = window.appliedBackdrop
+    }
     return {
       ...baseState,
       resolvedChromeTheme,
@@ -944,7 +1060,7 @@ export class Browser implements TabHost {
       agentClients: this.agent?.clients() ?? [],
       agentPaused: !!this.agent?.paused,
       agentBarVisible: !!(this.main ?? this).agent?.barState(),
-      workCanvases: this.work.listCanvases(activeSpace.profileId, activeSpace.id),
+      workCanvases: this.workCanvasesFor(activeSpace.profileId, activeSpace.id),
       runningWorkCanvasIds: this.incognito ? [] : (this.main ?? this).work.listRunningCanvasIds(),
       clusterActivity: this.incognito ? undefined : (this.main ?? this).latestClusterActivity,
       themePacks: this.incognito ? [] : (this.main ?? this).themePacks.listSummaries()
@@ -957,13 +1073,7 @@ export class Browser implements TabHost {
     return preview.spaceId ? preview.spaceId === state.activeSpaceId : preview.window === window
   }
 
-  private effectiveTheme(
-    window: WindowSession,
-    baseState = this.withColorPreview(
-      window,
-      window === this.cur ? this.state : stateForView(this.state, window.view, this.hasWorkCanvasInSpace)
-    )
-  ) {
+  private effectiveTheme(window: WindowSession, baseState = this.baseStateOf(window)) {
     const activeSpace = baseState.spaces.find((s) => s.id === baseState.activeSpaceId) ?? this.space
     const chromeStyle = baseState.settings.chromeStyle ?? 'charcoal'
     const effectiveDark =
@@ -1007,14 +1117,16 @@ export class Browser implements TabHost {
     const live = this.liveInfo()
     for (const window of this.wins) {
       if (!window.open) continue
-      const snap = this.snapshotWith(window, live)
+      const baseState = this.baseStateOf(window)
+      const { resolved } = this.syncChromeTheme(window, baseState)
+      const mode = window.main.overlayMode
+      const snap = this.snapshotWith(window, live, mode, baseState, resolved)
       window.main.ui.send(IPC.state, snap)
       this.workPages.broadcastStateForWindow((view) => window.main.isShown(view), snap)
       this.canvases.broadcastStateForWindow((view) => window.main.isShown(view), snap)
       const { content } = window.layout
       window.main.agentBar?.show((this.main ?? this).agent?.barState(), content)
-      const themeKey = `${snap.activeSpaceId}|${snap.settings.theme}|${snap.settings.chromeStyle ?? ''}|${JSON.stringify(snap.resolvedChromeTheme)}`
-      const mode = window.main.overlayMode
+      const themeKey = `${snap.activeSpaceId}|${snap.settings.theme}|${snap.settings.chromeStyle ?? ''}|${resolved.appearance}|${resolved.backdrop}|${resolved.fallbackColor}|${resolved.gradientCss}|${resolved.grainOpacity}|${resolved.glassOpacity}|${resolved.lightness}|${resolved.contrast}|${resolved.cssVars['--sg-c0']}|${resolved.cssVars['--sg-c2']}`
       if (mode.kind !== 'none') {
         window.lastOverlayThemeKey = themeKey
         window.main.sendToOverlay(IPC.state, this.withPanelData(window, snap, mode))
@@ -1108,13 +1220,13 @@ export class Browser implements TabHost {
     const tab = new LiveTab(this, item.id, profileId, runtime.session, item.url)
     tab.favicon = item.favicon
     this.live.set(item.id, tab)
+    this.tabByWc.set(tab.wc, tab)
     this.extensions.addTab(tab, this.window.win)
     return tab
   }
 
   itemIdFor(wc: WebContents): ID | undefined {
-    for (const [id, tab] of this.live) if (tab.wc === wc) return id
-    return undefined
+    return this.tabByWc.get(wc)?.itemId
   }
 
   hasItem(id: ID): boolean {
@@ -1165,6 +1277,7 @@ export class Browser implements TabHost {
     }
     const devtoolsView = this.devtools.viewOf(tab)
     this.live.delete(id)
+    this.tabByWc.delete(tab.wc)
     for (const window of this.wins) {
       if (window.open) {
         window.main.detach(tab.view)
@@ -1255,37 +1368,35 @@ export class Browser implements TabHost {
     return !!settings.topToolbar && !window.fullscreenTab && !isTopToolbarAutoHidden(settings, window.compactActive)
   }
 
-  private hideReveals(window: WindowSession, opts: { sidebar?: boolean; top?: boolean }): boolean {
-    let changed = false
-    if (opts.sidebar) {
-      clearTimeout(window.sidebarRevealHide)
-      window.sidebarRevealHide = undefined
-      if (window.sidebarReveal || window.sidebarPinned || window.sidebarMenuOpen) {
-        window.sidebarReveal = false
-        window.sidebarPinned = false
-        window.sidebarMenuOpen = false
-        changed = true
-      }
+  private resetReveal(window: WindowSession, edge: RevealEdge, clearTopMenu = true): boolean {
+    this.clearRevealTimer(window, edge)
+    if (edge === 'sidebar') {
+      const changed = window.sidebarReveal || window.sidebarPinned || window.sidebarMenuOpen
+      window.sidebarReveal = window.sidebarPinned = window.sidebarMenuOpen = false
+      return changed
     }
-    if (opts.top) {
-      clearTimeout(window.topToolbarRevealHide)
-      window.topToolbarRevealHide = undefined
-      if (window.topToolbarRevealed || window.topToolbarPinned || window.topToolbarMenuOpen) {
-        window.topToolbarRevealed = false
-        window.topToolbarPinned = false
-        window.topToolbarMenuOpen = false
-        changed = true
-      }
-    }
-    if (!changed) return false
+    const changed = window.topToolbarRevealed || window.topToolbarPinned || (clearTopMenu && window.topToolbarMenuOpen)
+    window.topToolbarRevealed = window.topToolbarPinned = false
+    if (clearTopMenu) window.topToolbarMenuOpen = false
+    return changed
+  }
+
+  private syncRevealOverlay(window: WindowSession): void {
     if (window.main.overlayMode.kind === 'sidebar') {
       const keep = window.sidebarReveal || window.topToolbarRevealed || !!window.tabDrag
       this.setOverlay(keep ? { kind: 'sidebar' } : { kind: 'none' }, false)
-    } else {
-      this.syncPointerWatch(window)
-      this.syncTrafficLights()
-      this.emitSoon()
+      return
     }
+    this.syncPointerWatch(window)
+    this.syncTrafficLights()
+    this.emitSoon()
+  }
+
+  private hideReveals(window: WindowSession, opts: { sidebar?: boolean; top?: boolean }): boolean {
+    const sidebarChanged = opts.sidebar ? this.resetReveal(window, 'sidebar') : false
+    const topChanged = opts.top ? this.resetReveal(window, 'top') : false
+    if (!sidebarChanged && !topChanged) return false
+    this.syncRevealOverlay(window)
     return true
   }
 
@@ -1375,12 +1486,46 @@ export class Browser implements TabHost {
     })
   }
 
+  private placeTabPane(
+    item: TabItem,
+    paneRect: Rectangle,
+    withBar: boolean,
+    slots: ViewSlot[],
+    views: AppState['layout']['views'],
+    devtools: NonNullable<AppState['layout']['devtools']>,
+    loadIfEmpty = false
+  ): Rectangle {
+    const tab = this.liveFor(item)
+    if (loadIfEmpty) tab.loadIfEmpty()
+    tab.view.setBorderRadius(8)
+    const devtoolsView = this.devtools.viewOf(tab)
+    const docked = devtoolsView && dockedDevtoolsLayout(paneRect, this.state.settings.devtoolsWidth)
+    const area = docked?.page ?? paneRect
+    if (withBar) {
+      const { x, y, width, height } = area
+      const bar = { x, y, width, height: PANE_BAR }
+      const rect = { x, y: y + PANE_BAR, width, height: Math.max(0, height - PANE_BAR) }
+      slots.push({ view: tab.view, rect })
+      views.push({ id: item.id, rect, bar })
+      tab.sampleBarColor()
+    } else {
+      slots.push({ view: tab.view, rect: area })
+      views.push({ id: item.id, rect: area })
+    }
+    if (devtoolsView && docked) {
+      slots.push({ view: devtoolsView, rect: docked.devtools })
+      devtools.push({ id: item.id, bar: docked.bar, rect: docked.devtools })
+    }
+    return area
+  }
+
   layout(): void {
     if (!this.incognito && this.space.profileId !== this.lastBackfillProfileId) {
       this.scheduleBookmarkBackfill(this.space.profileId)
     }
     const mainWindow = this.window
     if (!mainWindow || mainWindow.win.isDestroyed() || mainWindow.win.isMinimized()) return
+    this.cur.windowSize = mainWindow.size()
     const settings = this.state.settings
     if (this.cur.fullscreenTab?.destroyed) {
       this.cur.fullscreenTab = undefined
@@ -1399,11 +1544,7 @@ export class Browser implements TabHost {
       bookmarkBarDocked
     )
     this.syncTrafficLights()
-    const { resolved: resolvedChromeTheme } = this.effectiveTheme(this.cur)
-    mainWindow.setAppearance(resolvedChromeTheme.appearance)
-    const appliedBackdrop = mainWindow.applyBackdrop(resolvedChromeTheme.backdrop)
-    const backdropChanged = appliedBackdrop !== this.cur.appliedBackdrop
-    this.cur.appliedBackdrop = appliedBackdrop
+    const { backdropChanged } = this.syncChromeTheme(this.cur)
     const views: AppState['layout']['views'] = []
     let splitId: ID | undefined
     let pageArea: Rectangle | undefined
@@ -1442,26 +1583,9 @@ export class Browser implements TabHost {
           const panes = layoutPanes({ dir: 'row', children: [{ itemId: workMeta.id }, { itemId: pairedItem.id }], sizes: [ratio, 1 - ratio] }, content)
           const workRect = panes[0]?.rect ?? content
           const tabRect = panes[1]?.rect ?? content
-          const tab = this.liveFor(pairedItem)
-          tab.loadIfEmpty()
-          tab.view.setBorderRadius(8)
-          const devtoolsView = this.devtools.viewOf(tab)
-          const docked = devtoolsView && dockedDevtoolsLayout(tabRect, settings.devtoolsWidth)
-          const tabArea = docked?.page ?? tabRect
-          const { x, y, width, height } = tabArea
-          const bar = { x, y, width, height: PANE_BAR }
-          const rect = { x, y: y + PANE_BAR, width, height: Math.max(0, height - PANE_BAR) }
-          tab.sampleBarColor()
-          const slots: ViewSlot[] = [
-            { view: workView, rect: workRect },
-            { view: tab.view, rect }
-          ]
+          const slots: ViewSlot[] = [{ view: workView, rect: workRect }]
           views.push({ id: workMeta.id, rect: workRect })
-          views.push({ id: pairedItem.id, rect, bar })
-          if (devtoolsView && docked) {
-            slots.push({ view: devtoolsView, rect: docked.devtools })
-            devtools.push({ id: pairedItem.id, bar: docked.bar, rect: docked.devtools })
-          }
+          this.placeTabPane(pairedItem, tabRect, true, slots, views, devtools, true)
           this.show(slots)
         } else {
           this.show([{ view: workView, rect: content }])
@@ -1473,31 +1597,12 @@ export class Browser implements TabHost {
         const split = splitOf(space.splits, active)
         splitId = split?.id
         const panes = split ? layoutPanes(split.root, content) : [{ id: active, rect: content }]
-        const slots = []
+        const slots: ViewSlot[] = []
         for (const pane of panes) {
           const item = findItem(this.state, pane.id)?.item
           if (!item) continue
-          const tab = this.liveFor(item)
-          tab.view.setBorderRadius(8)
-          const devtoolsView = this.devtools.viewOf(tab)
-          const docked = devtoolsView && dockedDevtoolsLayout(pane.rect, settings.devtoolsWidth)
-          const area = docked?.page ?? pane.rect
-          if (split) {
-            const { x, y, width, height } = area
-            const bar = { x, y, width, height: PANE_BAR }
-            const rect = { x, y: y + PANE_BAR, width, height: Math.max(0, height - PANE_BAR) }
-            slots.push({ view: tab.view, rect })
-            views.push({ id: pane.id, rect, bar })
-            tab.sampleBarColor()
-          } else {
-            pageArea = area
-            slots.push({ view: tab.view, rect: area })
-            views.push({ id: pane.id, rect: area })
-          }
-          if (devtoolsView && docked) {
-            slots.push({ view: devtoolsView, rect: docked.devtools })
-            devtools.push({ id: pane.id, bar: docked.bar, rect: docked.devtools })
-          }
+          const area = this.placeTabPane(item, pane.rect, !!split, slots, views, devtools)
+          if (!split) pageArea = area
         }
         this.show(slots)
       }
@@ -1547,26 +1652,9 @@ export class Browser implements TabHost {
       case 'reorderSpace':
         this.spaces.reorderSpace(action.id, action.toIndex)
         return
-      case 'bookmarkRefreshFavicons': {
-        if (typeof action.profileId === 'string') {
-          void this.bookmarks.backfillFavicons(action.profileId, true)
-        }
+      case 'createCanvas':
+        this.newCanvas(action.name, action.initialPrompt)
         return
-      }
-      case 'createCanvas': {
-        if (this.incognito) {
-          if (this.window.overlayMode.kind !== 'none') this.setOverlay({ kind: 'none' }, false)
-          this.toast('Canvases aren’t available in incognito windows')
-          return
-        }
-        if (this.window.overlayMode.kind !== 'none') this.setOverlay({ kind: 'none' }, false)
-        const canvas = this.canvases.create(action.name, action.initialPrompt)
-        this.activate(canvas.id)
-        if (this.state.settings.sidebarVisible && !action.name?.trim()) {
-          this.window.ui.send(IPC.edit, { kind: 'renameCanvas', id: canvas.id })
-        }
-        return
-      }
       case 'workCreate': {
         if (this.window.overlayMode.kind === 'canvas-create') this.setOverlay({ kind: 'none' }, false)
         const meta = this.workPages.create(action.title, action.spaceId)
@@ -1585,6 +1673,10 @@ export class Browser implements TabHost {
         this.scheduleBookmarkBackfill(this.space.profileId)
         return
       }
+      case 'settings':
+        await dispatch(this, action)
+        this.loadAdblockIfEnabled()
+        return
       default:
         return dispatch(this, action)
     }
@@ -1692,42 +1784,24 @@ export class Browser implements TabHost {
     if (mode.kind !== 'peek') this.dropPeek()
     this.bends.screenLeft(this, current, mode)
     if (current.kind === 'find' && mode.kind !== 'find') this.activeTab()?.wc.stopFindInPage('keepSelection')
-    if (mode.kind !== 'sidebar') {
-      this.cur.sidebarReveal = false
-      this.cur.sidebarPinned = false
-      this.cur.sidebarMenuOpen = false
-      clearTimeout(this.cur.sidebarRevealHide)
-      this.cur.sidebarRevealHide = undefined
-    }
-    if (mode.kind !== 'sidebar' && !TOP_TOOLBAR_PINNING_OVERLAYS.has(mode.kind)) {
-      this.cur.topToolbarRevealed = false
-      this.cur.topToolbarPinned = false
-      clearTimeout(this.cur.topToolbarRevealHide)
-      this.cur.topToolbarRevealHide = undefined
-    }
-    if (TOP_TOOLBAR_PINNING_OVERLAYS.has(mode.kind) && this.cur.topToolbarRevealed) {
-      clearTimeout(this.cur.topToolbarRevealHide)
-      this.cur.topToolbarRevealHide = undefined
-    }
+    if (mode.kind !== 'sidebar') this.resetReveal(this.cur, 'sidebar')
+    if (mode.kind !== 'sidebar' && !TOP_TOOLBAR_PINNING_OVERLAYS.has(mode.kind)) this.resetReveal(this.cur, 'top', false)
+    if (TOP_TOOLBAR_PINNING_OVERLAYS.has(mode.kind) && this.cur.topToolbarRevealed) this.clearRevealTimer(this.cur, 'top')
     if (mode.kind !== 'sidebar' && mode.kind !== 'split-drop') this.cur.tabDrag = undefined
     if (mode.kind !== 'switcher') this.cur.switcher = undefined
     let backdropChanged = false
     if (mode.kind !== current.kind && this.colorPreview?.window === this.cur) {
       this.colorPreview = undefined
-      const { resolved } = this.effectiveTheme(this.cur)
-      this.window.setAppearance(resolved.appearance)
-      const appliedBackdrop = this.window.applyBackdrop(resolved.backdrop)
-      backdropChanged = appliedBackdrop !== this.cur.appliedBackdrop
-      this.cur.appliedBackdrop = appliedBackdrop
+      backdropChanged = this.syncChromeTheme(this.cur).backdropChanged
     }
     mode = this.placed(mode)
-    if (mode.kind !== 'none') {
+    if (mode.kind !== 'none' && !backdropChanged) {
       this.window.sendToOverlay(IPC.state, this.snapshot(this.cur, mode))
     }
     this.window.setOverlay(mode, overlayRect(mode, this.frame(mode), !!this.cur.tabDrag))
     this.syncPointerWatch(this.cur)
-    if (returningFromPinning && !this.isTopToolbarPinned(this.cur) && !this.isPointerInTopReach(this.cur)) {
-      this.scheduleTopToolbarHide(this.cur)
+    if (returningFromPinning && !this.isRevealHeld(this.cur, 'top') && !this.isPointerInReach(this.cur, 'top')) {
+      this.scheduleRevealHide(this.cur, 'top')
     }
     this.syncTrafficLights()
     if ((mode.kind === 'none' || returningFromPinning || closingToTour) && refocus) this.focusWhatIsShown()
@@ -1739,20 +1813,27 @@ export class Browser implements TabHost {
 
   syncPrompts(): void {
     const queue = this.profiles.permissionQueue
-    const canPrompt = this.pagesThatCanPrompt()
-    for (const wcId of queue.waitingPages()) {
+    const waiting = queue.waitingPages()
+    const littles = this.openLittles()
+    if (waiting.length === 0) {
+      for (const little of littles) little.syncPrompt(queue)
+      for (const window of this.wins) if (window.open && window.main.prompt?.visible) this.inWin(window, () => this.syncPrompt())
+      return
+    }
+    const canPrompt = this.pagesThatCanPrompt(littles)
+    for (const wcId of waiting) {
       if (canPrompt.has(wcId)) continue
       const request = queue.next([wcId])
       if (request) queue.answer(request.id, 'dismiss')
     }
-    for (const little of this.openLittles()) little.syncPrompt(queue)
+    for (const little of littles) little.syncPrompt(queue)
     for (const window of this.wins) if (window.open) this.inWin(window, () => this.syncPrompt())
   }
 
-  private pagesThatCanPrompt(): Set<number> {
+  private pagesThatCanPrompt(littles = this.openLittles()): Set<number> {
     const pages = new Set<number>([...this.live.values()].filter((tab) => !tab.destroyed).map((tab) => tab.wc.id))
     for (const window of this.wins) if (window.peek && !window.peek.tab.destroyed) pages.add(window.peek.tab.wc.id)
-    for (const little of this.openLittles()) if (little.pageId !== undefined) pages.add(little.pageId)
+    for (const little of littles) if (little.pageId !== undefined) pages.add(little.pageId)
     return pages
   }
 
@@ -1786,161 +1867,118 @@ export class Browser implements TabHost {
     return !window.fullscreenTab && isSidebarAutoHidden(this.state.settings, window.compactActive)
   }
 
-  private scheduleSidebarHide(window: WindowSession): void {
-    window.sidebarRevealHide ??= setTimeout(() => {
-      this.inWin(window, () => {
-        if (window.sidebarPinned || window.sidebarMenuOpen) return
-        this.setSidebarReveal(false)
-      })
-    }, SIDEBAR_REVEAL_HIDE_DELAY_MS)
-  }
-
-  private isPointerInSidebarReach(window: WindowSession): boolean {
-    if (!window.open) return false
-    try {
-      const cursor = screen.getCursorScreenPoint()
-      const bounds = window.main.win.getContentBounds()
-      const px = cursor.x - bounds.x
-      const py = cursor.y - bounds.y
-      if (px < 0 || px >= bounds.width || py < 0 || py >= bounds.height) return false
-      const settings = this.state.settings
-      const reach = settings.sidebarWidth + PAD + SIDEBAR_REVEAL_GRACE_PX
-      return settings.sidebarRight ? px >= bounds.width - reach : px <= reach
-    } catch {
-      return false
-    }
-  }
-
-  setSidebarReveal(show: boolean): void {
-    const window = this.cur
-    if (show) {
-      if (!this.isSidebarAutoHidden(window) || this.panelInFront()) return
-      const kind = window.main.overlayMode.kind
-      if (kind !== 'none' && kind !== 'sidebar' && kind !== 'notice' && kind !== 'tour') return
-      clearTimeout(window.sidebarRevealHide)
-      window.sidebarRevealHide = undefined
-      if (window.sidebarReveal) return
-      window.sidebarReveal = true
-      this.setOverlay({ kind: 'sidebar' }, false)
-      return
-    }
-    clearTimeout(window.sidebarRevealHide)
-    window.sidebarRevealHide = undefined
-    window.sidebarPinned = false
-    window.sidebarMenuOpen = false
-    if (!window.sidebarReveal) return
-    window.sidebarReveal = false
-    if (window.main.overlayMode.kind === 'sidebar') {
-      this.setOverlay(window.topToolbarRevealed ? { kind: 'sidebar' } : { kind: 'none' }, false)
-    } else {
-      this.syncPointerWatch(window)
-      this.syncTrafficLights()
-      this.emitSoon()
-    }
-  }
-
-  private isPointerInTopReach(window: WindowSession): boolean {
-    if (!window.open) return false
-    try {
-      const cursor = screen.getCursorScreenPoint()
-      const bounds = window.main.win.getContentBounds()
-      const px = cursor.x - bounds.x
-      const py = cursor.y - bounds.y
-      if (px < 0 || px >= bounds.width || py < 0 || py >= bounds.height) return false
-      const topReach = TOP_TOOLBAR_HEIGHT + (this.state.settings.bookmarkBar ? BOOKMARK_BAR_HEIGHT : 0) + TOP_TOOLBAR_REVEAL_GRACE_PX
-      return py <= topReach
-    } catch {
-      return false
-    }
-  }
-
-  private setSidebarHold(field: 'sidebarPinned' | 'sidebarMenuOpen', active: boolean): void {
-    const window = this.cur
-    window[field] = active
-    if (active) {
-      clearTimeout(window.sidebarRevealHide)
-      window.sidebarRevealHide = undefined
-      this.syncPointerWatch(window)
-      return
-    }
-    if (window.sidebarReveal && !window.sidebarPinned && !window.sidebarMenuOpen && !window.tabDrag && window.main.overlayMode.kind === 'sidebar') {
-      if (!window.open || !window.main.win.isFocused()) {
-        this.setSidebarReveal(false)
-        return
-      }
-      if (!this.isPointerInSidebarReach(window)) this.scheduleSidebarHide(window)
-    }
-    this.syncPointerWatch(window)
-  }
-
-  setSidebarPinned(pinned: boolean): void {
-    this.setSidebarHold('sidebarPinned', pinned)
-  }
-
-  setSidebarMenuOpen(open: boolean): void {
-    this.setSidebarHold('sidebarMenuOpen', open)
-  }
-
   private isTopAutoHidden(window: WindowSession = this.cur): boolean {
     return !window.fullscreenTab && isTopToolbarAutoHidden(this.state.settings, window.compactActive)
   }
 
-  private isTopToolbarPinned(window: WindowSession = this.cur): boolean {
-    return window.topToolbarPinned || window.topToolbarMenuOpen || TOP_TOOLBAR_PINNING_OVERLAYS.has(window.main.overlayMode.kind)
+  private clearRevealTimer(window: WindowSession, edge: RevealEdge): void {
+    const key = edge === 'sidebar' ? 'sidebarRevealHide' : 'topToolbarRevealHide'
+    clearTimeout(window[key])
+    window[key] = undefined
   }
 
-  private scheduleTopToolbarHide(window: WindowSession): void {
-    window.topToolbarRevealHide ??= setTimeout(() => {
+  private isRevealHeld(window: WindowSession, edge: RevealEdge): boolean {
+    return edge === 'sidebar'
+      ? window.sidebarPinned || window.sidebarMenuOpen
+      : window.topToolbarPinned || window.topToolbarMenuOpen || TOP_TOOLBAR_PINNING_OVERLAYS.has(window.main.overlayMode.kind)
+  }
+
+  private cursorInWindow(window: WindowSession): { x: number; y: number; width: number; height: number } | undefined {
+    if (!window.open) return undefined
+    try {
+      const cursor = screen.getCursorScreenPoint()
+      const bounds = window.main.win.getContentBounds()
+      const x = cursor.x - bounds.x
+      const y = cursor.y - bounds.y
+      if (x < 0 || x >= bounds.width || y < 0 || y >= bounds.height) return undefined
+      return { x, y, width: bounds.width, height: bounds.height }
+    } catch {
+      return undefined
+    }
+  }
+
+  private isPointerInReach(window: WindowSession, edge: RevealEdge): boolean {
+    const p = this.cursorInWindow(window)
+    if (!p) return false
+    const settings = this.state.settings
+    if (edge === 'sidebar') {
+      const reach = settings.sidebarWidth + PAD + SIDEBAR_REVEAL_GRACE_PX
+      return settings.sidebarRight ? p.x >= p.width - reach : p.x <= reach
+    }
+    return p.y <= TOP_TOOLBAR_HEIGHT + (settings.bookmarkBar ? BOOKMARK_BAR_HEIGHT : 0) + TOP_TOOLBAR_REVEAL_GRACE_PX
+  }
+
+  private scheduleRevealHide(window: WindowSession, edge: RevealEdge): void {
+    const key = edge === 'sidebar' ? 'sidebarRevealHide' : 'topToolbarRevealHide'
+    window[key] ??= setTimeout(() => {
       this.inWin(window, () => {
-        if (!this.isTopToolbarPinned(window)) this.setTopToolbarRevealed(false)
+        if (!this.isRevealHeld(window, edge)) this.setReveal(edge, false)
       })
-    }, TOP_TOOLBAR_REVEAL_HIDE_DELAY_MS)
+    }, REVEAL_HIDE_DELAY_MS)
   }
 
-  setTopToolbarRevealed(show: boolean): void {
+  private setReveal(edge: RevealEdge, show: boolean): void {
     const window = this.cur
+    const flag = edge === 'sidebar' ? 'sidebarReveal' : 'topToolbarRevealed'
     if (show) {
-      if (!this.isTopAutoHidden(window) || this.panelInFront()) return
-      const kind = window.main.overlayMode.kind
-      if (kind !== 'none' && kind !== 'sidebar' && kind !== 'notice' && kind !== 'tour') return
-      clearTimeout(window.topToolbarRevealHide)
-      window.topToolbarRevealHide = undefined
-      if (window.topToolbarRevealed) return
-      window.topToolbarRevealed = true
+      const autoHidden = edge === 'sidebar' ? this.isSidebarAutoHidden(window) : this.isTopAutoHidden(window)
+      if (!autoHidden || this.panelInFront() || this.inWinPanel(window)) return
+      this.clearRevealTimer(window, edge)
+      if (window[flag]) return
+      window[flag] = true
       this.setOverlay({ kind: 'sidebar' }, false)
       return
     }
-    clearTimeout(window.topToolbarRevealHide)
-    window.topToolbarRevealHide = undefined
-    window.topToolbarPinned = false
-    if (!window.topToolbarRevealed) return
-    window.topToolbarRevealed = false
-    if (window.main.overlayMode.kind === 'sidebar') {
-      this.setOverlay(window.sidebarReveal ? { kind: 'sidebar' } : { kind: 'none' }, false)
-    } else {
-      this.syncPointerWatch(window)
-      this.syncTrafficLights()
-      this.emitSoon()
-    }
+    const wasRevealed = window[flag]
+    this.resetReveal(window, edge, edge === 'sidebar')
+    if (!wasRevealed) return
+    this.syncRevealOverlay(window)
   }
 
-  setTopToolbarHold(field: 'topToolbarPinned' | 'topToolbarMenuOpen', active: boolean): void {
+  private setRevealHold(
+    edge: RevealEdge,
+    field: 'sidebarPinned' | 'sidebarMenuOpen' | 'topToolbarPinned' | 'topToolbarMenuOpen',
+    active: boolean
+  ): void {
     const window = this.cur
     window[field] = active
     if (active) {
-      clearTimeout(window.topToolbarRevealHide)
-      window.topToolbarRevealHide = undefined
+      this.clearRevealTimer(window, edge)
       this.syncPointerWatch(window)
       return
     }
-    if (window.topToolbarRevealed && !this.isTopToolbarPinned(window)) {
+    const revealed =
+      edge === 'sidebar'
+        ? window.sidebarReveal && !window.tabDrag && window.main.overlayMode.kind === 'sidebar'
+        : window.topToolbarRevealed
+    if (revealed && !this.isRevealHeld(window, edge)) {
       if (!window.open || !window.main.win.isFocused()) {
-        this.setTopToolbarRevealed(false)
+        this.setReveal(edge, false)
         return
       }
-      if (!this.isPointerInTopReach(window)) this.scheduleTopToolbarHide(window)
+      if (!this.isPointerInReach(window, edge)) this.scheduleRevealHide(window, edge)
     }
     this.syncPointerWatch(window)
+  }
+
+  setSidebarReveal(show: boolean): void {
+    this.setReveal('sidebar', show)
+  }
+
+  setSidebarPinned(pinned: boolean): void {
+    this.setRevealHold('sidebar', 'sidebarPinned', pinned)
+  }
+
+  setSidebarMenuOpen(open: boolean): void {
+    this.setRevealHold('sidebar', 'sidebarMenuOpen', open)
+  }
+
+  setTopToolbarRevealed(show: boolean): void {
+    this.setReveal('top', show)
+  }
+
+  setTopToolbarHold(field: 'topToolbarPinned' | 'topToolbarMenuOpen', active: boolean): void {
+    this.setRevealHold('top', field, active)
   }
 
   syncCompactModeAcrossWindows(): void {
@@ -1952,19 +1990,8 @@ export class Browser implements TabHost {
       if (window === this.cur) applyCompactPolicy(this.state.settings, window.compactActive)
       window.view.sidebarVisible = sidebarVisible
       setViewCompact(window.view, window.compactActive)
-      if (!this.isTopAutoHidden(window)) {
-        clearTimeout(window.topToolbarRevealHide)
-        window.topToolbarRevealHide = undefined
-        window.topToolbarPinned = false
-        window.topToolbarRevealed = false
-      }
-      if (sidebarVisible) {
-        clearTimeout(window.sidebarRevealHide)
-        window.sidebarRevealHide = undefined
-        window.sidebarPinned = false
-        window.sidebarMenuOpen = false
-        window.sidebarReveal = false
-      }
+      if (!this.isTopAutoHidden(window)) this.resetReveal(window, 'top', false)
+      if (sidebarVisible) this.resetReveal(window, 'sidebar')
       if (window.main.overlayMode.kind === 'sidebar' && !window.sidebarReveal && !window.topToolbarRevealed) {
         this.inWin(window, () => this.setOverlay({ kind: 'none' }, false))
       }
@@ -1977,70 +2004,59 @@ export class Browser implements TabHost {
   }
 
   syncPointerWatch(window: WindowSession = this.cur): void {
-    const sidebarAutoHidden = this.isSidebarAutoHidden(window)
-    const canTriggerSidebar = (kind: OverlayMode['kind']): boolean =>
-      kind === 'none' || kind === 'notice' || kind === 'tour' || (kind === 'sidebar' && !window.sidebarReveal)
     const watchSidebarReveal = window.sidebarReveal && !window.tabDrag && window.main.overlayMode.kind === 'sidebar'
-    const watchSidebarTrigger = sidebarAutoHidden && !window.sidebarReveal && !window.tabDrag && canTriggerSidebar(window.main.overlayMode.kind)
+    const watchSidebarTrigger =
+      this.isSidebarAutoHidden(window) && !window.sidebarReveal && !window.tabDrag && !this.inWinPanel(window)
     const watchTop = this.isTopAutoHidden(window)
-    if (!watchSidebarReveal) {
-      clearTimeout(window.sidebarRevealHide)
-      window.sidebarRevealHide = undefined
+    if (!watchSidebarReveal) this.clearRevealTimer(window, 'sidebar')
+    if (!watchTop) this.clearRevealTimer(window, 'top')
+    const needsWatch = watchSidebarReveal || watchSidebarTrigger || watchTop
+    if (needsWatch === window.pointerWatching) return
+    window.pointerWatching = needsWatch
+    if (!needsWatch) return window.main.watchPointer(undefined)
+    window.pointerHandler ??= (pointer) => this.onWindowPointer(window, pointer)
+    window.main.watchPointer(window.pointerHandler)
+  }
+
+  private onWindowPointer(window: WindowSession, pointer: Point): void {
+    const settings = this.state.settings
+    const size = window.windowSize
+    const inWindow = pointer.x >= 0 && pointer.x < size.width && pointer.y >= 0 && pointer.y < size.height
+    const panelOpen = this.inWinPanel(window)
+    if (this.isSidebarAutoHidden(window) && !window.sidebarReveal && !window.tabDrag && !panelOpen) {
+      const content = window.layout.content
+      const inVerticalBounds = pointer.y >= content.y && pointer.y < content.y + content.height
+      const inEdgeStrip = settings.sidebarRight
+        ? pointer.x >= size.width - SIDEBAR_REVEAL_TRIGGER_PX
+        : pointer.x <= SIDEBAR_REVEAL_TRIGGER_PX
+      if (window.focused && inWindow && inVerticalBounds && inEdgeStrip) {
+        this.inWin(window, () => this.setReveal('sidebar', true))
+      }
     }
-    if (!watchTop) {
-      clearTimeout(window.topToolbarRevealHide)
-      window.topToolbarRevealHide = undefined
+    if (window.sidebarReveal && !window.tabDrag && window.main.overlayMode.kind === 'sidebar') {
+      const reach = settings.sidebarWidth + PAD + SIDEBAR_REVEAL_GRACE_PX
+      if (
+        this.isRevealHeld(window, 'sidebar') ||
+        (inWindow && (settings.sidebarRight ? pointer.x >= size.width - reach : pointer.x <= reach))
+      ) {
+        this.clearRevealTimer(window, 'sidebar')
+      } else {
+        this.scheduleRevealHide(window, 'sidebar')
+      }
     }
-    if (!watchSidebarReveal && !watchSidebarTrigger && !watchTop) return window.main.watchPointer(undefined)
-    window.main.watchPointer((pointer) => {
-      const settings = this.state.settings
-      const size = window.main.size()
-      const inWindow = pointer.x >= 0 && pointer.x < size.width && pointer.y >= 0 && pointer.y < size.height
-      if (watchSidebarTrigger) {
-        const content = window.layout.content
-        const inVerticalBounds = pointer.y >= content.y && pointer.y < content.y + content.height
-        const inEdgeStrip = settings.sidebarRight
-          ? pointer.x >= size.width - SIDEBAR_REVEAL_TRIGGER_PX
-          : pointer.x <= SIDEBAR_REVEAL_TRIGGER_PX
-        if (
-          !window.sidebarReveal &&
-          canTriggerSidebar(window.main.overlayMode.kind) &&
-          window.main.win.isFocused() &&
-          inWindow &&
-          inVerticalBounds &&
-          inEdgeStrip
-        ) {
-          this.inWin(window, () => this.setSidebarReveal(true))
+    if (this.isTopAutoHidden(window)) {
+      const inWinCaptionArea = process.platform !== 'darwin' && !window.fullscreen && pointer.x >= size.width - 140
+      const topReach = TOP_TOOLBAR_HEIGHT + (settings.bookmarkBar ? BOOKMARK_BAR_HEIGHT : 0) + TOP_TOOLBAR_REVEAL_GRACE_PX
+      if (!window.topToolbarRevealed) {
+        if (window.focused && inWindow && pointer.y <= TOP_TOOLBAR_REVEAL_TRIGGER_PX && !inWinCaptionArea && !panelOpen) {
+          this.inWin(window, () => this.setReveal('top', true))
         }
+      } else if ((inWindow && pointer.y <= topReach) || this.isRevealHeld(window, 'top')) {
+        this.clearRevealTimer(window, 'top')
+      } else {
+        this.scheduleRevealHide(window, 'top')
       }
-      if (watchSidebarReveal) {
-        const reach = settings.sidebarWidth + PAD + SIDEBAR_REVEAL_GRACE_PX
-        if (
-          window.sidebarPinned ||
-          window.sidebarMenuOpen ||
-          (inWindow && (settings.sidebarRight ? pointer.x >= size.width - reach : pointer.x <= reach))
-        ) {
-          clearTimeout(window.sidebarRevealHide)
-          window.sidebarRevealHide = undefined
-        } else {
-          this.scheduleSidebarHide(window)
-        }
-      }
-      if (watchTop) {
-        const inWinCaptionArea = process.platform !== 'darwin' && !window.main.win.isFullScreen() && pointer.x >= size.width - 140
-        const topReach = (TOP_TOOLBAR_HEIGHT + (this.state.settings.bookmarkBar ? BOOKMARK_BAR_HEIGHT : 0)) + TOP_TOOLBAR_REVEAL_GRACE_PX
-        if (!window.topToolbarRevealed) {
-          if (window.main.win.isFocused() && inWindow && pointer.y <= TOP_TOOLBAR_REVEAL_TRIGGER_PX && !inWinCaptionArea && !this.inWinPanel(window)) {
-            this.inWin(window, () => this.setTopToolbarRevealed(true))
-          }
-        } else if ((inWindow && pointer.y <= topReach) || this.isTopToolbarPinned(window)) {
-          clearTimeout(window.topToolbarRevealHide)
-          window.topToolbarRevealHide = undefined
-        } else {
-          this.scheduleTopToolbarHide(window)
-        }
-      }
-    })
+    }
   }
 
   private inWinPanel(window: WindowSession): boolean {
@@ -2049,8 +2065,9 @@ export class Browser implements TabHost {
   }
 
   private swipeTarget(page: WebContents): SwipeTarget | undefined {
-    const tab = [...this.live.values()].find((live) => live.wc === page && !live.destroyed)
-    const window = tab && this.wins.find((candidate) => candidate.open && candidate.main.isShown(tab.view))
+    const candidate = this.tabByWc.get(page)
+    const tab = candidate && !candidate.destroyed ? candidate : undefined
+    const window = tab && this.wins.find((open) => open.open && open.main.isShown(tab.view))
     if (!tab || !window) return undefined
     return { tab, window, relayout: () => this.inWin(window, () => this.layout()) }
   }
@@ -2107,6 +2124,7 @@ export class Browser implements TabHost {
     }
     const released = peek.release()
     const id = this.tabs.takeInAsTodayTab(released, targetSpace)
+    this.tabByWc.set(released.wc, released)
     if (split) this.splits.splitWith(id)
     else this.activate(id)
     return this.live.get(id) ?? (released.destroyed ? undefined : released)
@@ -2240,6 +2258,7 @@ export class Browser implements TabHost {
     if (found?.loc.kind === 'today') this.tabs.close(tab.itemId)
     else {
       this.live.delete(tab.itemId)
+      this.tabByWc.delete(tab.wc)
       this.layout()
       this.emitSoon()
     }
@@ -2274,15 +2293,14 @@ export class Browser implements TabHost {
     }
   }
 
-  newCanvas(): void {
-    if (this.incognito) {
-      if (this.window.overlayMode.kind !== 'none') this.setOverlay({ kind: 'none' }, false)
-      this.toast('Canvases aren’t available in incognito windows')
-      return
-    }
-    const canvas = this.canvases.create(this.space)
+  newCanvas(name?: string, initialPrompt?: string): void {
+    if (this.window.overlayMode.kind !== 'none') this.setOverlay({ kind: 'none' }, false)
+    if (this.incognito) return this.toast('Canvases aren’t available in incognito windows')
+    const canvas = this.canvases.create(this.space, name, initialPrompt)
     this.activate(canvas.id)
-    if (this.state.settings.sidebarVisible) this.window.ui.send(IPC.edit, { kind: 'renameCanvas', id: canvas.id })
+    if (this.state.settings.sidebarVisible && !name?.trim()) {
+      this.window.ui.send(IPC.edit, { kind: 'renameCanvas', id: canvas.id })
+    }
   }
 
   startCapture(): void {
@@ -2350,6 +2368,7 @@ export class Browser implements TabHost {
       tab = new LiveTab(this, item.id, opener.profileId, opener.session, url)
     }
     this.live.set(item.id, tab)
+    this.tabByWc.set(tab.wc, tab)
     this.extensions.addTab(tab, this.window.win)
     const targetWindow = this.cur
     if (disposition === 'background-tab') this.changed()
@@ -2394,7 +2413,9 @@ export class Browser implements TabHost {
   adoptTab(tab: LiveTab, space: Space): void {
     this.extensions.moveTab(tab, this.window.win)
     tab.host = this
-    this.activate(this.tabs.takeInAsTodayTab(tab, space))
+    const id = this.tabs.takeInAsTodayTab(tab, space)
+    this.tabByWc.set(tab.wc, tab)
+    this.activate(id)
     this.focusWindow()
   }
 
@@ -2473,16 +2494,10 @@ export class Browser implements TabHost {
     if (!becomeDefaultBrowser() && !app.isPackaged) this.toast('Install YARC first, then pick it in Default apps')
   }
 
-  private onCliStatus(run: CliRunInfo): void {
+  private onCliEvent(kind: 'status' | 'cleanup', run: CliRunInfo): void {
     if (this.quitting) return
-    this.work.onCliStatus(run)
-    this.refreshClusterActivity()
-    this.emitSoon()
-  }
-
-  private onCliCleanup(run: CliRunInfo): void {
-    if (this.quitting) return
-    this.work.onCliCleanup(run)
+    if (kind === 'status') this.work.onCliStatus(run)
+    else this.work.onCliCleanup(run)
     this.refreshClusterActivity()
     this.emitSoon()
   }
@@ -2498,13 +2513,11 @@ export class Browser implements TabHost {
 
   shutdown(): void {
     this.quitting = true
-    clearInterval(this.housekeepingTimer)
-    this.housekeepingTimer = undefined
-    clearTimeout(this.emitTimer)
-    clearTimeout(this.slowEmitTimer)
-    this.emitTimer = this.slowEmitTimer = undefined
-    clearTimeout(this.bookmarkBackfillTimer)
-    this.bookmarkBackfillTimer = undefined
+    for (const window of this.wins) {
+      clearTimeout(window.resizeLayoutTimer)
+      window.resizeLayoutTimer = undefined
+      this.flushSaveBounds(window)
+    }
     this.clusterActivity?.stop()
     this.cliRunner?.stopAll({ sync: true })
     this.apiRunner?.stopAll()
@@ -2512,11 +2525,8 @@ export class Browser implements TabHost {
     this.t3Bridge?.stopAll({ sync: true })
     this.historySync?.shutdown()
     this.agent?.shutdown()
-    this.workPages.destroyAll()
-    this.workPool.closeAll()
-    this.work.closeAll()
     this.ownBends?.flush()
-    this.ownBends?.dispose()
+    this.teardownSubsystems()
     this.store.flush()
     this.profiles.closeAll()
   }

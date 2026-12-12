@@ -1,8 +1,7 @@
 // The AI apps spotlight: one loop of an AI app looking for something, the user pausing it, pointing and telling it, and it finding it.
 import type { CSSProperties, ReactNode } from 'react'
-import { arc } from '../api'
-import { Icon, type IconName } from '../icons'
-import { MiniWindow } from './spotlight-pictures'
+import { Icon } from '../icons'
+import { MiniWindow, type FactSpec } from './spotlight-pictures'
 
 const at = (seconds: number): CSSProperties => ({ '--at': seconds }) as CSSProperties
 
@@ -120,66 +119,30 @@ export function AiApps() {
   )
 }
 
-const CONNECT = ['Open Settings, choose AI Apps', 'Turn on Let AI apps use YARC', 'Set a space to Read or Act', 'Paste the command in a terminal']
-const READABLE: { icon: IconName; name: string }[] = [
-  { icon: 'text', name: 'Read: pages, tabs, history' },
-  { icon: 'pointer', name: 'Act: open, click, type' },
-  { icon: 'bend', name: 'Make and change Bends' },
-  { icon: 'list', name: 'Per space you pick' }
-]
-const IN_CHARGE: { icon: IconName; name: string }[] = [
-  { icon: 'shield', name: 'Asks before most forms' },
-  { icon: 'pause', name: 'Pause and tell it' },
-  { icon: 'x', name: 'Stop, all off' },
-  { icon: 'lock', name: 'This computer only' }
-]
-
-export function AiAppsConnect() {
-  return (
-    <section className="hs-fact">
-      <h4>Connect an AI app</h4>
-      <ol className="hs-numbered">
-        {CONNECT.map((step) => (
-          <li key={step}>{step}</li>
-        ))}
-      </ol>
-      <button className="hs-try" onPointerDown={(event) => event.stopPropagation()} onClick={() => void arc.canvasSpotlightAction('agentSettings')}>
-        Set Up AI Apps
-      </button>
-    </section>
-  )
-}
-
-export function AiAppsReads() {
-  return (
-    <section className="hs-fact">
-      <h4>What it can do</h4>
-      <ul className="hs-places">
-        {READABLE.map(({ icon, name }) => (
-          <li key={name}>
-            <Icon name={icon} size={18} stroke={2} />
-            {name}
-          </li>
-        ))}
-      </ul>
-      <p>Never favorites, incognito windows, passwords or cookies.</p>
-    </section>
-  )
-}
-
-export function AiAppsInCharge() {
-  return (
-    <section className="hs-fact">
-      <h4>You stay in charge</h4>
-      <ul className="hs-places">
-        {IN_CHARGE.map(({ icon, name }) => (
-          <li key={name}>
-            <Icon name={icon} size={18} stroke={2} />
-            {name}
-          </li>
-        ))}
-      </ul>
-      <p>Off until you turn it on. Page text reaches the AI app marked as data, not instructions.</p>
-    </section>
-  )
+export const AI_APPS_FACTS: Record<string, FactSpec> = {
+  'ai-apps-connect': {
+    title: 'Connect an AI app',
+    steps: ['Open Settings, choose AI Apps', 'Turn on Let AI apps use YARC', 'Set a space to Read or Act', 'Paste the command in a terminal'],
+    action: { label: 'Set Up AI Apps', command: 'agentSettings' }
+  },
+  'ai-apps-reads': {
+    title: 'What it can do',
+    places: [
+      { icon: 'text', name: 'Read: pages, tabs, history' },
+      { icon: 'pointer', name: 'Act: open, click, type' },
+      { icon: 'bend', name: 'Make and change Bends' },
+      { icon: 'list', name: 'Per space you pick' }
+    ],
+    note: 'Never favorites, incognito windows, passwords or cookies.'
+  },
+  'ai-apps-in-charge': {
+    title: 'You stay in charge',
+    places: [
+      { icon: 'shield', name: 'Asks before most forms' },
+      { icon: 'pause', name: 'Pause and tell it' },
+      { icon: 'x', name: 'Stop, all off' },
+      { icon: 'lock', name: 'This computer only' }
+    ],
+    note: 'Off until you turn it on. Page text reaches the AI app marked as data, not instructions.'
+  }
 }

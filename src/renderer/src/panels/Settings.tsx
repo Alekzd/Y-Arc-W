@@ -9,6 +9,7 @@ import { permissionLabel, siteName, type SitePermissionRow } from '../../../shar
 import { THEMES } from '../../../shared/settings'
 import { COMPACT_MODE_POLICIES, normalizeCompactModePolicy } from '../../../shared/sidebar-geometry'
 import { SITE_SEARCHES, validateCustomSiteSearch } from '../../../shared/site-search'
+import type { Action } from '../../../shared/actions'
 import { SIDEBAR_WIDTH, type AppState, type CompactModePolicy, type ExtensionInfo, type Profile, type SearchEngine, type SettingsSection as Section } from '../../../shared/types'
 import { hostOf, SEARCH_ENGINES, toUrl } from '../../../shared/url'
 import { activeSpace, activeTab, arc, cx, dispatch } from '../api'
@@ -19,6 +20,11 @@ import { ShortcutSettings } from './ShortcutSettings'
 import { SyncSettings } from './SyncSettings'
 import './panels.css'
 import './settings.css'
+
+const isComposing = (e: KeyboardEvent) => e.nativeEvent.isComposing || e.keyCode === 229
+const onEnter = (fn: (e: KeyboardEvent<HTMLInputElement>) => void) => (e: KeyboardEvent<HTMLInputElement>) => {
+  if (!isComposing(e) && e.key === 'Enter') fn(e)
+}
 
 const SECTIONS: { id: Section; label: string; icon?: IconName }[] = [
   { id: 'general', label: 'General', icon: 'settings' },
@@ -55,8 +61,7 @@ export function Settings({ state, section: initial = 'general', close }: { state
   }, [initial])
   const current = SECTIONS.find((entry) => entry.id === section) ?? SECTIONS[0]
   const onNavKey = (event: KeyboardEvent) => {
-    if (event.nativeEvent.isComposing || event.keyCode === 229) return
-    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
+    if (isComposing(event) || (event.key !== 'ArrowDown' && event.key !== 'ArrowUp')) return
     event.preventDefault()
     const currentIndex = SECTIONS.findIndex((entry) => entry.id === section)
     const next = SECTIONS[(currentIndex + (event.key === 'ArrowDown' ? 1 : SECTIONS.length - 1)) % SECTIONS.length]
@@ -401,10 +406,7 @@ function AmbientWebGroup({ state }: { state: AppState }) {
             setDomain(event.target.value)
             setError(undefined)
           }}
-          onKeyDown={(event) => {
-            if (event.nativeEvent.isComposing || event.keyCode === 229) return
-            if (event.key === 'Enter') addDomain()
-          }}
+          onKeyDown={onEnter(addDomain)}
         />
         <button type="button" className="btn primary" disabled={state.incognito || !domain.trim()} onClick={addDomain}>
           Add
@@ -441,47 +443,38 @@ function ThemePacksGroup({ state }: { state: AppState }) {
   const [packJson, setPackJson] = useState('')
   const [packStatus, setPackStatus] = useState<string>()
 
-  const importPack = async () => {
+  const runPack = async (fn: () => Promise<string>) => {
     setPackStatus(undefined)
-    const res = await arc.themePacksImport(packJson)
-    if (!res.ok) {
-      setPackStatus(res.error)
-      return
-    }
-    setPackStatus(`Imported "${res.pack.name}" (${res.pack.id}).`)
+    setPackStatus(await fn())
   }
 
-  const exportSpace = async () => {
-    setPackStatus(undefined)
-    const exported = await arc.themePacksExport(undefined, space.id)
-    if (!exported) {
-      setPackStatus('Could not export active space.')
-      return
-    }
-    setPackJson(exported)
-    try {
-      await navigator.clipboard?.writeText(exported)
-      setPackStatus('Exported active space JSON and copied to clipboard.')
-    } catch {
-      setPackStatus('Exported active space JSON.')
-    }
-  }
+  const importPack = () =>
+    runPack(async () => {
+      const res = await arc.themePacksImport(packJson)
+      return res.ok ? `Imported "${res.pack.name}" (${res.pack.id}).` : res.error
+    })
 
-  const applyPack = async (id: string) => {
-    setPackStatus(undefined)
-    const res = await arc.themePacksApply(id, space.id)
-    if (!res.ok) {
-      setPackStatus(res.error)
-      return
-    }
-    setPackStatus(`Applied "${res.pack.name}" to ${space.name}.`)
-  }
+  const exportSpace = () =>
+    runPack(async () => {
+      const exported = await arc.themePacksExport(undefined, space.id)
+      if (!exported) return 'Could not export active space.'
+      setPackJson(exported)
+      try {
+        await navigator.clipboard?.writeText(exported)
+        return 'Exported active space JSON and copied to clipboard.'
+      } catch {
+        return 'Exported active space JSON.'
+      }
+    })
 
-  const deletePack = async (id: string) => {
-    setPackStatus(undefined)
-    const removed = await arc.themePacksDelete(id)
-    setPackStatus(removed ? `Deleted "${id}".` : `Could not delete "${id}".`)
-  }
+  const applyPack = (id: string) =>
+    runPack(async () => {
+      const res = await arc.themePacksApply(id, space.id)
+      return res.ok ? `Applied "${res.pack.name}" to ${space.name}.` : res.error
+    })
+
+  const deletePack = (id: string) =>
+    runPack(async () => ((await arc.themePacksDelete(id)) ? `Deleted "${id}".` : `Could not delete "${id}".`))
 
   return (
     <Group title="Theme Packs">
@@ -579,14 +572,7 @@ function CustomSiteSearchesGroup({ state }: { state: AppState }) {
               setDraft((prev) => ({ ...prev, [field.key]: event.target.value }))
               setError(undefined)
             }}
-            onKeyDown={
-              field.submitOnEnter
-                ? (event) => {
-                    if (event.nativeEvent.isComposing || event.keyCode === 229) return
-                    if (event.key === 'Enter') add()
-                  }
-                : undefined
-            }
+            onKeyDown={field.submitOnEnter ? onEnter(add) : undefined}
           />
         ))}
         <button className="btn primary" disabled={!draft.keyword.trim() || !draft.name.trim() || !draft.urlTemplate.trim()} onClick={add}>
@@ -666,10 +652,7 @@ function TrafficControl({ state }: { state: AppState }) {
             spellCheck={false}
             value={match}
             onChange={(event) => setMatch(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.nativeEvent.isComposing || event.keyCode === 229) return
-              if (event.key === 'Enter') add()
-            }}
+            onKeyDown={onEnter(add)}
           />
           <div className="set-control">
             {spaceSelect('Space for the new rule', resolvedSpaceId, setSpaceId)}
@@ -773,11 +756,11 @@ function ClearBrowsingDataGroup({ state }: { state: AppState }) {
         history: effectiveHistory,
         ...(resolvedOrigin ? { origin: resolvedOrigin } : undefined)
       })
-      if (res.ok) {
-        setStatus({ kind: 'ok', text: formatClearedSummary(res.cleared, targetLabel) })
-      } else {
-        setStatus({ kind: 'error', text: res.error ?? 'Could not clear browsing data.' })
-      }
+      setStatus(
+        res.ok
+          ? { kind: 'ok', text: formatClearedSummary(res.cleared, targetLabel) }
+          : { kind: 'error', text: res.error ?? 'Could not clear browsing data.' }
+      )
     } catch (err) {
       setStatus({ kind: 'error', text: err instanceof Error ? err.message : 'Could not clear browsing data.' })
     } finally {
@@ -859,26 +842,30 @@ function ClearBrowsingDataGroup({ state }: { state: AppState }) {
           />
         </Row>
       ) : null}
-      <ToggleRow title="Cache" hint="Cached images, scripts, and HTTP responses." checked={cache} onChange={(v) => { setCache(v); setStatus(undefined) }} />
-      <ToggleRow
-        title="Cookies"
-        hint="Signs you out of sites in the selected scope, including persisted session cookies."
-        checked={cookies}
-        onChange={(v) => { setCookies(v); setStatus(undefined) }}
-      />
-      <ToggleRow
-        title="Site storage"
-        hint="LocalStorage, IndexedDB, and service workers. Installed extension data is preserved."
-        checked={siteData}
-        onChange={(v) => { setSiteData(v); setStatus(undefined) }}
-      />
-      <ToggleRow
-        title="Browsing history"
-        hint={isSiteScoped ? 'Switch scope to Entire profile to clear browsing history.' : 'Clears saved visits for this profile.'}
-        checked={effectiveHistory}
-        disabled={isSiteScoped}
-        onChange={(v) => { setHistory(v); setStatus(undefined) }}
-      />
+      {[
+        { title: 'Cache', hint: 'Cached images, scripts, and HTTP responses.', checked: cache, set: setCache },
+        { title: 'Cookies', hint: 'Signs you out of sites in the selected scope, including persisted session cookies.', checked: cookies, set: setCookies },
+        { title: 'Site storage', hint: 'LocalStorage, IndexedDB, and service workers. Installed extension data is preserved.', checked: siteData, set: setSiteData },
+        {
+          title: 'Browsing history',
+          hint: isSiteScoped ? 'Switch scope to Entire profile to clear browsing history.' : 'Clears saved visits for this profile.',
+          checked: effectiveHistory,
+          disabled: isSiteScoped,
+          set: setHistory
+        }
+      ].map((item) => (
+        <ToggleRow
+          key={item.title}
+          title={item.title}
+          hint={item.hint}
+          checked={item.checked}
+          disabled={item.disabled}
+          onChange={(v) => {
+            item.set(v)
+            setStatus(undefined)
+          }}
+        />
+      ))}
       <Row
         title="Action"
         hint={
@@ -935,10 +922,7 @@ function ProfileRow({ profile, state }: { profile: Profile; state: AppState }) {
         value={draft}
         onChange={(event) => setDraft(event.target.value)}
         onBlur={commit}
-        onKeyDown={(event) => {
-          if (event.nativeEvent.isComposing || event.keyCode === 229) return
-          if (event.key === 'Enter') event.currentTarget.blur()
-        }}
+        onKeyDown={onEnter((event) => event.currentTarget.blur())}
       />
       <div className="used-by">
         {spaces.length === 0 && <span className="muted">Not used by any space</span>}
@@ -1015,52 +999,36 @@ function SitePermissionLine({ profileId, row }: { profileId: string; row: SitePe
   )
 }
 
+const IMPORT_ROWS: { title: string; hint: string; label: string; primary?: boolean; action: Action }[] = [
+  { title: 'Arc', hint: 'Spaces, pinned tabs, folders, favorites, bookmarks and history.', label: 'Import from Arc…', primary: true, action: { type: 'import', source: 'arc' } },
+  { title: 'Boosts from Arc', hint: 'Each Boost becomes a Bend: its zaps, styles, font, text size and colours. Read from the copy Arc keeps on this Mac.', label: 'Import Arc Boosts…', action: { type: 'bend', op: 'scanBoosts' } },
+  { title: 'Zen', hint: 'Spaces, pinned tabs, folders, essentials, bookmarks, container cookies and history.', label: 'Import from Zen…', action: { type: 'import', source: 'zen' } },
+  { title: 'Chromium browsers', hint: 'History and bookmarks from Chrome, Edge or Brave.', label: 'Import from Chrome / Edge / Brave…', action: { type: 'import', source: 'chrome' } },
+  { title: 'Bookmarks file', hint: 'Exported from any browser, such as Safari or Firefox. A file YARC exported brings back its spaces.', label: 'Import Bookmarks File…', action: { type: 'import', source: 'bookmarks' } }
+]
+
+const EXPORT_ROWS: { title: string; hint: string; label: string; action: Action }[] = [
+  { title: 'Export', hint: "Every space's pinned tabs and folders, and your favorites, as a bookmarks file any browser can import.", label: 'Export as Bookmarks…', action: { type: 'exportBookmarks' } },
+  { title: 'Everything', hint: 'Bookmarks, history, your extensions and Bends in one folder, with a note on where each goes in another browser.', label: 'Export Everything…', action: { type: 'exportEverything' } }
+]
+
 function Import() {
+  const renderRows = (rows: typeof IMPORT_ROWS) =>
+    rows.map((row) => (
+      <Row key={row.title} title={row.title} hint={row.hint}>
+        <button className={cx('btn', row.primary && 'primary')} onClick={() => dispatch(row.action)}>
+          {row.label}
+        </button>
+      </Row>
+    ))
   return (
     <>
       <p className="set-note">
         Arc shuts down on 22 Dec 2026. Bring your spaces, pinned tabs, favorites and history over now. You can also pick an Arc folder copied from a Mac
         (<code>~/Library/Application Support/Arc</code>).
       </p>
-      <Group>
-        <Row title="Arc" hint="Spaces, pinned tabs, folders, favorites, bookmarks and history.">
-          <button className="btn primary" onClick={() => dispatch({ type: 'import', source: 'arc' })}>
-            Import from Arc…
-          </button>
-        </Row>
-        <Row title="Boosts from Arc" hint="Each Boost becomes a Bend: its zaps, styles, font, text size and colours. Read from the copy Arc keeps on this Mac.">
-          <button className="btn" onClick={() => dispatch({ type: 'bend', op: 'scanBoosts' })}>
-            Import Arc Boosts…
-          </button>
-        </Row>
-        <Row title="Zen" hint="Spaces, pinned tabs, folders, essentials, bookmarks, container cookies and history.">
-          <button className="btn" onClick={() => dispatch({ type: 'import', source: 'zen' })}>
-            Import from Zen…
-          </button>
-        </Row>
-        <Row title="Chromium browsers" hint="History and bookmarks from Chrome, Edge or Brave.">
-          <button className="btn" onClick={() => dispatch({ type: 'import', source: 'chrome' })}>
-            Import from Chrome / Edge / Brave…
-          </button>
-        </Row>
-        <Row title="Bookmarks file" hint="Exported from any browser, such as Safari or Firefox. A file YARC exported brings back its spaces.">
-          <button className="btn" onClick={() => dispatch({ type: 'import', source: 'bookmarks' })}>
-            Import Bookmarks File…
-          </button>
-        </Row>
-      </Group>
-      <Group>
-        <Row title="Export" hint="Every space's pinned tabs and folders, and your favorites, as a bookmarks file any browser can import.">
-          <button className="btn" onClick={() => dispatch({ type: 'exportBookmarks' })}>
-            Export as Bookmarks…
-          </button>
-        </Row>
-        <Row title="Everything" hint="Bookmarks, history, your extensions and Bends in one folder, with a note on where each goes in another browser.">
-          <button className="btn" onClick={() => dispatch({ type: 'exportEverything' })}>
-            Export Everything…
-          </button>
-        </Row>
-      </Group>
+      <Group>{renderRows(IMPORT_ROWS)}</Group>
+      <Group>{renderRows(EXPORT_ROWS)}</Group>
     </>
   )
 }

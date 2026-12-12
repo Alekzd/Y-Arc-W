@@ -132,6 +132,12 @@ body,
   font-weight: 700;
 }
 
+@media (max-width: 279px) {
+  .float-skip {
+    display: none;
+  }
+}
+
 @media (max-height: 130px) {
   .float-middle {
     top: 34px;

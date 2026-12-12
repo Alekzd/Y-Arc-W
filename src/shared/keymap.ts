@@ -209,10 +209,31 @@ export const RESERVED: Record<'mac' | 'other', Record<string, string>> = {
   other: { 'Alt+F4': 'Close Window', 'Alt+Tab': 'Switch Apps', 'Ctrl+C': 'Copy', 'Ctrl+X': 'Cut', 'Ctrl+V': 'Paste', 'Ctrl+A': 'Select All', 'Ctrl+Z': 'Undo', 'Ctrl+Y': 'Redo' }
 }
 
-export function effectiveKeymap(mac: boolean, shortcuts: Shortcuts = {}): Map<CommandId, string[]> {
-  const claimed = new Set(Object.values(shortcuts).flat().map(canon))
+const EMPTY_SHORTCUTS: Shortcuts = {}
+type KeymapCacheEntry = { entries: [string, unknown][]; map: Map<CommandId, string[]> }
+const macKeymapCache = new WeakMap<Shortcuts, KeymapCacheEntry>()
+const otherKeymapCache = new WeakMap<Shortcuts, KeymapCacheEntry>()
+
+function sameShortcutsShape(shortcuts: Shortcuts, entries: [string, unknown][]): boolean {
+  let count = 0
+  for (const k in shortcuts) {
+    if (!Object.hasOwn(shortcuts, k)) continue
+    if (count >= entries.length || entries[count][0] !== k || entries[count][1] !== (shortcuts as Record<string, unknown>)[k]) return false
+    count++
+  }
+  return count === entries.length
+}
+
+export function effectiveKeymap(mac: boolean, shortcuts: Shortcuts = EMPTY_SHORTCUTS): Map<CommandId, string[]> {
+  const cacheByPlatform = mac ? macKeymapCache : otherKeymapCache
+  const cached = cacheByPlatform.get(shortcuts)
+  if (cached && sameShortcutsShape(shortcuts, cached.entries)) return cached.map
+  const entries = Object.entries(shortcuts)
+  const claimed = new Set(entries.flatMap(([, keys]) => keys ?? []).map(canon))
   const free = (keys: string[]) => (claimed.size ? keys.filter((k) => !claimed.has(canon(k))) : keys)
-  return new Map(BINDINGS.map((b) => [b.id, shortcuts[b.id] ?? free(mac ? b.mac : b.other)]))
+  const map = new Map(BINDINGS.map((b) => [b.id, shortcuts[b.id] ?? free(mac ? b.mac : b.other)]))
+  cacheByPlatform.set(shortcuts, { entries, map })
+  return map
 }
 
 export function usedBy(accel: string, id: CommandId, mac: boolean, shortcuts: Shortcuts = {}): CommandId | undefined {

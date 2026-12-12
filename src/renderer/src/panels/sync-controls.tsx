@@ -20,9 +20,7 @@ export const placeIcon = (location: SyncLocation): IconName => (location.kind ==
 
 export function placeDetail(location: SyncLocation): string | undefined {
   if (location.kind === 'folder') return isICloudDrive(location.path) ? undefined : location.path
-  if (location.kind === 'server') return location.url
-  if (location.kind === 'cloud') return location.account
-  return undefined
+  return location.kind === 'server' ? location.url : location.kind === 'cloud' ? location.account : undefined
 }
 
 export function PlaceDetail({ location }: { location: SyncLocation }) {
@@ -65,9 +63,7 @@ export function PasswordFields({
   submitLabel: string
   onSubmit: (password: string) => void
   onCancel: () => void
-  /** Nearby sync refuses an empty password. */
   allowEmpty?: boolean
-  /** A second button that submits the same password differently. */
   secondary?: { label: string; onSubmit: (password: string) => void }
 }) {
   const [typed, setTyped] = useState('')

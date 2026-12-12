@@ -1,143 +1,26 @@
 # Architecture
 
-Where code lives, what it may touch, and what checks that. Read this before adding a file to `src/main`.
+Because YARC self-updates, directory paths answer one review question: **can this touch pages, cookies, disk, or network?** Boundary rules are enforced by `test/unit/architecture.test.ts` and `.github/security/semgrep.yml` — move code rather than adding exceptions.
 
-YARC updates itself on its users' computers, so the question for every change is: **does it touch something that can read a page, a cookie, the disk or the network?** The layout answers that from the path alone.
+## Trust Model & State
 
-## Processes: who is trusted
+- **Processes**: Main has full OS privilege. YARC UI runs sandboxed on `yarc://ui/` (`window.arc` via `src/preload/ui.ts`); web pages and extensions run sandboxed and untrusted.
+- **State**: Main owns state (`src/main/browser.ts`, `state.json` via `core/store.ts`, SQLite `history.sqlite`/`work.sqlite`). Renderers get snapshots and dispatch typed `Action`s (`src/shared/actions.ts`).
+- **Main tiers**:
+  - **Sensitive** (`CODEOWNERS`, high gate risk): `core/` (views, windows, sessions, permissions, IPC guards, page scripts, stores), `net/` (adblock, extensions, `outbound.ts`, MCP `agent-server.ts`), `update/`, `sync/`, `importers/`, `index.ts`, `ipc.ts`.
+  - **Open**: `features/` and `browser.ts` hold no direct privileges and call narrow sensitive helpers so new privileges appear in sensitive diffs.
+- **Limit**: Main is one privilege domain; folders flag review scope, while actual walls are process sandboxing, `yarc://ui/` origin checks, and isolated worlds.
 
-```mermaid
-flowchart TB
-  subgraph main [Main process: full access to the computer]
-    core[core]
-  end
-  subgraph ui [YARC's own pages, yarc://ui, sandboxed]
-    sidebar[sidebar, overlay, canvas,<br>Little Window bar, prompt, player controls]
-  end
-  subgraph web [Web pages and extensions, sandboxed, untrusted]
-    page[one view per tab]
-  end
-  sidebar -- "window.arc (preload/ui.ts)<br>channels: IPC" --> uiipc[ipc.ts<br>sender must be yarc://ui]
-  page -- "page preloads<br>channels: PAGE_IPC" --> pageipc[core/page-ipc.ts<br>every argument is hostile]
-  uiipc --> core
-  pageipc --> core
-  core -. "state snapshots" .-> sidebar
-  core -. "fixed scripts (core/page-scripts.ts)<br>and a Bend's own, sandboxed (core/page-bends.ts)" .-> page
+## IPC & Page Scripts
 
-  classDef trusted fill:#dcefec,stroke:#0a6c6a,color:#15202b
-  classDef own fill:#e6e4f5,stroke:#4b3fa8,color:#15202b
-  classDef hostile fill:#fbedd3,stroke:#8f5400,color:#15202b
-  class core,uiipc,pageipc trusted
-  class sidebar own
-  class page hostile
-```
+- **UI IPC**: Declare in `IPC` (`src/shared/ipc.ts`), expose in `preload/ui.ts`, register in `main/ipc.ts` via `handleUi`/`onUi` (blocks non-`yarc://ui/`), coerce every arg (`String`, `Number`).
+- **Page IPC**: Declare in `PAGE_IPC`, register in `core/page-ipc.ts` (`handlePage`/`onPage`). Treat `e.senderFrame` and all args as hostile.
+- **Fixed scripts**: Live in `core/page-scripts.ts`; interpolate numbers only via `Number()`.
+- **`yarc://practice`**: Served per profile (`core/ui-origin.ts`) with `practice.html` + `assets/` only, no `ui.js`/`window.arc`, excluded from history/archive, driven solely by `tellPracticePage`.
 
-| Folder | Runs in | May import |
-|---|---|---|
-| `src/main` | main process | `main`, `shared` |
-| `src/preload` | inside a renderer, before its page | `preload`, `shared` |
-| `src/renderer` | YARC's own pages | `renderer`, `shared` |
-| `src/shared` | all three | `shared` only: no Electron, no Node |
+## Bend Scripts
 
-The main process owns all state. Renderers get whole snapshots and send typed `Action`s back (`src/shared/actions.ts`). The two arrows into main are the attack surface, so each has one file: `src/main/ipc.ts` lists everything the UI can ask, and `PAGE_IPC` in `src/shared/ipc.ts` lists every channel a web page can send on.
-
-## Layers inside the main process
-
-```mermaid
-flowchart TB
-  index[index.ts<br>starts the app] --> browser
-  browser[browser.ts<br>the controller: windows, layout, overlay, live pages] --> features
-  ipc[ipc.ts<br>what the UI can ask] --> browser
-  features[features/<br>commands, tabs, splits, spaces, canvas,<br>Little Window, Peek, media, menus, search]
-  features --> net
-  features --> update
-  features --> sync
-  features --> importers
-  net[net/<br>ad blocking, extensions,<br>YARC's own requests] --> core
-  update[update/<br>updater, signature check] --> core
-  sync[sync/<br>history sync] --> core
-  importers[importers/<br>Arc, Zen, Chromium] --> core
-  browser --> core
-  features --> core
-  core[core/<br>windows, tabs, sessions, permissions, IPC guards,<br>page scripts, downloads, state and history files]
-
-  classDef sensitive fill:#dcefec,stroke:#0a6c6a,color:#15202b
-  classDef open fill:#f1f1f1,stroke:#666,color:#15202b
-  class core,net,update,sync,importers,index,ipc sensitive
-  class browser,features open
-```
-
-Teal is **sensitive**: the security gate rates a change there high risk, and `CODEOWNERS` asks for the owner. Grey is where most work happens.
-
-| Tier | Holds | Rule |
-|---|---|---|
-| `core/` | Everything that creates a view or window, owns a session, answers a permission, registers IPC, runs a script in a page, starts another program, or reads and writes YARC's own files | Imports only `core/` and `shared/` |
-| `net/` | What filters, makes or answers requests: ad blocking, extension APIs and their net rules, `outbound.ts` (every request a feature makes itself), `agent-server.ts` (the MCP server AI apps connect to) | |
-| `update/` | Finding, checking and installing an update | |
-| `sync/` | History sync: crypto, stores, cloud drives | |
-| `importers/` | Reading other browsers' profiles | |
-| `features/` and `browser.ts` | What the browser does with all that | **Uses no privilege itself** |
-
-"Uses no privilege" is literal: a file in `features/` can't name `ipcMain`, `webPreferences`, `new BrowserWindow`, `executeJavaScript`, `fetch(`, `session.fromPartition`, `.cookies`, `webRequest`, `child_process`, `shell.openExternal`, `desktopCapturer` or `.debugger`. It calls a function in a sensitive tier that does one fixed thing: `uiView('canvas')`, `selectedText(wc)`, `searchSuggestions(engine, query)`.
-
-So a feature that needs a new privilege has to add that function, and the pull request touches a teal folder. That is the signal.
-
-## Where to change what
-
-| To change | Go to |
-|---|---|
-| What happens on a command, shortcut or UI action | `dispatch` / `runCommand` in `features/commands.ts`; action types in `src/shared/actions.ts` |
-| Opening, closing, archiving, pinning, moving tabs | `features/tabs.ts` (`browser.tabs`) |
-| Split view | `features/splits.ts` (`browser.splits`), layout maths in `src/shared/split.ts` |
-| Spaces and folders | `features/spaces.ts` (`browser.spaces`) |
-| What's New, spotlights, boards | `features/whats-new.ts` (`browser.whatsNew`) |
-| Windows, which pages each shows, the overlay, live pages | `src/main/browser.ts` |
-| A call the UI makes and waits for | `src/main/ipc.ts`, channel in `src/shared/ipc.ts`, exposed in `src/preload/ui.ts`, typed in `src/renderer/src/api.ts` |
-| A message a web page sends | `PAGE_IPC` in `src/shared/ipc.ts`, handler through `core/page-ipc.ts`, sender in `src/preload/` |
-| A script YARC runs in a page | `core/page-scripts.ts` (isolated worlds), `core/page-devtools.ts` (DevTools protocol) |
-| Bends: what a page gets, the library, the screens | `features/bends.ts` (with `bend-screens.ts`, `bend-files.ts`, `bend-boosts.ts`), format in `src/shared/bends.ts`; files in `core/bend-store.ts`; reaching a page in `core/page-bends.ts` and `src/preload/bends.ts` (`docs/bends.md`) |
-| What AI apps can do over MCP | `features/agent.ts` with `agent-tools.ts`, `agent-bends.ts`, `agent-approvals.ts`; rules in `src/shared/agent.ts`; the server in `net/agent-server.ts`; a page through `core/page-devtools.ts` and `core/page-control.ts`; the bar in `core/agent-bar-view.ts` (`docs/agents.md`) |
-| A request YARC makes itself | `net/outbound.ts`; updates in `update/`, sync in `sync/` |
-| A view or window of YARC's own | `uiView` / `uiWindow` in `core/ui-view.ts`; a tab's view in `core/tab.ts` |
-| Sessions, permissions, downloads, cookies | `core/profiles.ts`, `core/site-permissions.ts`, `core/permission-queue.ts`, `core/download-list.ts`, `core/session-cookies.ts` |
-| What is saved | `core/store.ts` (`state.json`), `core/history.ts` (SQLite), state types in `src/shared/types.ts` |
-| Window layout, overlay | `core/window.ts`, `features/overlay-layout.ts`, `features/window-state.ts` |
-| A feature | its file in `features/`, its panel in `src/renderer/src/panels/` |
-
-Pure logic (layout maths, parsers, ranking) sits next to its feature without Electron imports, and has a unit test of the same name in `test/unit/`.
-
-## What enforces it
-
-| Check | Where | Catches |
-|---|---|---|
-| `test/unit/architecture.test.ts` (`pnpm test`, CI's required `check`) | this repo | Imports across processes; `core/` importing upward; a privilege used in `features/` or `browser.ts`; IPC registered outside `ipc.ts` and `core/`; a channel named as a string where it is used; a main file outside a tier; the gate's path list or `CODEOWNERS` missing a tier |
-| `.github/security/semgrep.yml` (CI) | this repo | Bare `ipcMain`, weakened web preferences, code from strings, sandbox switches, cookie access |
-| `security-gate.yml` | `main`'s copy only | Rates a pull request from its paths and added lines (`docs/security-review.md`) |
-
-The test's failure message names the file, the rule and where the code belongs. Move the code; don't add an exception.
-
-**`yarc://practice`**, the tour's practice tab, is the one YARC page that is a web page in a tab: each profile's session serves it (`servePractice` in `core/ui-origin.ts`), and only `practice.html` and the built `assets/` under that host, never `yarc://ui/`. It gets no `ui.js` preload and no `window.arc`. YARC talks to it through one fixed function, `tellPracticePage` in `core/page-scripts.ts`, which sends the tour's progress, whether the waves move and where the page sits in its window, and only while the tab still shows the practice page. History and the archive keep only http(s) pages, so it is in neither.
-
-## Why this shape
-
-- **Chromium** lets a layer depend only downward and has a security owner review every IPC definition, because the IPC contract is what hostile content can reach. Here: `core/` imports nothing above it, and both IPC surfaces are single files on the high-risk list.
-- **VS Code**, also Electron, enforces its layers with an import lint. Here that is the architecture test, with no new dependency.
-- **The limit:** the main process is one privilege domain. A folder can't stop code from doing anything; it makes privileged code easy to find and hard to add unnoticed. The real walls stay the process ones: sandboxed renderers, the `yarc://ui` origin check, isolated worlds.
-
-## Adding things
-
-- **A feature:** a file in `features/`, usually a class that gets the `Browser` (like `Tabs`), wired from `browser.ts`; its actions go in `features/commands.ts`. If the test says it uses a privilege, add one narrow function to the tier named in the message.
-- **A UI call:** add the channel to `IPC`, the handler to `ipc.ts` (coerce every argument: `String(url)`, `Number(offset)`), the method to `preload/ui.ts`.
-- **A page message:** add the channel to `PAGE_IPC` and register with `onPage`/`handlePage`. Check `e.senderFrame` and the shape of every argument; a web page chose them.
-- **A page script:** a function in `core/page-scripts.ts` with fixed code. Only numbers go into the code string, through `Number()`.
-
-## The one script YARC didn't write
-
-Page scripts are fixed so a reviewer can read every one. A Bend's script (`docs/bends.md`) is the single exception: the user wrote it, or turned it on after reading it, for a site they chose. It is kept apart from everything else:
-
-- Only `core/page-bends.ts` hands it out, to the frame that asked and only for that frame's own address, and only `src/preload/bends.ts` runs it.
-- It runs in an isolated world of its own per Bend (`webFrame.executeJavaScriptInIsolatedWorld`, world ids 3000 to 3999), never in the page's world: it shares the DOM and nothing else, with no `require`, no IPC, no `window.arc` and no extension API.
-- It never runs on `yarc://`, extension, DevTools or extension-store pages, whatever the Bend's sites say.
-- It arrives off on every computer; the switch is kept per computer, outside the Bend, for the script as it read when it was turned on.
-
-`test/unit/architecture.test.ts` fails if any other file runs script in a page, and `test/e2e/bend-walls.spec.ts` checks each wall in the built app. The `yarc-script-run-in-a-page` lint rule says the same to a pull request.
+User Bend scripts (`docs/bends.md`) are the sole non-YARC page scripts:
+- Served only by `core/page-bends.ts` for the requesting frame URL; run only by `src/preload/bends.ts`.
+- Per-Bend isolated worlds (3000-3999): DOM only, no page globals, `require`, IPC, `window.arc`, or extension APIs.
+- Blocked on `yarc://`, extension, DevTools, and store pages; disabled per machine until approved per content hash (`test/e2e/bend-walls.spec.ts`).

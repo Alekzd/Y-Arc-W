@@ -1,9 +1,10 @@
 // Electron never writes session cookies to the Cookies database, so Microsoft/Entra logins were gone after a quit (docs/electron-notes.md section 10).
 import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
+import { mkdir } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import type { Cookie, CookiesSetDetails, Session } from 'electron'
 import { cookieMatchesHost } from '../../shared/browsing-data.ts'
-import { writeFileAtomic } from './atomic-file.ts'
+import { writeFileAtomic, writeFileAtomicAsync } from './atomic-file.ts'
 
 export interface Cipher {
   encrypt(text: string): Buffer
@@ -103,7 +104,7 @@ export function decodeCookies(text: string, cipher?: Cipher): Cookie[] {
   }
 }
 
-const SAVE_DELAY = 2000
+const SAVE_DELAY = 10_000
 
 /** Never for incognito profiles: their cookies must go when the window closes. */
 export class SessionCookies {
@@ -160,8 +161,7 @@ export class SessionCookies {
 
   /** Synchronous: it runs as the app quits. */
   save(): void {
-    clearTimeout(this.timer)
-    this.timer = undefined
+    this.clearTimer()
     if (!this.dirty || this.stopped) return
     this.dirty = false
     try {
@@ -172,21 +172,32 @@ export class SessionCookies {
     }
   }
 
+  private async saveAsync(): Promise<void> {
+    this.clearTimer()
+    if (!this.dirty || this.stopped) return
+    const gen = this.generation
+    this.dirty = false
+    try {
+      await mkdir(dirname(this.file), { recursive: true })
+      if (this.stopped || this.generation !== gen) return
+      await writeFileAtomicAsync(this.file, encodeCookies(this.jar.list(), this.cipher))
+    } catch (err) {
+      console.error('Could not save session cookies', err)
+    }
+  }
+
   /** Clears persisted session cookies (all or for one host) while keeping the listener active for future logins. */
   clear(hostname?: string): void {
     if (this.stopped) return
     this.generation++
     if (!hostname) {
-      clearTimeout(this.timer)
-      this.timer = undefined
+      this.clearTimer()
       this.jar.clear()
       this.dirty = false
       rmSync(this.file, { force: true })
       return
     }
     if (this.jar.clear(hostname)) {
-      clearTimeout(this.timer)
-      this.timer = undefined
       this.dirty = true
       this.save()
     }
@@ -195,14 +206,24 @@ export class SessionCookies {
   forget(): void {
     this.stopped = true
     this.generation++
-    clearTimeout(this.timer)
-    this.timer = undefined
+    this.clearTimer()
     this.session.cookies.off('changed', this.onChanged)
     rmSync(this.file, { force: true })
   }
 
+  private clearTimer(): void {
+    clearTimeout(this.timer)
+    this.timer = undefined
+  }
+
   private changed(): void {
     this.dirty = true
-    if (!this.timer && !this.stopped) this.timer = setTimeout(() => this.save(), SAVE_DELAY)
+    if (!this.timer && !this.stopped) {
+      this.timer = setTimeout(() => {
+        this.timer = undefined
+        void this.saveAsync()
+      }, SAVE_DELAY)
+      this.timer.unref?.()
+    }
   }
 }

@@ -349,6 +349,17 @@ function popupSidebarMenu(browser: Browser, menu: Menu | undefined): void {
   })
 }
 
+function popupTopMenu(browser: Browser, menu: Menu | undefined, pos?: { x: number; y: number }): void {
+  if (!menu) return
+  const window = browser.cur
+  if (window.topToolbarRevealed) browser.setTopToolbarHold('topToolbarMenuOpen', true)
+  menu.popup({
+    window: browser.window.win,
+    ...(pos ? { x: Math.round(pos.x), y: Math.round(pos.y) } : {}),
+    callback: () => browser.inWin(window, () => browser.setTopToolbarHold('topToolbarMenuOpen', false))
+  })
+}
+
 export async function dispatch(browser: Browser, action: Action): Promise<void> {
   const tab = tabFor(browser, action)
   const space = browser.space
@@ -495,15 +506,8 @@ export async function dispatch(browser: Browser, action: Action): Promise<void> 
         browser.splits.applySplitPreset(action.ids.slice(0, MAX_PANES), 'horizontal')
       }
       return
-    case 'splitMenu': {
-      const menu = buildSplitMenu(browser, action.id)
-      if (!menu) return
-      const window = browser.cur
-      if (window.topToolbarRevealed) browser.setTopToolbarHold('topToolbarMenuOpen', true)
-      menu.once('menu-will-close', () => browser.inWin(window, () => browser.setTopToolbarHold('topToolbarMenuOpen', false)))
-      menu.popup({ window: browser.window.win, x: Math.round(action.x), y: Math.round(action.y) })
-      return
-    }
+    case 'splitMenu':
+      return popupTopMenu(browser, buildSplitMenu(browser, action.id), action)
     case 'moveInSplit':
       return browser.splits.moveInSplit(action.id, action.delta)
     case 'swapInSplit':
@@ -732,15 +736,8 @@ export async function dispatch(browser: Browser, action: Action): Promise<void> 
       return popupSidebarMenu(browser, buildSpaceMenu(browser, action.id))
     case 'sidebarMenu':
       return browser.showSidebarContextMenu(browser.window.win)
-    case 'topToolbarMenu': {
-      const window = browser.cur
-      if (window.topToolbarRevealed) browser.setTopToolbarHold('topToolbarMenuOpen', true)
-      buildTopToolbarMenu(browser).popup({
-        window: browser.window.win,
-        callback: () => browser.inWin(window, () => browser.setTopToolbarHold('topToolbarMenuOpen', false))
-      })
-      return
-    }
+    case 'topToolbarMenu':
+      return popupTopMenu(browser, buildTopToolbarMenu(browser))
     case 'extensionsStore':
       browser.setOverlay({ kind: 'none' }, false)
       browser.tabs.newTab('https://chromewebstore.google.com/category/extensions')
@@ -816,6 +813,8 @@ function toggleSidebar(browser: Browser): void {
   browser.tourEvent('toggleSidebar')
 }
 
+const RELAYOUT_KEYS = ['sidebarRight', 'sidebarWidth', 'devtoolsWidth', 'topToolbar', 'bookmarkBar', 'chromeStyle', 'compactModePolicy'] as const
+
 function changeSettings(browser: Browser, patch: Extract<Action, { type: 'settings' }>['patch']): void {
   if (!patch || typeof patch !== 'object') return
   Object.assign(browser.state.settings, validSettingsPatch(browser.state.settings, patch, isMac))
@@ -828,15 +827,7 @@ function changeSettings(browser: Browser, patch: Extract<Action, { type: 'settin
   if (patch.agentControl !== undefined || patch.agentPort !== undefined) void browser.agent?.sync()
   if (patch.syncSpaces !== undefined) browser.historySync?.spacesSwitched()
   if (patch.ambientWebSites !== undefined || patch.chromeStyle !== undefined) browser.bends.refresh()
-  if (
-    patch.sidebarRight !== undefined ||
-    patch.sidebarWidth !== undefined ||
-    patch.devtoolsWidth !== undefined ||
-    patch.topToolbar !== undefined ||
-    patch.bookmarkBar !== undefined ||
-    patch.chromeStyle !== undefined ||
-    patch.compactModePolicy !== undefined
-  ) {
+  if (RELAYOUT_KEYS.some((key) => patch[key] !== undefined)) {
     for (const other of browser.wins) if (other !== browser.cur) browser.inWin(other, () => browser.layout())
   }
   browser.relayout()

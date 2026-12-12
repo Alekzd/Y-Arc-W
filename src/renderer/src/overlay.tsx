@@ -1,38 +1,42 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState, type ComponentType, type CSSProperties } from 'react'
 import { createRoot } from 'react-dom/client'
 import { MAX_PANES, paneIds, placePane, previewRect, sideAt, type Side } from '../../shared/split'
-import { applyChromeMods } from '../../shared/ipc-types'
 import { findItem, tabTitle } from '../../shared/tree'
 import type { AppState, ID, Rect } from '../../shared/types'
-import { activeSpace, arc, cx, dispatch, displayHost, isMac, useAppState, useChromeTheme, useOverlayMode, useToast } from './api'
+import { activeSpace, arc, cx, dispatch, displayHost, isMac, useAppState, useChromeMods, useChromeTheme, useOverlayMode, useToast } from './api'
 import { Favicon, Icon } from './icons'
 import './styles.css'
 import './top-chrome.css'
 import './overlay.css'
 import './chrome-mods.css'
-import { AdblockPopover } from './panels/AdblockPopover'
-import { BookmarksPopover } from './panels/BookmarksPopover'
-import { CanvasCreateModal } from './panels/CanvasCreateModal'
-import { ExtensionsPopover } from './panels/ExtensionsPopover'
-import { UpdateReady, WhatsNew } from './panels/Intro'
-import { TourCard } from './panels/TourCard'
-import { Library } from './panels/Library'
-import { LiveFolderEditor } from './panels/LiveFolderEditor'
-import { Settings } from './panels/Settings'
-import { SharePicker } from './panels/SharePicker'
-import { SpaceEditor } from './panels/SpaceEditor'
 import { BookmarkBar } from './BookmarkBar'
 import { Sidebar } from './Sidebar'
-import { ThemePicker } from './panels/ThemePicker'
 import { TopToolbar } from './TopToolbar'
-import { BendEditor } from './panels/BendEditor'
-import { BendImport } from './panels/BendImport'
-import { BendReview } from './panels/BendReview'
-import { BendsPopover } from './panels/BendsPopover'
-import { AgentNote } from './panels/AgentNote'
-import { Capture } from './panels/Capture'
 import { CommandBar } from './panels/CommandBar'
-import { Onboarding } from './panels/Onboarding'
+
+const lazyPanel = <M, P extends object>(load: () => Promise<M>, pick: (mod: M) => ComponentType<P>) =>
+  lazy(() => load().then((mod) => ({ default: pick(mod) })))
+
+const AdblockPopover = lazyPanel(() => import('./panels/AdblockPopover'), (m) => m.AdblockPopover)
+const AgentNote = lazyPanel(() => import('./panels/AgentNote'), (m) => m.AgentNote)
+const BendEditor = lazyPanel(() => import('./panels/BendEditor'), (m) => m.BendEditor)
+const BendImport = lazyPanel(() => import('./panels/BendImport'), (m) => m.BendImport)
+const BendReview = lazyPanel(() => import('./panels/BendReview'), (m) => m.BendReview)
+const BendsPopover = lazyPanel(() => import('./panels/BendsPopover'), (m) => m.BendsPopover)
+const BookmarksPopover = lazyPanel(() => import('./panels/BookmarksPopover'), (m) => m.BookmarksPopover)
+const CanvasCreateModal = lazyPanel(() => import('./panels/CanvasCreateModal'), (m) => m.CanvasCreateModal)
+const Capture = lazyPanel(() => import('./panels/Capture'), (m) => m.Capture)
+const ExtensionsPopover = lazyPanel(() => import('./panels/ExtensionsPopover'), (m) => m.ExtensionsPopover)
+const UpdateReady = lazyPanel(() => import('./panels/Intro'), (m) => m.UpdateReady)
+const WhatsNew = lazyPanel(() => import('./panels/Intro'), (m) => m.WhatsNew)
+const Library = lazyPanel(() => import('./panels/Library'), (m) => m.Library)
+const LiveFolderEditor = lazyPanel(() => import('./panels/LiveFolderEditor'), (m) => m.LiveFolderEditor)
+const Onboarding = lazyPanel(() => import('./panels/Onboarding'), (m) => m.Onboarding)
+const Settings = lazyPanel(() => import('./panels/Settings'), (m) => m.Settings)
+const SharePicker = lazyPanel(() => import('./panels/SharePicker'), (m) => m.SharePicker)
+const SpaceEditor = lazyPanel(() => import('./panels/SpaceEditor'), (m) => m.SpaceEditor)
+const ThemePicker = lazyPanel(() => import('./panels/ThemePicker'), (m) => m.ThemePicker)
+const TourCard = lazyPanel(() => import('./panels/TourCard'), (m) => m.TourCard)
 
 const close = () => dispatch({ type: 'overlay', mode: { kind: 'none' } })
 const endTour = () => dispatch({ type: 'endTour' })
@@ -80,10 +84,7 @@ function App() {
   const state = useAppState()
   const { mode, opened } = useOverlayMode()
   useChromeTheme(state)
-
-  useEffect(() => {
-    applyChromeMods(state?.settings.enabledChromeMods)
-  }, [state?.settings.enabledChromeMods])
+  useChromeMods(state?.settings.enabledChromeMods)
 
   if (!state || mode.kind === 'none') return null
   const freshOnEachOpen = `${mode.kind}-${opened}`
@@ -239,7 +240,7 @@ function App() {
   return (
     <>
       {showFloatingTopToolbar ? <FloatingTopToolbarLayer state={state} inert={isPinningOverlay} /> : null}
-      {body}
+      <Suspense fallback={null}>{body}</Suspense>
     </>
   )
 }

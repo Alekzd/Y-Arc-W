@@ -133,6 +133,11 @@ export function CommandBar({ state, mode, close }: { state: AppState; mode: Extr
     dispatch({ type: 'open', url: result.url ?? result.title, where, splitAt })
   }
 
+  const clearSuffix = () => {
+    typing.current = false
+    if (suffix) setSuffix('')
+  }
+
   const placeholder = site ? `Search ${site.site.name}…` : PLACEHOLDER[target]
 
   return (
@@ -160,10 +165,7 @@ export function CommandBar({ state, mode, close }: { state: AppState; mode: Extr
           onCompositionEnd={() => {
             composing.current = false
           }}
-          onMouseDown={() => {
-            typing.current = false
-            if (suffix) setSuffix('')
-          }}
+          onMouseDown={clearSuffix}
           onChange={(event) => {
             const value = event.target.value
             typing.current = !composing.current && ((event.nativeEvent as InputEvent).inputType?.startsWith('insert') ?? false)
@@ -185,8 +187,7 @@ export function CommandBar({ state, mode, close }: { state: AppState; mode: Extr
               event.preventDefault()
             } else if (event.key === 'Tab') {
               event.preventDefault()
-              typing.current = false
-              if (suffix) setSuffix('')
+              clearSuffix()
               if (results.length) setSel((selected) => (Math.max(0, selected) + (event.shiftKey ? -1 : 1) + results.length) % results.length)
             } else if (event.key === 'Backspace' && site && !query) {
               event.preventDefault()
@@ -194,32 +195,25 @@ export function CommandBar({ state, mode, close }: { state: AppState; mode: Extr
               setQuery(site.backspaceRestores)
               setSite(undefined)
             } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a' && suffix) {
-              typing.current = false
+              clearSuffix()
               setQuery(query + suffix)
-              setSuffix('')
             } else if ((event.key === 'ArrowRight' || event.key === 'End') && !event.shiftKey && suffix) {
-              typing.current = false
+              clearSuffix()
               const accepted = query + suffix
               if (input.current?.selectionEnd === accepted.length) {
                 event.preventDefault()
                 setQuery(accepted)
-                setSuffix('')
                 input.current.setSelectionRange(accepted.length, accepted.length)
-              } else {
-                setSuffix('')
               }
             } else if (event.key === 'ArrowLeft' || event.key === 'Home') {
-              typing.current = false
-              if (suffix) setSuffix('')
+              clearSuffix()
             } else if (event.key === 'ArrowDown') {
               event.preventDefault()
-              typing.current = false
-              if (suffix) setSuffix('')
+              clearSuffix()
               if (results.length > 0) setSel((selected) => Math.min(results.length - 1, Math.max(0, selected) + 1))
             } else if (event.key === 'ArrowUp') {
               event.preventDefault()
-              typing.current = false
-              if (suffix) setSuffix('')
+              clearSuffix()
               setSel((selected) => Math.max(0, selected - 1))
             } else if (event.key === 'Enter') {
               event.preventDefault()
@@ -271,12 +265,12 @@ function WorthKnowing() {
 }
 
 function hintFor(result: SearchResult, activeSpaceId: string) {
-  if (isTabResult(result)) return result.spaceId && result.spaceId !== activeSpaceId ? 'Switch to Space & Tab' : 'Switch to Tab'
+  const otherSpace = result.spaceId && result.spaceId !== activeSpaceId
+  if (isTabResult(result)) return otherSpace ? 'Switch to Space & Tab' : 'Switch to Tab'
   if (result.kind === 'command' && result.target && !result.target.startsWith('space:')) return shortcutLabel(result.target as CommandId)
-  if (result.kind === 'canvas') return result.spaceId && result.spaceId !== activeSpaceId ? 'Switch to Space & Canvas' : 'Open Canvas'
-  if (result.kind === 'work') return result.spaceId && result.spaceId !== activeSpaceId ? 'Switch to Space & Work' : 'Open Work Canvas'
-  if (result.kind === 'archive') return 'Restore'
-  return ''
+  if (result.kind === 'canvas') return otherSpace ? 'Switch to Space & Canvas' : 'Open Canvas'
+  if (result.kind === 'work') return otherSpace ? 'Switch to Space & Work' : 'Open Work Canvas'
+  return result.kind === 'archive' ? 'Restore' : ''
 }
 
 function ResultRow({

@@ -19,27 +19,43 @@ import { CLI_MAX_PROMPT_CHARS, defaultCliPresetsConfig, type CliPresetsConfig, t
 import { IPC, type CanvasAiChatRequest, type CanvasAiChatResponse, type CanvasAiSource, type FloatOp, type HistoryRow, type LittleAnchor, type LittleOp } from '../shared/ipc'
 import type { T3RunRequest, WorkCanvasT3BindingPatch } from '../shared/t3-bridge'
 import { spaceItems } from '../shared/tree'
-import type { ID } from '../shared/types'
+import type { ID, PersistedState } from '../shared/types'
 import type { WorkEdgeCreateInput, WorkNodePosition, WorkNodeUpsertInput } from '../shared/work'
 import type { Browser } from './browser'
 import type { RecentVisit } from './core/history'
 import { credentialStorage } from './core/profiles'
 import { handleUi, onUi } from './core/ui-origin'
-import type { CanvasPage, Canvases } from './features/canvas'
 import { isLiveCard } from './features/capture-live'
 import { floatingPlayerOf } from './features/floating-player'
 import { search, suggest } from './features/search'
 import type { WorkPages } from './features/work-pages'
 
+const FAVICON_CACHE_TTL_MS = 3_000
+const faviconHostCache = new WeakMap<PersistedState, { at: number; map: Map<string, string> }>()
+
+function hostFaviconMap(state: PersistedState): Map<string, string> {
+  const now = Date.now()
+  const cached = faviconHostCache.get(state)
+  if (cached && now - cached.at < FAVICON_CACHE_TTL_MS) return cached.map
+  const map = new Map<string, string>()
+  const record = (url: string, favicon?: string) => {
+    if (!favicon) return
+    const host = URL.parse(url)?.host
+    if (host && !map.has(host)) map.set(host, favicon)
+  }
+  for (const space of state.spaces) for (const item of spaceItems(state, space)) record(item.url, item.favicon)
+  for (const item of state.archive) record(item.url, item.favicon)
+  faviconHostCache.set(state, { at: now, map })
+  return map
+}
+
 /** Icons come from what the sidebar and the archive already hold for the same site: no request is made for them. */
 function withFavicons(browser: Browser, visits: RecentVisit[]): HistoryRow[] {
-  const state = browser.store.state
-  const iconOfHost = new Map<string, string>()
-  for (const { url, favicon } of [...state.spaces.flatMap((space) => spaceItems(state, space)), ...state.archive]) {
-    const host = URL.parse(url)?.host
-    if (host && favicon && !iconOfHost.has(host)) iconOfHost.set(host, favicon)
-  }
-  return visits.map((visit) => ({ ...visit, favicon: iconOfHost.get(URL.parse(visit.url)?.host ?? '') }))
+  const iconOfHost = hostFaviconMap(browser.store.state)
+  return visits.map((visit) => {
+    const host = URL.parse(visit.url)?.host
+    return { ...visit, favicon: host ? iconOfHost.get(host) : undefined }
+  })
 }
 
 type Sent = { sender: WebContents }
@@ -63,11 +79,19 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-function assertNonEmptyId(value: unknown, field: string): ID {
-  if (typeof value !== 'string' || !value.trim()) {
-    throw new Error(`${field} must be a non-empty string`)
+function assertStr(value: unknown, field: string, nonEmpty = false): string {
+  if (typeof value !== 'string' || (nonEmpty && !value.trim())) {
+    throw new Error(`${field} must be a ${nonEmpty ? 'non-empty ' : ''}string`)
   }
-  return value.trim()
+  return value
+}
+
+const assertNonEmptyId = (value: unknown, field: string): ID => assertStr(value, field, true).trim()
+
+function assertFinite(name: string, ...nums: number[]): void {
+  if (nums.some((n) => !Number.isFinite(n))) {
+    throw new Error(`${name} coordinates must be finite numbers`)
+  }
 }
 
 function isLoopbackHost(url: string): boolean {
@@ -170,6 +194,45 @@ function sanitizeT3Options(raw: unknown): Record<string, string> | undefined {
   return count > 0 ? out : undefined
 }
 
+async function runOneShot(
+  sender: WebContents | undefined,
+  timeoutMs: number | undefined,
+  timeoutLabel: string,
+  execute: (finish: (res: CanvasAiChatResponse) => void) => () => void
+): Promise<CanvasAiChatResponse> {
+  let stop: (() => void) | undefined
+  let timeout: NodeJS.Timeout | undefined
+  const onDestroyed = () => stop?.()
+  sender?.once('destroyed', onDestroyed)
+  try {
+    return await new Promise<CanvasAiChatResponse>((resolve) => {
+      let settled = false
+      const finish = (res: CanvasAiChatResponse) => {
+        if (settled) return
+        settled = true
+        if (timeout) clearTimeout(timeout)
+        resolve(res)
+      }
+      try {
+        stop = execute(finish)
+      } catch (err) {
+        finish({ ok: false, error: err instanceof Error ? err.message : String(err) })
+        return
+      }
+      if (timeoutMs) {
+        timeout = setTimeout(() => {
+          stop?.()
+          finish({ ok: false, error: `${timeoutLabel} timed out after ${Math.round(timeoutMs / 1000)}s` })
+        }, timeoutMs)
+        timeout.unref?.()
+      }
+    })
+  } finally {
+    if (timeout) clearTimeout(timeout)
+    if (sender && !sender.isDestroyed()) sender.off('destroyed', onDestroyed)
+  }
+}
+
 async function runCanvasAiViaApi(
   main: Browser,
   req: CanvasAiChatRequest,
@@ -209,65 +272,36 @@ async function runCanvasAiViaApi(
   const userPrompt = buildCanvasAiPrompt(req.history, prompt)
   const userDataDir = dirname(runner.providersFilePath())
 
-  let activeRunner: ApiRunner | undefined
-  const onDestroyed = () => {
-    activeRunner?.stopAll()
-  }
-  sender?.once('destroyed', onDestroyed)
-  try {
-    return await new Promise<CanvasAiChatResponse>((resolve) => {
-      let settled = false
-      let outputResult: ApiRunnerOutput | undefined
-      const finish = (res: CanvasAiChatResponse) => {
-        if (settled) return
-        settled = true
-        resolve(res)
-      }
-      const oneShot = new ApiRunner(
-        userDataDir,
-        {
-          onLog: () => {},
-          onOutput: (_run, output) => {
-            outputResult = output
-          },
-          onStatus: (run) => {
-            if (run.status === 'running') return
-            if (run.status === 'done' && outputResult) {
-              finish({
-                ok: true,
-                reply: outputResult.text,
-                providerLabel: outputResult.providerLabel,
-                model: outputResult.model
-              })
-            } else {
-              finish({
-                ok: false,
-                error: run.error || `${selected.label} did not return a response`
-              })
-            }
-          }
+  return runOneShot(sender, undefined, selected.label, (finish) => {
+    let outputResult: ApiRunnerOutput | undefined
+    const oneShot = new ApiRunner(
+      userDataDir,
+      {
+        onLog: () => {},
+        onOutput: (_run, output) => {
+          outputResult = output
         },
-        { storage: credentialStorage(), timeoutMs: CANVAS_AI_TIMEOUT_MS }
-      )
-      activeRunner = oneShot
-      try {
-        oneShot.start({
-          canvasId: randomUUID(),
-          profileId: 'canvas-ai',
-          nodeId: 'canvas-ai-chat',
-          providerId: selected.id,
-          prompt: userPrompt,
-          systemPromptOverride
-        })
-      } catch (err) {
-        finish({ ok: false, error: err instanceof Error ? err.message : String(err) })
-      }
+        onStatus: (run) => {
+          if (run.status === 'running') return
+          if (run.status === 'done' && outputResult) {
+            finish({ ok: true, reply: outputResult.text, providerLabel: outputResult.providerLabel, model: outputResult.model })
+          } else {
+            finish({ ok: false, error: run.error || `${selected.label} did not return a response` })
+          }
+        }
+      },
+      { storage: credentialStorage(), timeoutMs: CANVAS_AI_TIMEOUT_MS }
+    )
+    oneShot.start({
+      canvasId: randomUUID(),
+      profileId: 'canvas-ai',
+      nodeId: 'canvas-ai-chat',
+      providerId: selected.id,
+      prompt: userPrompt,
+      systemPromptOverride
     })
-  } finally {
-    if (sender && !sender.isDestroyed()) {
-      sender.off('destroyed', onDestroyed)
-    }
-  }
+    return () => oneShot.stopAll()
+  })
 }
 
 async function runCanvasAiViaCli(
@@ -296,74 +330,40 @@ async function runCanvasAiViaCli(
 
   const agentPrompt = buildCanvasAiAgentPrompt(contextText, req.history, prompt, false)
   const userDataDir = dirname(runner.presetsFilePath())
-  let activeRunner: CliRunner | undefined
-  let timeout: NodeJS.Timeout | undefined
-  const onDestroyed = () => {
-    activeRunner?.stopAll()
-  }
-  sender?.once('destroyed', onDestroyed)
-  try {
-    return await new Promise<CanvasAiChatResponse>((resolve) => {
-      let settled = false
-      const logLines: string[] = []
-      let totalChars = 0
-      const finish = (res: CanvasAiChatResponse) => {
-        if (settled) return
-        settled = true
-        if (timeout) clearTimeout(timeout)
-        resolve(res)
-      }
-      const oneShot = new CliRunner(userDataDir, {
-        onLog: (_run, line) => {
-          if (logLines.length >= CANVAS_AI_MAX_LOG_LINES || totalChars >= CANVAS_AI_MAX_REPLY_CHARS) return
-          logLines.push(line)
-          totalChars += line.length + 1
-        },
-        onStatus: (run) => {
-          if (run.status === 'running') return
-          if (run.status === 'done') {
-            const reply = logLines.join('\n').trim()
-            if (reply) {
-              finish({
-                ok: true,
-                reply,
-                providerLabel: selected.label,
-                model: selected.instanceAlias || selected.id
-              })
-            } else {
-              finish({ ok: false, error: `${selected.label} completed without returning text` })
-            }
-          } else {
-            finish({ ok: false, error: run.error || `${selected.label} did not return a response` })
-          }
+  return runOneShot(sender, CANVAS_AI_AGENT_TIMEOUT_MS, selected.label, (finish) => {
+    const logLines: string[] = []
+    let totalChars = 0
+    const oneShot = new CliRunner(userDataDir, {
+      onLog: (_run, line) => {
+        if (logLines.length >= CANVAS_AI_MAX_LOG_LINES || totalChars >= CANVAS_AI_MAX_REPLY_CHARS) return
+        logLines.push(line)
+        totalChars += line.length + 1
+      },
+      onStatus: (run) => {
+        if (run.status === 'running') return
+        if (run.status === 'done') {
+          const reply = logLines.join('\n').trim()
+          finish(
+            reply
+              ? { ok: true, reply, providerLabel: selected.label, model: selected.instanceAlias || selected.id }
+              : { ok: false, error: `${selected.label} completed without returning text` }
+          )
+        } else {
+          finish({ ok: false, error: run.error || `${selected.label} did not return a response` })
         }
-      })
-      activeRunner = oneShot
-      timeout = setTimeout(() => {
-        oneShot.stopAll()
-        finish({ ok: false, error: `${selected.label} timed out after ${Math.round(CANVAS_AI_AGENT_TIMEOUT_MS / 1000)}s` })
-      }, CANVAS_AI_AGENT_TIMEOUT_MS)
-      timeout.unref?.()
-      try {
-        oneShot.start({
-          canvasId: randomUUID(),
-          profileId: 'canvas-ai',
-          nodeId: 'canvas-ai-chat',
-          presetId: selected.id,
-          prompt: agentPrompt,
-          mcpUrl: '',
-          mcpToken: ''
-        })
-      } catch (err) {
-        finish({ ok: false, error: err instanceof Error ? err.message : String(err) })
       }
     })
-  } finally {
-    if (timeout) clearTimeout(timeout)
-    if (sender && !sender.isDestroyed()) {
-      sender.off('destroyed', onDestroyed)
-    }
-  }
+    oneShot.start({
+      canvasId: randomUUID(),
+      profileId: 'canvas-ai',
+      nodeId: 'canvas-ai-chat',
+      presetId: selected.id,
+      prompt: agentPrompt,
+      mcpUrl: '',
+      mcpToken: ''
+    })
+    return () => oneShot.stopAll()
+  })
 }
 
 async function runCanvasAiViaT3(
@@ -411,92 +411,57 @@ async function runCanvasAiViaT3(
   const options = sanitizeT3Options(req.t3Options)
   const agentPrompt = buildCanvasAiAgentPrompt(contextText, req.history, prompt, Boolean(reqThreadId))
 
-  let activeBridge: T3Bridge | undefined
-  let timeout: NodeJS.Timeout | undefined
-  const onDestroyed = () => {
-    activeBridge?.stopAll()
-  }
-  sender?.once('destroyed', onDestroyed)
-  try {
-    return await new Promise<CanvasAiChatResponse>((resolve) => {
-      let settled = false
-      let boundThreadId = reqThreadId
-      let syncedReply = ''
-      const logLines: string[] = []
-      let totalChars = 0
-      const finish = (res: CanvasAiChatResponse) => {
-        if (settled) return
-        settled = true
-        if (timeout) clearTimeout(timeout)
-        resolve(res)
-      }
-      const oneShot = new T3Bridge({
-        t3Home: bridge.homeDir(),
-        hooks: {
-          onLog: (_run, line) => {
-            if (logLines.length >= CANVAS_AI_MAX_LOG_LINES || totalChars >= CANVAS_AI_MAX_REPLY_CHARS) return
-            logLines.push(line)
-            totalChars += line.length + 1
-          },
-          onThreadBound: (_canvasId, threadId) => {
-            if (threadId) boundThreadId = threadId
-          },
-          onMessagesSynced: (_canvasId, threadId, messages) => {
-            if (threadId) boundThreadId = threadId
-            const latest = extractLatestAssistantReply(messages)
-            if (latest) syncedReply = latest
-          },
-          onStatus: (run) => {
-            if (run.status === 'running') return
-            if (run.status === 'done') {
-              const reply = (syncedReply || logLines.join('\n')).trim()
-              if (reply) {
-                finish({
-                  ok: true,
-                  reply,
-                  providerLabel: provider.displayName,
-                  model: model.name,
-                  t3ThreadId: boundThreadId
-                })
-              } else {
-                finish({ ok: false, error: `${provider.displayName} completed without returning text` })
-              }
-            } else {
-              finish({ ok: false, error: run.error || `${provider.displayName} did not return a response` })
-            }
+  return runOneShot(sender, CANVAS_AI_AGENT_TIMEOUT_MS, provider.displayName, (finish) => {
+    let boundThreadId = reqThreadId
+    let latestMessages: T3ThreadMessage[] | undefined
+    const logLines: string[] = []
+    let totalChars = 0
+    const oneShot = new T3Bridge({
+      t3Home: bridge.homeDir(),
+      hooks: {
+        onLog: (_run, line) => {
+          if (logLines.length >= CANVAS_AI_MAX_LOG_LINES || totalChars >= CANVAS_AI_MAX_REPLY_CHARS) return
+          logLines.push(line)
+          totalChars += line.length + 1
+        },
+        onThreadBound: (_canvasId, threadId) => {
+          if (threadId) boundThreadId = threadId
+        },
+        onMessagesSynced: (_canvasId, threadId, messages) => {
+          if (threadId) boundThreadId = threadId
+          latestMessages = messages
+        },
+        onStatus: (run) => {
+          if (run.status === 'running') return
+          if (run.status === 'done') {
+            const syncedReply = latestMessages ? extractLatestAssistantReply(latestMessages) : ''
+            const reply = (syncedReply || logLines.join('\n')).trim()
+            finish(
+              reply
+                ? { ok: true, reply, providerLabel: provider.displayName, model: model.name, t3ThreadId: boundThreadId }
+                : { ok: false, error: `${provider.displayName} completed without returning text` }
+            )
+          } else {
+            finish({ ok: false, error: run.error || `${provider.displayName} did not return a response` })
           }
         }
-      })
-      activeBridge = oneShot
-      timeout = setTimeout(() => {
-        oneShot.stopAll()
-        finish({ ok: false, error: `${provider.displayName} timed out after ${Math.round(CANVAS_AI_AGENT_TIMEOUT_MS / 1000)}s` })
-      }, CANVAS_AI_AGENT_TIMEOUT_MS)
-      timeout.unref?.()
-      try {
-        oneShot.startRun({
-          canvasId: randomUUID(),
-          profileId: 'canvas-ai',
-          nodeId: 'canvas-ai-chat',
-          canvasTitle: 'Canvas AI',
-          providerInstanceId: provider.id,
-          model: model.slug,
-          options,
-          projectId: reqProjectId,
-          threadId: reqThreadId,
-          prompt: agentPrompt,
-          mcpToken: ''
-        })
-      } catch (err) {
-        finish({ ok: false, error: err instanceof Error ? err.message : String(err) })
       }
     })
-  } finally {
-    if (timeout) clearTimeout(timeout)
-    if (sender && !sender.isDestroyed()) {
-      sender.off('destroyed', onDestroyed)
-    }
-  }
+    oneShot.startRun({
+      canvasId: randomUUID(),
+      profileId: 'canvas-ai',
+      nodeId: 'canvas-ai-chat',
+      canvasTitle: 'Canvas AI',
+      providerInstanceId: provider.id,
+      model: model.slug,
+      options,
+      projectId: reqProjectId,
+      threadId: reqThreadId,
+      prompt: agentPrompt,
+      mcpToken: ''
+    })
+    return () => oneShot.stopAll()
+  })
 }
 
 async function runCanvasAiChat(browser: Browser, req: CanvasAiChatRequest, sender?: WebContents): Promise<CanvasAiChatResponse> {
@@ -524,71 +489,64 @@ async function runCanvasAiChat(browser: Browser, req: CanvasAiChatRequest, sende
 
 /** `browsers`: the main controller and one per incognito window. */
 export function registerIpc(browsers: Iterable<Browser>): void {
-  const browserOf = (event: Sent): Browser => {
-    for (const browser of browsers) if (browser.takes(event.sender)) return browser
-    throw new Error('IPC from a view no window owns')
-  }
-  const canvasOf = (event: Sent): { canvases: Canvases; page: CanvasPage } | undefined => {
+  const pick = <T>(fn: (browser: Browser) => T | undefined): T | undefined => {
     for (const browser of browsers) {
-      const page = browser.canvases.pageOf(event.sender)
-      if (page) return { canvases: browser.canvases, page }
+      const hit = fn(browser)
+      if (hit !== undefined) return hit
     }
     return undefined
   }
+  const findBrowser = (event: Sent, pred: (browser: Browser) => boolean, err: string, take = true): Browser => {
+    for (const browser of browsers) {
+      if (pred(browser)) {
+        if (take) browser.takes(event.sender)
+        return browser
+      }
+    }
+    throw new Error(err)
+  }
+  const browserOf = (event: Sent) => findBrowser(event, (b) => b.takes(event.sender), 'IPC from a view no window owns', false)
+  const canvasOf = (event: Sent) => pick((b) => {
+    const page = b.canvases.pageOf(event.sender)
+    return page ? { canvases: b.canvases, page } : undefined
+  })
   const canvasOrThrow = (event: Sent) => {
     const canvas = canvasOf(event)
     if (!canvas) throw new Error('canvas IPC from a view that isn’t a canvas page')
     return canvas
   }
-  const canvasOrUiBrowser = (event: Sent): Browser => {
-    for (const browser of browsers) {
-      if (browser.canvases.pageOf(event.sender) || browser.ownsUi(event.sender)) {
-        browser.takes(event.sender)
-        return browser
-      }
-    }
-    throw new Error('canvas IPC from a view that isn’t a canvas page')
-  }
-  const workOf = (event: Sent): { browser: Browser; workPages: WorkPages; canvasId: ID; profileId: ID } | undefined => {
-    for (const browser of browsers) {
-      const found = browser.workPages.pageOf(event.sender)
-      if (found) return { browser, workPages: browser.workPages, canvasId: found.canvasId, profileId: found.profileId }
-    }
-    return undefined
-  }
+  const canvasOrUiBrowser = (event: Sent) =>
+    findBrowser(event, (b) => Boolean(b.canvases.pageOf(event.sender) || b.ownsUi(event.sender)), 'canvas IPC from a view that isn’t a canvas page')
+  const workOf = (event: Sent) => pick((b) => {
+    const found = b.workPages.pageOf(event.sender)
+    return found ? { browser: b, workPages: b.workPages, canvasId: found.canvasId, profileId: found.profileId } : undefined
+  })
   const workOrThrow = (event: Sent) => {
     const work = workOf(event)
     if (!work) throw new Error('work IPC from a view that isn’t a work canvas page')
     return work
   }
-  const canvasOrWorkOrUiBrowser = (event: Sent): Browser => {
-    for (const browser of browsers) {
-      if (browser.ownsUi(event.sender) || !!browser.workPages.pageOf(event.sender) || !!browser.canvases.pageOf(event.sender)) {
-        browser.takes(event.sender)
-        return browser
-      }
-    }
-    throw new Error('provider IPC from a view that isn’t UI, a canvas page, or a work canvas page')
-  }
-  const uiOrThrow = (event: Sent): Browser => {
-    for (const browser of browsers) {
-      if (browser.ownsUi(event.sender)) {
-        browser.takes(event.sender)
-        return browser
-      }
-    }
-    throw new Error('IPC from a view that isn’t YARC’s shell UI')
-  }
-  const workOrUiBrowser = (event: Sent): Browser => {
-    for (const browser of browsers) {
-      if (browser.ownsUi(event.sender) || !!browser.workPages.pageOf(event.sender)) {
-        browser.takes(event.sender)
-        return browser
-      }
-    }
-    throw new Error('provider IPC from a view that isn’t UI or a work canvas page')
-  }
+  const canvasOrWorkOrUiBrowser = (event: Sent) =>
+    findBrowser(event, (b) => Boolean(b.ownsUi(event.sender) || b.workPages.pageOf(event.sender) || b.canvases.pageOf(event.sender)), 'provider IPC from a view that isn’t UI, a canvas page, or a work canvas page')
+  const uiOrThrow = (event: Sent) => findBrowser(event, (b) => b.ownsUi(event.sender), 'IPC from a view that isn’t YARC’s shell UI')
+  const workOrUiBrowser = (event: Sent) =>
+    findBrowser(event, (b) => Boolean(b.ownsUi(event.sender) || b.workPages.pageOf(event.sender)), 'provider IPC from a view that isn’t UI or a work canvas page')
   const historyOf = (browser: Browser) => browser.profiles.get(browser.space.profileId).history
+  const handleWork = <A extends unknown[], R>(
+    channel: string,
+    fn: (ctx: { browser: Browser; workPages: WorkPages; canvasId: ID; profileId: ID }, ...args: A) => R
+  ) => handleUi(channel, (event, ...args: A) => fn(workOrThrow(event), ...args))
+  const requireRunner = <K extends 'cliRunner' | 'apiRunner'>(event: Sent, key: K, noun: string, storeName: string): NonNullable<Browser[K]> => {
+    const browser = workOrUiBrowser(event)
+    if (browser.incognito) throw new Error(`${noun} cannot be modified in Incognito windows`)
+    const runner = (browser.main ?? browser)[key]
+    if (!runner) throw new Error(`${storeName} is not configured`)
+    return runner
+  }
+  const themePackStore = (event: Sent) => {
+    const browser = uiOrThrow(event)
+    return browser.incognito ? undefined : { browser, store: (browser.main ?? browser).themePacks }
+  }
 
   handleUi(IPC.action, (event, action: Action) => {
     if (!isRecord(action) || typeof action.type !== 'string' || !action.type.trim()) {
@@ -599,16 +557,10 @@ export function registerIpc(browsers: Iterable<Browser>): void {
   handleUi(IPC.getState, (event) => browserOf(event).snapshot())
   handleUi(IPC.getOverlay, (event) => uiOrThrow(event).window.overlayMode)
   handleUi(IPC.getToast, (event) => uiOrThrow(event).toasts.showing(event.sender))
-  handleUi(IPC.search, (event, query: string) => {
-    if (typeof query !== 'string') throw new Error('query must be a string')
-    return search(uiOrThrow(event), query)
-  })
-  handleUi(IPC.suggest, (event, query: string) => {
-    if (typeof query !== 'string') throw new Error('query must be a string')
-    return suggest(uiOrThrow(event), query)
-  })
+  handleUi(IPC.search, (event, query: string) => search(uiOrThrow(event), assertStr(query, 'query')))
+  handleUi(IPC.suggest, (event, query: string) => suggest(uiOrThrow(event), assertStr(query, 'query')))
   handleUi(IPC.history, (event, query: string, offset: number, device?: string) => {
-    if (typeof query !== 'string') throw new Error('query must be a string')
+    assertStr(query, 'query')
     const browser = uiOrThrow(event)
     const fromDevice = typeof device === 'string' ? device : undefined
     return withFavicons(browser, historyOf(browser).recent(200, Math.max(0, Math.floor(Number(offset) || 0)), query, fromDevice))
@@ -617,34 +569,24 @@ export function registerIpc(browsers: Iterable<Browser>): void {
     const browser = uiOrThrow(event)
     return (browser.main ?? browser).historySync?.historyDevices(historyOf(browser)) ?? []
   })
-  handleUi(IPC.historyDelete, (event, url: string) => {
-    if (typeof url !== 'string' || !url) throw new Error('url must be a non-empty string')
-    return historyOf(uiOrThrow(event)).deleteUrl(url)
-  })
+  handleUi(IPC.historyDelete, (event, url: string) => historyOf(uiOrThrow(event)).deleteUrl(assertStr(url, 'url', true)))
   handleUi(IPC.focus, (event) => event.sender.focus())
   onUi(IPC.downloadDrag, (event, id: string) => {
-    if (typeof id !== 'string' || !id) return
-    uiOrThrow(event).downloads.drag(id, event.sender)
+    if (typeof id === 'string' && id) uiOrThrow(event).downloads.drag(id, event.sender)
   })
   handleUi(IPC.capturePick, (event, x: number, y: number, depth: number) => {
-    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(depth)) {
-      throw new Error('capturePick coordinates must be finite numbers')
-    }
+    assertFinite('capturePick', x, y, depth)
     const browser = uiOrThrow(event)
     const tab = browser.activeTab()
     return tab && browser.window.overlayMode.kind === 'capture' ? browser.canvases.pick(tab, x, y, depth) : undefined
   })
   handleUi(IPC.bendPick, (event, x: number, y: number, depth: number) => {
-    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(depth)) {
-      throw new Error('bendPick coordinates must be finite numbers')
-    }
+    assertFinite('bendPick', x, y, depth)
     const browser = uiOrThrow(event)
     return browser.bends.screens.pick(browser, x, y, depth)
   })
   handleUi(IPC.agentPick, (event, x: number, y: number) => {
-    if (!Number.isFinite(x) || !Number.isFinite(y)) {
-      throw new Error('agentPick coordinates must be finite numbers')
-    }
+    assertFinite('agentPick', x, y)
     const browser = uiOrThrow(event)
     return browser.window.overlayMode.kind === 'agent-note' ? browser.agent?.pick(x, y) : undefined
   })
@@ -670,13 +612,11 @@ export function registerIpc(browsers: Iterable<Browser>): void {
   })
   handleUi(IPC.canvasOpenUrl, (event, url: string) => {
     const { canvases, page } = canvasOrThrow(event)
-    if (typeof url !== 'string') throw new Error('url must be a string')
-    return canvases.openUrl(page.id, url)
+    return canvases.openUrl(page.id, assertStr(url, 'url'))
   })
-  handleUi(IPC.canvasSpotlightAction, (event, command: string) => {
-    if (typeof command !== 'string') throw new Error('command must be a string')
-    return canvasOrThrow(event).canvases.runSpotlightAction(command)
-  })
+  handleUi(IPC.canvasSpotlightAction, (event, command: string) =>
+    canvasOrThrow(event).canvases.runSpotlightAction(assertStr(command, 'command'))
+  )
   onUi(IPC.canvasLive, (event, cards: LiveCard[]) => {
     const canvas = canvasOf(event)
     if (canvas && Array.isArray(cards)) canvas.canvases.play(canvas.page, cards.filter(isLiveCard))
@@ -689,233 +629,149 @@ export function registerIpc(browsers: Iterable<Browser>): void {
     if (to !== 'file' && to !== 'clipboard') throw new Error('Invalid export target')
     return canvases.export(page.id, png, to)
   })
-  handleUi(IPC.canvasAiChat, (event, req: CanvasAiChatRequest) => {
-    const browser = canvasOrUiBrowser(event)
-    return runCanvasAiChat(browser, req, event.sender)
-  })
+  handleUi(IPC.canvasAiChat, (event, req: CanvasAiChatRequest) => runCanvasAiChat(canvasOrUiBrowser(event), req, event.sender))
 
-  handleUi(IPC.workLoad, (event) => {
-    const { workPages, profileId, canvasId } = workOrThrow(event)
-    return workPages.load(profileId, canvasId)
-  })
-  handleUi(IPC.workUpsertNode, (event, input: WorkNodeUpsertInput) => {
-    const { browser, profileId, canvasId } = workOrThrow(event)
-    return browser.work.upsertNode(profileId, canvasId, input)
-  })
-  handleUi(IPC.workMoveNode, (event, nodeId: ID, position: WorkNodePosition) => {
-    const { browser, profileId, canvasId } = workOrThrow(event)
-    return browser.work.moveNode(profileId, canvasId, assertNonEmptyId(nodeId, 'nodeId'), position)
-  })
-  handleUi(IPC.workDeleteNode, (event, nodeId: ID) => {
-    const { browser, profileId, canvasId } = workOrThrow(event)
-    return browser.work.deleteNode(profileId, canvasId, assertNonEmptyId(nodeId, 'nodeId'))
-  })
-  handleUi(IPC.workDeleteNodes, (event, nodeIds: ID[]) => {
-    const { browser, profileId, canvasId } = workOrThrow(event)
+  handleWork(IPC.workLoad, ({ workPages, profileId, canvasId }) => workPages.load(profileId, canvasId))
+  handleWork(IPC.workUpsertNode, ({ browser, profileId, canvasId }, input: WorkNodeUpsertInput) =>
+    browser.work.upsertNode(profileId, canvasId, input)
+  )
+  handleWork(IPC.workMoveNode, ({ browser, profileId, canvasId }, nodeId: ID, position: WorkNodePosition) =>
+    browser.work.moveNode(profileId, canvasId, assertNonEmptyId(nodeId, 'nodeId'), position)
+  )
+  handleWork(IPC.workDeleteNode, ({ browser, profileId, canvasId }, nodeId: ID) =>
+    browser.work.deleteNode(profileId, canvasId, assertNonEmptyId(nodeId, 'nodeId'))
+  )
+  handleWork(IPC.workDeleteNodes, ({ browser, profileId, canvasId }, nodeIds: ID[]) => {
     if (!Array.isArray(nodeIds)) throw new Error('nodeIds must be an array')
     if (nodeIds.length > 500) throw new Error('Too many nodeIds (max 500)')
-    const validated = nodeIds.map((id, index) => assertNonEmptyId(id, `nodeIds[${index}]`))
-    return browser.work.deleteNodes(profileId, canvasId, validated)
+    return browser.work.deleteNodes(profileId, canvasId, nodeIds.map((id, index) => assertNonEmptyId(id, `nodeIds[${index}]`)))
   })
-  handleUi(IPC.workClearCanvas, (event) => {
-    const { browser, profileId, canvasId } = workOrThrow(event)
-    return browser.work.clearCanvas(profileId, canvasId)
+  handleWork(IPC.workClearCanvas, ({ browser, profileId, canvasId }) => browser.work.clearCanvas(profileId, canvasId))
+  handleWork(IPC.workConnectNodes, ({ browser, profileId, canvasId }, input: WorkEdgeCreateInput) =>
+    browser.work.connectNodes(profileId, canvasId, input)
+  )
+  handleWork(IPC.workUpdateEdge, ({ browser, profileId, canvasId }, edgeId: ID, label: string) =>
+    browser.work.updateEdgeLabel(profileId, canvasId, assertNonEmptyId(edgeId, 'edgeId'), assertStr(label, 'label'))
+  )
+  handleWork(IPC.workDeleteEdge, ({ browser, profileId, canvasId }, edgeId: ID) =>
+    browser.work.deleteEdge(profileId, canvasId, assertNonEmptyId(edgeId, 'edgeId'))
+  )
+  handleWork(IPC.workAutoLayout, ({ browser, profileId, canvasId }) => browser.work.autoLayout(profileId, canvasId))
+  handleWork(IPC.workOpenUrl, ({ workPages }, url: string, mode?: 'peek' | 'tab' | 'split') => {
+    workPages.openUrl(assertStr(url, 'url', true), mode === 'tab' || mode === 'split' || mode === 'peek' ? mode : 'peek')
   })
-  handleUi(IPC.workConnectNodes, (event, input: WorkEdgeCreateInput) => {
-    const { browser, profileId, canvasId } = workOrThrow(event)
-    return browser.work.connectNodes(profileId, canvasId, input)
-  })
-  handleUi(IPC.workUpdateEdge, (event, edgeId: ID, label: string) => {
-    const { browser, profileId, canvasId } = workOrThrow(event)
-    const id = assertNonEmptyId(edgeId, 'edgeId')
-    if (typeof label !== 'string') throw new Error('label must be a string')
-    return browser.work.updateEdgeLabel(profileId, canvasId, id, label)
-  })
-  handleUi(IPC.workDeleteEdge, (event, edgeId: ID) => {
-    const { browser, profileId, canvasId } = workOrThrow(event)
-    return browser.work.deleteEdge(profileId, canvasId, assertNonEmptyId(edgeId, 'edgeId'))
-  })
-  handleUi(IPC.workAutoLayout, (event) => {
-    const { browser, profileId, canvasId } = workOrThrow(event)
-    return browser.work.autoLayout(profileId, canvasId)
-  })
-  handleUi(IPC.workOpenUrl, (event, url: string, mode?: 'peek' | 'tab' | 'split') => {
-    const { workPages } = workOrThrow(event)
-    if (typeof url !== 'string' || !url.trim()) throw new Error('url must be a non-empty string')
-    const cleanMode = mode === 'tab' || mode === 'split' || mode === 'peek' ? mode : 'peek'
-    workPages.openUrl(url, cleanMode)
-  })
-  handleUi(IPC.workExport, (event, format: 'markdown' | 'csv', nodeId?: ID) => {
-    const { workPages, profileId, canvasId } = workOrThrow(event)
-    if (nodeId !== undefined && typeof nodeId !== 'string') throw new Error('nodeId must be a string')
-    const cleanFormat = format === 'csv' ? 'csv' : 'markdown'
-    return workPages.export(profileId, canvasId, cleanFormat, nodeId)
+  handleWork(IPC.workExport, ({ workPages, profileId, canvasId }, format: 'markdown' | 'csv', nodeId?: ID) => {
+    if (nodeId !== undefined) assertStr(nodeId, 'nodeId')
+    return workPages.export(profileId, canvasId, format === 'csv' ? 'csv' : 'markdown', nodeId)
   })
   handleUi(IPC.workListPresets, (event) => {
     const browser = canvasOrWorkOrUiBrowser(event)
     if (browser.incognito) return { version: 1 as const, defaultPresetId: '', presets: [] }
-    const runner = (browser.main ?? browser).cliRunner
-    return runner ? runner.loadPresets() : defaultCliPresetsConfig()
+    return (browser.main ?? browser).cliRunner?.loadPresets() ?? defaultCliPresetsConfig()
   })
-  handleUi(IPC.workSavePresets, (event, config: CliPresetsConfig) => {
-    const browser = workOrUiBrowser(event)
-    if (browser.incognito) throw new Error('CLI presets cannot be modified in Incognito windows')
-    const runner = (browser.main ?? browser).cliRunner
-    if (!runner) throw new Error('CLI runner is not configured')
-    return runner.savePresets(config)
-  })
+  handleUi(IPC.workSavePresets, (event, config: CliPresetsConfig) =>
+    requireRunner(event, 'cliRunner', 'CLI presets', 'CLI runner').savePresets(config)
+  )
   handleUi(IPC.workOpenPresets, async (event) => {
     const browser = canvasOrWorkOrUiBrowser(event)
-    if (browser.incognito) return
-    const runner = (browser.main ?? browser).cliRunner
-    if (runner) await runner.openPresetsFile()
+    if (!browser.incognito) await (browser.main ?? browser).cliRunner?.openPresetsFile()
   })
   handleUi(IPC.workDetectProviders, (event) => {
     const browser = canvasOrWorkOrUiBrowser(event)
     if (browser.incognito) return { t3Available: false, cliTools: [], checkedAt: Date.now() }
     const main = browser.main ?? browser
     const t3Available = main.work.getT3Catalog().available
-    return main.cliRunner
-      ? main.cliRunner.detectCliTools(t3Available)
-      : { t3Available, cliTools: [], checkedAt: Date.now() }
+    return main.cliRunner ? main.cliRunner.detectCliTools(t3Available) : { t3Available, cliTools: [], checkedAt: Date.now() }
   })
   handleUi(IPC.workListApiProviders, (event) => {
     const browser = canvasOrWorkOrUiBrowser(event)
     if (browser.incognito) return { defaultProviderId: '', providers: [], encryptionAvailable: false }
-    const runner = (browser.main ?? browser).apiRunner
-    return runner ? runner.listProviders() : { defaultProviderId: '', providers: [], encryptionAvailable: false }
+    return (browser.main ?? browser).apiRunner?.listProviders() ?? { defaultProviderId: '', providers: [], encryptionAvailable: false }
   })
-  handleUi(IPC.workSaveApiProvider, (event, input: ApiProviderUpsertInput) => {
-    const browser = workOrUiBrowser(event)
-    if (browser.incognito) throw new Error('API providers cannot be modified in Incognito windows')
-    const runner = (browser.main ?? browser).apiRunner
-    if (!runner) throw new Error('API provider store is not configured')
-    return runner.saveProvider(assertApiProviderInput(input))
-  })
-  handleUi(IPC.workDeleteApiProvider, (event, providerId: string) => {
-    const browser = workOrUiBrowser(event)
-    if (browser.incognito) throw new Error('API providers cannot be modified in Incognito windows')
-    const runner = (browser.main ?? browser).apiRunner
-    if (!runner) throw new Error('API provider store is not configured')
-    return runner.deleteProvider(assertProviderIdArg(providerId))
-  })
-  handleUi(IPC.workSetDefaultApiProvider, (event, providerId: string) => {
-    const browser = workOrUiBrowser(event)
-    if (browser.incognito) throw new Error('API providers cannot be modified in Incognito windows')
-    const runner = (browser.main ?? browser).apiRunner
-    if (!runner) throw new Error('API provider store is not configured')
-    return runner.setDefaultProvider(assertProviderIdArg(providerId))
-  })
-  handleUi(IPC.workRunApi, (event, req: ApiRunRequest) => {
-    const { browser, profileId, canvasId } = workOrThrow(event)
+  handleUi(IPC.workSaveApiProvider, (event, input: ApiProviderUpsertInput) =>
+    requireRunner(event, 'apiRunner', 'API providers', 'API provider store').saveProvider(assertApiProviderInput(input))
+  )
+  handleUi(IPC.workDeleteApiProvider, (event, providerId: string) =>
+    requireRunner(event, 'apiRunner', 'API providers', 'API provider store').deleteProvider(assertProviderIdArg(providerId))
+  )
+  handleUi(IPC.workSetDefaultApiProvider, (event, providerId: string) =>
+    requireRunner(event, 'apiRunner', 'API providers', 'API provider store').setDefaultProvider(assertProviderIdArg(providerId))
+  )
+  handleWork(IPC.workRunApi, ({ browser, profileId, canvasId }, req: ApiRunRequest) => {
     if (browser.incognito) throw new Error('API runs are disabled in Incognito windows')
     return browser.work.runApi(profileId, canvasId, assertApiRunRequest<ApiRunRequest>(req))
   })
-  handleUi(IPC.workRunCli, (event, req: CliRunRequest) => {
-    const { browser, profileId, canvasId } = workOrThrow(event)
+  handleWork(IPC.workRunCli, ({ browser, profileId, canvasId }, req: CliRunRequest) => {
     if (browser.incognito) throw new Error('CLI runs are disabled in Incognito windows')
     return browser.work.runCli(profileId, canvasId, req)
   })
   handleUi(IPC.workT3Catalog, (event) => {
     const browser = canvasOrWorkOrUiBrowser(event)
-    if (browser.incognito) return { available: false, providers: [], favorites: [], projects: [] }
-    return (browser.main ?? browser).work.getT3Catalog()
+    return browser.incognito ? { available: false, providers: [], favorites: [], projects: [] } : (browser.main ?? browser).work.getT3Catalog()
   })
-  handleUi(IPC.workT3Binding, (event) => {
-    const { browser, profileId, canvasId } = workOrThrow(event)
-    if (browser.incognito) return null
-    return browser.work.getT3Binding(profileId, canvasId)
-  })
-  handleUi(IPC.workT3SetBinding, (event, patch: WorkCanvasT3BindingPatch) => {
-    const { browser, profileId, canvasId } = workOrThrow(event)
-    if (browser.incognito) return null
-    return browser.work.setT3Binding(profileId, canvasId, patch)
-  })
-  handleUi(IPC.workRunT3, (event, req: T3RunRequest) => {
-    const { browser, profileId, canvasId } = workOrThrow(event)
+  handleWork(IPC.workT3Binding, ({ browser, profileId, canvasId }) =>
+    browser.incognito ? null : browser.work.getT3Binding(profileId, canvasId)
+  )
+  handleWork(IPC.workT3SetBinding, ({ browser, profileId, canvasId }, patch: WorkCanvasT3BindingPatch) =>
+    browser.incognito ? null : browser.work.setT3Binding(profileId, canvasId, patch)
+  )
+  handleWork(IPC.workRunT3, ({ browser, profileId, canvasId }, req: T3RunRequest) => {
     if (browser.incognito) throw new Error('T3 runs are disabled in Incognito windows')
     return browser.work.runT3(profileId, canvasId, req)
   })
-  handleUi(IPC.workStopCli, (event) => {
-    const { browser, profileId, canvasId } = workOrThrow(event)
-    if (browser.incognito) return false
-    return browser.work.stopCli(profileId, canvasId)
-  })
-  handleUi(IPC.workRunStatus, (event) => {
-    const { browser, canvasId } = workOrThrow(event)
-    if (browser.incognito) return null
-    return browser.work.getRunStatus(canvasId)
-  })
+  handleWork(IPC.workStopCli, ({ browser, profileId, canvasId }) =>
+    browser.incognito ? false : browser.work.stopCli(profileId, canvasId)
+  )
+  handleWork(IPC.workRunStatus, ({ browser, canvasId }) =>
+    browser.incognito ? null : browser.work.getRunStatus(canvasId)
+  )
   handleUi(IPC.workClusterActivity, (event) => {
     const browser = browserOf(event)
-    if (browser.incognito) return { updatedAt: Date.now(), instances: [] }
-    const reader = (browser.main ?? browser).clusterActivity
-    return reader ? reader.snapshot() : { updatedAt: Date.now(), instances: [] }
+    return (browser.incognito ? undefined : (browser.main ?? browser).clusterActivity?.snapshot()) ?? { updatedAt: Date.now(), instances: [] }
   })
-  handleUi(IPC.workToggleSplit, (event) => {
-    const { workPages, canvasId } = workOrThrow(event)
-    return workPages.toggleSplit(canvasId)
-  })
-  handleUi(IPC.workToggleExpand, (event) => {
-    const { workPages, canvasId } = workOrThrow(event)
-    return workPages.toggleExpand(canvasId)
-  })
-  handleUi(IPC.workSyncMessages, (event) => {
-    const { browser, profileId, canvasId } = workOrThrow(event)
-    return browser.work.syncMessages(profileId, canvasId)
-  })
+  handleWork(IPC.workToggleSplit, ({ workPages, canvasId }) => workPages.toggleSplit(canvasId))
+  handleWork(IPC.workToggleExpand, ({ workPages, canvasId }) => workPages.toggleExpand(canvasId))
+  handleWork(IPC.workSyncMessages, ({ browser, profileId, canvasId }) => browser.work.syncMessages(profileId, canvasId))
 
-  handleUi(IPC.themePacksList, (event) => {
-    const browser = uiOrThrow(event)
-    return browser.incognito ? [] : (browser.main ?? browser).themePacks.listSummaries()
-  })
-  handleUi(IPC.themePacksGet, (event, id: string) => {
-    if (typeof id !== 'string') throw new Error('id must be a string')
-    const browser = uiOrThrow(event)
-    if (browser.incognito) return null
-    const pack = (browser.main ?? browser).themePacks.get(id)
-    return pack ? { pack } : null
-  })
   handleUi(IPC.themePacksImport, (event, rawJson: string) => {
-    if (typeof rawJson !== 'string') throw new Error('rawJson must be a string')
-    const browser = uiOrThrow(event)
-    if (browser.incognito) return { ok: false as const, error: 'Theme packs cannot be imported in Incognito windows' }
-    const result = (browser.main ?? browser).themePacks.importJson(rawJson)
-    if (result.ok) browser.emitAll()
+    assertStr(rawJson, 'rawJson')
+    const ctx = themePackStore(event)
+    if (!ctx) return { ok: false as const, error: 'Theme packs cannot be imported in Incognito windows' }
+    const result = ctx.store.importJson(rawJson)
+    if (result.ok) ctx.browser.emitAll()
     return result
   })
   handleUi(IPC.themePacksExport, (event, id?: string, spaceId?: ID) => {
-    if (id !== undefined && typeof id !== 'string') throw new Error('id must be a string')
-    if (spaceId !== undefined && typeof spaceId !== 'string') throw new Error('spaceId must be a string')
-    const browser = uiOrThrow(event)
-    if (browser.incognito) return undefined
-    const store = (browser.main ?? browser).themePacks
-    if (id?.trim()) return store.exportJson(id.trim())
-    const space = spaceId?.trim() ? browser.store.space(spaceId.trim()) : browser.space
+    if (id !== undefined) assertStr(id, 'id')
+    if (spaceId !== undefined) assertStr(spaceId, 'spaceId')
+    const ctx = themePackStore(event)
+    if (!ctx) return undefined
+    if (id?.trim()) return ctx.store.exportJson(id.trim())
+    const space = spaceId?.trim() ? ctx.browser.store.space(spaceId.trim()) : ctx.browser.space
     if (!space) return undefined
-    const pack = store.exportSpaceAsPack(space, space.name, browser.state.settings.enabledChromeMods)
+    const pack = ctx.store.exportSpaceAsPack(space, space.name, ctx.browser.state.settings.enabledChromeMods)
     return JSON.stringify(pack, null, 2)
   })
   handleUi(IPC.themePacksDelete, (event, id: string) => {
-    if (typeof id !== 'string') throw new Error('id must be a string')
-    const browser = uiOrThrow(event)
-    if (browser.incognito) return false
-    const deleted = (browser.main ?? browser).themePacks.delete(id)
-    if (deleted) browser.emitAll()
+    assertStr(id, 'id')
+    const ctx = themePackStore(event)
+    if (!ctx) return false
+    const deleted = ctx.store.delete(id)
+    if (deleted) ctx.browser.emitAll()
     return deleted
   })
   handleUi(IPC.themePacksApply, (event, id: string, spaceId?: ID) => {
-    if (typeof id !== 'string') throw new Error('id must be a string')
-    if (spaceId !== undefined && typeof spaceId !== 'string') throw new Error('spaceId must be a string')
-    const browser = uiOrThrow(event)
-    if (browser.incognito) return { ok: false as const, error: 'Theme packs cannot be applied in Incognito windows' }
-    const pack = (browser.main ?? browser).themePacks.get(id)
+    assertStr(id, 'id')
+    if (spaceId !== undefined) assertStr(spaceId, 'spaceId')
+    const ctx = themePackStore(event)
+    if (!ctx) return { ok: false as const, error: 'Theme packs cannot be applied in Incognito windows' }
+    const pack = ctx.store.get(id)
     if (!pack) return { ok: false as const, error: 'Theme pack not found' }
-    const space = spaceId?.trim() ? browser.store.space(spaceId.trim()) : browser.space
+    const space = spaceId?.trim() ? ctx.browser.store.space(spaceId.trim()) : ctx.browser.space
     if (!space) return { ok: false as const, error: 'Space not found' }
-    browser.dispatch({ type: 'updateSpace', id: space.id, chromeTheme: { ...pack.theme, packId: pack.id }, chromeStyle: 'space' })
+    ctx.browser.dispatch({ type: 'updateSpace', id: space.id, chromeTheme: { ...pack.theme, packId: pack.id }, chromeStyle: 'space' })
     if (pack.defaultMods) {
-      browser.dispatch({ type: 'settings', patch: { enabledChromeMods: pack.defaultMods } })
+      ctx.browser.dispatch({ type: 'settings', patch: { enabledChromeMods: pack.defaultMods } })
     }
     return { ok: true as const, pack }
   })

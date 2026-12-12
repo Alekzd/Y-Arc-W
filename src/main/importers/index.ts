@@ -11,28 +11,9 @@ import { FIRST_SPACE } from '../../shared/colors'
 import { FAVICON_MAX } from '../core/tab'
 import { SIDEBAR_WIDTH, type ArchivedTab, type ImportChoice, type PersistedState, type PinnedNode, type Profile, type Space, type Split, type TabItem } from '../../shared/types'
 import { MAX_PANES } from '../../shared/split'
-import { readArcBoosts } from './arc-boosts'
-import { parseArcSidebar, readArcJson } from './arc-sidebar'
-import { boostParts } from './boost-to-bend'
-import { countTabs, findArcRoot, findChromiumBrowsers, listProfiles, readBookmarks, readHistory, readProfileBookmarks, readProfileNames, type ImportedProfileBookmarks } from './chromium'
-import {
-  applyZenCustomKeys,
-  findZenProfiles,
-  findZenRoots,
-  readZenBookmarks,
-  readZenContainers,
-  readZenCookies,
-  readZenCustomKeys,
-  readZenExtensions,
-  readZenHistory,
-  readZenPrefs,
-  readZenSafePrefs,
-  readZenSession,
-  resolveZenProfile,
-  type ZenProfile
-} from './zen'
-import { parseZenSession, type ParsedZenSplit } from './zen-session'
-import { parseBookmarksHtml } from './bookmarks-file'
+import type { ImportedProfileBookmarks } from './chromium'
+import type { ZenProfile } from './zen'
+import type { ParsedZenSplit } from './zen-session'
 import { mergePinned, sameName, savedUrl, walkPinned } from '../../shared/tree'
 
 export type ImportSource = 'arc' | 'zen' | 'chrome' | 'bookmarks'
@@ -84,6 +65,7 @@ export class ImportScan {
 }
 
 export async function findImportChoices(): Promise<FoundChoice[]> {
+  const [{ findZenProfiles }, { findChromiumBrowsers, listProfiles }] = await Promise.all([import('./zen'), import('./chromium')])
   const zen = findZenProfiles()
   const zenChoices = zen.map((p): FoundChoice => ({ id: `zen:${p.path}`, browser: 'Zen', name: zen.length > 1 ? p.name : '', detail: 'Spaces, pinned tabs, bookmarks, cookies and history', ticked: true, source: 'zen', path: p.path, profile: p.name }))
   const chromiumChoices = findChromiumBrowsers().flatMap((b) => {
@@ -95,11 +77,13 @@ export async function findImportChoices(): Promise<FoundChoice[]> {
 
 // Arc keeps its Boosts apart from its sidebar.
 async function findBoostChoice(): Promise<FoundChoice[]> {
+  const [{ readArcBoosts }, { boostParts }] = await Promise.all([import('./arc-boosts'), import('./boost-to-bend')])
   const boosts = (await readArcBoosts(boostsDir())).filter((boost) => boostParts(boost)).length
   return boosts ? [{ id: 'arc-boosts', browser: 'Arc', name: 'Boosts', detail: `${plural(boosts, 'Boost')}, as Bends for every space`, ticked: true, source: 'arc-boosts', path: '', profile: '' }] : []
 }
 
 async function findArcChoices(): Promise<FoundChoice[]> {
+  const [{ findArcRoot, readProfileNames }, { parseArcSidebar }] = await Promise.all([import('./chromium'), import('./arc-sidebar')])
   const root = findArcRoot()
   if (!root || !existsSync(join(root, 'StorableSidebar.json'))) return []
   try {
@@ -208,6 +192,7 @@ function resolveArcSource(p: string): ArcSource {
 }
 
 async function readJson(file: string): Promise<unknown> {
+  const { readArcJson } = await import('./arc-sidebar')
   try {
     return readArcJson(await readFile(file, 'utf8'))
   } catch {
@@ -219,6 +204,7 @@ async function readJson(file: string): Promise<unknown> {
 
 async function chooseArcSource(browser: Browser, path?: string): Promise<ArcSource | undefined> {
   if (path) return resolveArcSource(path)
+  const { findArcRoot } = await import('./chromium')
   const root = findArcRoot()
   if (root && existsSync(join(root, 'StorableSidebar.json'))) {
     const choice = await ask(browser, {
@@ -380,6 +366,10 @@ async function importArc(browser: Browser, path?: string, profiles?: Set<string>
   const src = await chooseArcSource(browser, path)
   if (!src) return undefined
 
+  const [{ parseArcSidebar }, { countTabs, readHistory, readProfileBookmarks, readProfileNames }] = await Promise.all([
+    import('./arc-sidebar'),
+    import('./chromium')
+  ])
   const json = await readJson(src.sidebarFile)
   const archiveFile = join(src.root, 'StorableArchiveItems.json')
   let archive: unknown
@@ -481,6 +471,7 @@ async function importArc(browser: Browser, path?: string, profiles?: Set<string>
 }
 
 async function chooseZenProfile(browser: Browser, path?: string): Promise<ZenProfile | undefined> {
+  const { findZenProfiles, findZenRoots, resolveZenProfile } = await import('./zen')
   if (path) return resolveZenProfile(path)
   const found = findZenProfiles()
   if (found.length) {
@@ -526,6 +517,23 @@ async function importZen(browser: Browser, path?: string): Promise<string | unde
   const profile = await chooseZenProfile(browser, path)
   if (!profile) return undefined
 
+  const [
+    {
+      applyZenCustomKeys,
+      readZenBookmarks,
+      readZenContainers,
+      readZenCookies,
+      readZenCustomKeys,
+      readZenExtensions,
+      readZenHistory,
+      readZenPrefs,
+      readZenSafePrefs,
+      readZenSession
+    },
+    { parseZenSession },
+    { countTabs }
+  ] = await Promise.all([import('./zen'), import('./zen-session'), import('./chromium')])
+
   const prefs = readZenPrefs(profile.path)
   const active = prefs.get('zen.workspaces.active')
   const parsed = parseZenSession(await readZenSession(profile.path), {
@@ -549,7 +557,6 @@ async function importZen(browser: Browser, path?: string): Promise<string | unde
 
   const customKeys = readZenCustomKeys(profile.path)
   const extensions = readZenExtensions(profile.path)
-  const safePrefs = readZenSafePrefs(profile.path, prefs)
 
   const added = addSpaces(
     browser,
@@ -563,7 +570,10 @@ async function importZen(browser: Browser, path?: string): Promise<string | unde
 
   const keybindResult = applyZenCustomKeys(browser.state.settings.shortcuts, customKeys.keys, process.platform === 'darwin')
   if (keybindResult.applied > 0) browser.state.settings.shortcuts = keybindResult.shortcuts
-  if (added.replace && safePrefs.searchEngine) browser.state.settings.searchEngine = safePrefs.searchEngine
+  if (added.replace) {
+    const safePrefs = readZenSafePrefs(profile.path, prefs)
+    if (safePrefs.searchEngine) browser.state.settings.searchEngine = safePrefs.searchEngine
+  }
 
   settle(browser, added, parsed.activeSpaceId && added.spaceIds.get(parsed.activeSpaceId))
 
@@ -616,7 +626,8 @@ interface ChromiumCandidate {
   dir: string
 }
 
-function chromiumCandidates(path?: string): ChromiumCandidate[] {
+async function chromiumCandidates(path?: string): Promise<ChromiumCandidate[]> {
+  const { findChromiumBrowsers, listProfiles } = await import('./chromium')
   if (path) {
     const isProfileDir = existsSync(join(path, 'History')) || existsSync(join(path, 'Bookmarks'))
     if (isProfileDir) {
@@ -628,7 +639,8 @@ function chromiumCandidates(path?: string): ChromiumCandidate[] {
 }
 
 async function importChromium(browser: Browser, path?: string): Promise<string | undefined> {
-  const candidates = chromiumCandidates(path)
+  const { countTabs, readChromiumBookmarks, readHistory } = await import('./chromium')
+  const candidates = await chromiumCandidates(path)
   if (!candidates.length) throw new Error(path ? `No browser profile found in ${path}` : 'No Chrome, Edge or Brave profile found')
   let chosen = candidates[0]
   if (candidates.length > 1) {
@@ -645,8 +657,7 @@ async function importChromium(browser: Browser, path?: string): Promise<string |
   }
 
   const space = browser.store.activeSpace
-  const bookmarks = readBookmarks(chosen.dir)
-  const profileBookmarks = readProfileBookmarks(chosen.dir)
+  const { pinned: bookmarks, profile: profileBookmarks } = readChromiumBookmarks(chosen.dir)
   const bookmarkCount = countTabs(bookmarks)
   const activeProfile = browser.store.profile(space.profileId)
   let barAdded = 0
@@ -680,9 +691,9 @@ async function importChromium(browser: Browser, path?: string): Promise<string |
 }
 
 async function importChromiumSpace(browser: Browser, c: FoundChoice): Promise<string> {
+  const { countTabs, readChromiumBookmarks, readHistory } = await import('./chromium')
   const name = c.name || c.browser
-  const bookmarks = readBookmarks(c.path)
-  const profileBookmarks = readProfileBookmarks(c.path)
+  const { pinned: bookmarks, profile: profileBookmarks } = readChromiumBookmarks(c.path)
   const bookmarkCount = countTabs(bookmarks)
   const pinned: PinnedNode[] = bookmarks.length ? [{ kind: 'folder', id: newId(), name: 'Bookmarks', open: false, children: bookmarks }] : []
   const color = SPACE_COLORS[browser.state.spaces.length % SPACE_COLORS.length]
@@ -712,6 +723,7 @@ async function importChromiumSpace(browser: Browser, c: FoundChoice): Promise<st
 async function importBookmarksFile(browser: Browser, path?: string): Promise<string | undefined> {
   const file = path ?? (await pick(browser, { title: 'Choose a bookmarks file', filters: [{ name: 'Bookmarks', extensions: ['html', 'htm'] }], properties: ['openFile'] }))
   if (!file) return undefined
+  const [{ parseBookmarksHtml }, { countTabs }] = await Promise.all([import('./bookmarks-file'), import('./chromium')])
   const parsed = parseBookmarksHtml(await readFile(file, 'utf8'))
   const state = browser.state
   const active = browser.store.activeSpace

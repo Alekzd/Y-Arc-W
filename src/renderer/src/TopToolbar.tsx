@@ -1,4 +1,4 @@
-import type { CSSProperties } from 'react'
+import { useMemo, type CSSProperties } from 'react'
 import type { Action } from '../../shared/actions'
 import { hasBookmarkUrl } from '../../shared/bookmarks'
 import { paneIds } from '../../shared/split'
@@ -11,9 +11,7 @@ import { Icon } from './icons'
 import { getWorkAgentsByCanvas, WorkAgentChips } from './Sidebar'
 import { useBlankWindowDrag } from './useBlankWindowDrag'
 
-const TOP_TOOLBAR_DRAG_IGNORE =
-  'button, a, input, select, textarea, [role="button"], [draggable="true"], [contenteditable="true"], ' +
-  '.top-url-pill, .extension-bar, .top-toolbar-caption-spacer'
+const TOP_TOOLBAR_DRAG_IGNORE = '.top-url-pill, .extension-bar, .top-toolbar-caption-spacer'
 
 function formatUrlParts(url: string): { host: string; rest: string } | null {
   if (!url) return null
@@ -31,6 +29,14 @@ function formatUrlParts(url: string): { host: string; rest: string } | null {
 
 export function TopToolbar({ state, floating }: { state: AppState; floating?: boolean }) {
   const s = state.settings
+  const space = activeSpace(state)
+  const profile = state.profiles.find((owner) => owner.id === space.profileId)
+  const { live, url } = activeTab(state, space)
+  const isWebUrl = /^https?:/.test(url)
+  const bookmarked = useMemo(
+    () => isWebUrl && hasBookmarkUrl(profile?.bookmarks, profile?.otherBookmarks, url),
+    [isWebUrl, profile?.bookmarks, profile?.otherBookmarks, url]
+  )
   const topToolbarAutoHidden = !floating && state.topToolbarRevealed !== undefined
   const blankDrag = useBlankWindowDrag({
     disabled: !!floating || state.fullscreen,
@@ -64,9 +70,6 @@ export function TopToolbar({ state, floating }: { state: AppState; floating?: bo
       </>
     )
   }
-  const space = activeSpace(state)
-  const profile = state.profiles.find((owner) => owner.id === space.profileId)
-  const { live, url } = activeTab(state, space)
   const activeWork = space.activeItemId ? state.workCanvases?.find((canvas) => canvas.id === space.activeItemId) : undefined
   const splitWork = state.layout.splitId ? state.workCanvases?.find((canvas) => canvas.id === state.layout.splitId) : undefined
   const effectiveWork = activeWork ?? splitWork
@@ -76,13 +79,11 @@ export function TopToolbar({ state, floating }: { state: AppState; floating?: bo
   const isWorkSplit = !!effectiveWork && state.layout.splitId === effectiveWork.id && state.layout.views.length >= 2
   const isTabSplit = !effectiveWork && !!space.activeItemId && space.splits.some((sp) => paneIds(sp.root).includes(space.activeItemId!))
   const canSplitTab = !effectiveWork && !state.peek && !!live && !!space.activeItemId && !activeWork && !activeCanvas
-  const isWebUrl = /^https?:/.test(url)
   const urlParts = formatUrlParts(url)
   const workAgents = activeWork && !urlParts
     ? getWorkAgentsByCanvas(state.workCanvases ?? [], activeWork.id, state.clusterActivity).get(activeWork.id)
     : undefined
   const zoomPct = live ? zoomFactorToPercent(live.zoom) : 100
-  const bookmarked = isWebUrl && hasBookmarkUrl(profile?.bookmarks, profile?.otherBookmarks, url)
   const alignNavToContent = s.sidebarVisible && !s.sidebarRight
   const toggleShortcut = shortcutLabel('toggleSidebar') || (isMac ? 'Cmd+S' : 'Ctrl+S')
   const leadStyle = alignNavToContent ? ({ '--toolbar-lead-width': `${Math.max(44, s.sidebarWidth - 6)}px` } as CSSProperties) : undefined

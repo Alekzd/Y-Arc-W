@@ -24,6 +24,7 @@ const mac = process.platform === 'darwin'
 export const TRAFFIC_LIGHTS = { x: 13, y: 16 }
 /** Electron doesn't report the button group's width. From macOS 26 (Darwin 25), apps built with its SDK space the buttons 23pt apart instead of 20. */
 export const TRAFFIC_LIGHTS_WIDTH = Number(release().split('.')[0]) >= 25 ? 60 : 54
+const SUPPORTS_DWM_BACKDROP = process.platform === 'win32' && Number(release().split('.')[2] ?? 0) >= 22621
 export const CAPTION_H = mac ? 0 : TOP_TOOLBAR_HEIGHT
 /** The UI's --text (base.css). */
 export const captionSymbols = (dark: boolean): string => (dark ? '#f1eff6' : '#1d1b22')
@@ -62,7 +63,9 @@ export class MainWindow {
   private windowDrag: WindowDragState | undefined
   private windowDragTimer: ReturnType<typeof setInterval> | undefined
   private windowDragLastCursor: Point | undefined
+  private windowDragLastBounds: Rectangle | undefined
   private windowDragMouseUpOff: (() => void) | undefined
+  private cachedSize: { width: number; height: number } | undefined
   private nativeSizeMove = false
   onSidebarContextMenu: (() => void) | undefined
   onTopToolbarContextMenu: (() => void) | undefined
@@ -94,6 +97,13 @@ export class MainWindow {
       options.titleBarOverlay = { color: '#00000000', symbolColor: captionSymbols(this.captionDark), height: CAPTION_H }
     }
     this.win = uiWindow('index', options)
+    const updateSize = (): void => {
+      if (this.win.isDestroyed()) return
+      const [width, height] = this.win.getContentSize()
+      this.cachedSize = { width, height }
+    }
+    updateSize()
+    this.win.on('resize', updateSize)
     if (!mac) {
       const sync = () => this.syncCaption()
       nativeTheme.on('updated', sync)
@@ -101,6 +111,11 @@ export class MainWindow {
     }
     if (process.platform === 'win32' || process.platform === 'linux') {
       // Prevent Windows/Linux from replacing docked chrome right-clicks with the native window system menu.
+      const contextMenuHandlers = {
+        sidebar: () => this.onSidebarContextMenu,
+        bookmarkBar: () => this.onBookmarkBarContextMenu,
+        topToolbar: () => this.onTopToolbarContextMenu
+      }
       this.win.on('system-context-menu', (event, point) => {
         if (this.win.isDestroyed()) return
         const clientPoint = resolveSystemContextMenuClientPoint({
@@ -117,22 +132,12 @@ export class MainWindow {
           },
           clientPoint
         )
-        if (target === 'sidebar') {
-          event.preventDefault()
-          setTimeout(() => {
-            if (!this.win.isDestroyed()) this.onSidebarContextMenu?.()
-          }, 0)
-        } else if (target === 'bookmarkBar') {
-          event.preventDefault()
-          setTimeout(() => {
-            if (!this.win.isDestroyed()) this.onBookmarkBarContextMenu?.()
-          }, 0)
-        } else if (target === 'topToolbar') {
-          event.preventDefault()
-          setTimeout(() => {
-            if (!this.win.isDestroyed()) this.onTopToolbarContextMenu?.()
-          }, 0)
-        }
+        const getHandler = target ? contextMenuHandlers[target] : undefined
+        if (!getHandler) return
+        event.preventDefault()
+        setTimeout(() => {
+          if (!this.win.isDestroyed()) getHandler()?.()
+        }, 0)
       })
     }
     this.win.setMenuBarVisibility(false)
@@ -171,8 +176,11 @@ export class MainWindow {
   }
 
   size(): { width: number; height: number } {
+    if (this.win.isDestroyed()) return this.cachedSize ?? { width: 0, height: 0 }
+    if (this.cachedSize) return this.cachedSize
     const [width, height] = this.win.getContentSize()
-    return { width, height }
+    this.cachedSize = { width, height }
+    return this.cachedSize
   }
 
   isDraggingWindow(): boolean {
@@ -183,6 +191,7 @@ export class MainWindow {
     const wasDragging = this.windowDrag !== undefined
     this.windowDrag = undefined
     this.windowDragLastCursor = undefined
+    this.windowDragLastBounds = undefined
     if (this.windowDragTimer !== undefined) {
       clearInterval(this.windowDragTimer)
       this.windowDragTimer = undefined
@@ -197,6 +206,7 @@ export class MainWindow {
   private startWindowDragPolling(): void {
     if (this.windowDragTimer !== undefined) clearInterval(this.windowDragTimer)
     this.windowDragLastCursor = screen.getCursorScreenPoint()
+    this.windowDragLastBounds = undefined
     const wc = this.ui
     if (!wc.isDestroyed()) {
       this.windowDragMouseUpOff?.()
@@ -223,7 +233,11 @@ export class MainWindow {
       const { bounds, osCursorActive } = computeWindowDragBounds(drag, cursor)
       drag.osCursorActive = osCursorActive
       if (osCursorActive) {
-        this.win.setBounds(bounds)
+        const prev = this.windowDragLastBounds
+        if (!prev || prev.x !== bounds.x || prev.y !== bounds.y || prev.width !== bounds.width || prev.height !== bounds.height) {
+          this.windowDragLastBounds = bounds
+          this.win.setBounds(bounds)
+        }
       }
     }, 8)
   }
@@ -334,8 +348,7 @@ export class MainWindow {
   applyBackdrop(backdrop: ChromeBackdrop): ChromeBackdrop {
     if (this.win.isDestroyed()) return this.backdrop
     if (process.platform !== 'win32') return 'none'
-    const supportsDwmBackdrop = process.platform === 'win32' && Number(release().split('.')[2] ?? 0) >= 22621
-    const effective: ChromeBackdrop = backdrop !== 'none' && supportsDwmBackdrop ? backdrop : 'none'
+    const effective: ChromeBackdrop = backdrop !== 'none' && SUPPORTS_DWM_BACKDROP ? backdrop : 'none'
     if (effective === this.backdrop) return this.backdrop
     try {
       if (effective !== 'none') {
@@ -540,25 +553,16 @@ export class MainWindow {
   }
 
   setOverlay(mode: OverlayMode, rect: Rectangle | undefined): void {
-    this.overlayMode = mode
-    this.sendToOverlay(IPC.overlay, mode)
-    if (mode.kind === 'none' || !rect) {
-      if (this.overlayAttached) {
-        this.win.contentView.removeChildView(this.overlay)
-        this.overlayAttached = false
-        this.prunePointerStops()
-      }
-      return
-    }
-    this.overlay.setBounds(rect)
-    this.overlayAttached = true
-    this.raiseOverlay()
-    const keepFocus = mode.kind === 'sidebar' || mode.kind === 'notice' || mode.kind === 'peek' || mode.kind === 'split-drop' || mode.kind === 'tour'
-    if (!keepFocus) this.overlay.webContents.focus()
+    this.applyOverlay(mode, rect, true)
   }
 
   updateOverlayBounds(mode: OverlayMode, rect: Rectangle | undefined): void {
+    this.applyOverlay(mode, rect, false)
+  }
+
+  private applyOverlay(mode: OverlayMode, rect: Rectangle | undefined, notify: boolean): void {
     this.overlayMode = mode
+    if (notify) this.sendToOverlay(IPC.overlay, mode)
     if (mode.kind === 'none' || !rect) {
       if (this.overlayAttached) {
         this.win.contentView.removeChildView(this.overlay)
@@ -570,6 +574,10 @@ export class MainWindow {
     this.overlay.setBounds(rect)
     this.overlayAttached = true
     this.raiseOverlay()
+    if (notify) {
+      const keepFocus = mode.kind === 'sidebar' || mode.kind === 'notice' || mode.kind === 'peek' || mode.kind === 'split-drop' || mode.kind === 'tour'
+      if (!keepFocus) this.overlay.webContents.focus()
+    }
   }
 
   private raiseOverlay(): void {

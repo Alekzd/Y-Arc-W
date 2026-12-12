@@ -32,8 +32,7 @@ html, body, #root, .work-canvas-root {
   overflow-y: auto;
 }
 
-.work-canvas-stage .work-node-body:has(.work-draft-edit-wrap, .work-draft-editor, .work-draft-edit, .work-inline-textarea, .work-inline-url-input),
-.work-node-shell.is-editing .work-node-body,
+.work-canvas-stage .work-node-body:has(.work-draft-edit-wrap, .work-draft-editor, .work-inline-textarea, .work-inline-url-input),
 .work-canvas-stage .work-node-body.work-table-body {
   max-height: none;
   overflow: visible;
@@ -320,28 +319,32 @@ html, body, #root, .work-canvas-root {
 .work-title-input:focus { background: var(--work-canvas-bg); border-color: var(--work-accent); }
 .work-toolbar-sep { width: 1px; height: 18px; background: var(--work-border); flex: none; }
 
-.work-toolbar-btn,
-.work-btn,
-.work-btn-subtle {
+.work-toolbar-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 5px;
+  height: 28px;
+  padding: 0 10px;
   border: 1px solid var(--work-border);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--work-text);
   font: inherit;
+  font-size: var(--type-sm);
+  font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
   transition: background var(--duration-fade) var(--ease), border-color var(--duration-fade) var(--ease), color var(--duration-fade) var(--ease), transform var(--duration-fade) var(--ease);
 }
 
-.work-toolbar-btn { height: 28px; padding: 0 10px; border-radius: var(--radius-sm); background: transparent; color: var(--work-text); font-size: var(--type-sm); font-weight: 500; }
-.work-toolbar-btn:hover:not(:disabled), .work-btn:hover:not(:disabled) { background: var(--work-hover); border-color: var(--work-border-strong); }
-.work-toolbar-btn:active:not(:disabled), .work-btn:active:not(:disabled), .work-btn-subtle:active, .work-node-delete:active { transform: scale(0.96); }
-.work-toolbar-btn:disabled, .work-btn:disabled { opacity: 0.45; cursor: default; }
+.work-toolbar-btn:hover:not(:disabled) { background: var(--work-hover); border-color: var(--work-border-strong); }
+.work-toolbar-btn:active:not(:disabled), .work-node-delete:active { transform: scale(0.96); }
+.work-toolbar-btn:disabled { opacity: 0.45; cursor: default; }
 
 .work-toolbar-btn.is-accent { background: color-mix(in srgb, var(--work-accent) 20%, transparent); border-color: color-mix(in srgb, var(--work-accent) 50%, transparent); }
 .work-toolbar-btn.is-accent:hover:not(:disabled) { background: color-mix(in srgb, var(--work-accent) 30%, transparent); }
-.work-toolbar-btn.is-active, .work-btn.is-active { background: var(--work-hover); border-color: var(--work-border-strong); }
+.work-toolbar-btn.is-active { background: var(--work-hover); border-color: var(--work-border-strong); }
 .work-toolbar-btn.is-danger {
   background: color-mix(in srgb, var(--work-status-error) 18%, var(--work-header));
   border-color: color-mix(in srgb, var(--work-status-error) 52%, transparent);
@@ -369,7 +372,7 @@ html, body, #root, .work-canvas-root {
   flex-direction: column;
   gap: 2px;
   z-index: 20;
-  animation: work-node-enter var(--duration-pop) var(--ease);
+  animation: work-popover-enter var(--duration-pop) var(--ease);
 }
 
 .work-add-option {
@@ -512,11 +515,6 @@ html, body, #root, .work-canvas-root {
 .work-empty-desc code { font-size: var(--type-xs); padding: 1px 5px; border-radius: 4px; color: var(--work-text); }
 
 /* Node cards */
-@keyframes work-node-enter {
-  from { opacity: 0; transform: scale(0.95) translateY(8px); }
-  to { opacity: 1; transform: scale(1) translateY(0); }
-}
-
 @keyframes work-node-fade-enter {
   from { opacity: 0; }
   to { opacity: 1; }
@@ -660,25 +658,6 @@ html, body, #root, .work-canvas-root {
 
 .work-node-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 
-.work-btn {
-  height: 26px;
-  padding: 0 9px;
-  border-radius: var(--radius-sm);
-  background: var(--work-header);
-  color: var(--work-text);
-  font-size: var(--type-xs);
-  font-weight: 500;
-  max-width: 210px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.work-btn-primary { background: color-mix(in srgb, var(--work-accent) 22%, var(--work-header)); border-color: color-mix(in srgb, var(--work-accent) 48%, transparent); }
-.work-btn-primary:hover:not(:disabled) { background: color-mix(in srgb, var(--work-accent) 32%, var(--work-header)); }
-.work-btn-compact { height: 22px; padding: 0 7px; font-size: 11px; }
-.work-btn-subtle { align-self: flex-start; padding: 3px 7px; border-radius: 5px; background: transparent; color: var(--work-text-2); font-size: var(--type-xs); }
-.work-btn-subtle:hover { background: var(--work-hover); color: var(--work-text); }
-
 /* Badges */
 .work-status-badge,
 .work-reply-status-badge,
@@ -791,7 +770,6 @@ html, body, #root, .work-canvas-root {
   max-height: 78px;
   overflow-y: auto;
 }
-.work-logs-section { display: flex; flex-direction: column; gap: 6px; }
 .work-logs-tail { margin: 0; padding: 8px; font-size: 11px; line-height: 1.4; color: var(--work-text-2); max-height: 140px; overflow: auto; white-space: pre-wrap; }
 .work-card-summary { margin: 0; font-size: var(--type-md); line-height: 1.45; overflow-wrap: anywhere; color: var(--work-text); }
 .work-card-fields { margin: 0; display: flex; flex-direction: column; border-top: 1px solid var(--work-border); }
@@ -1083,11 +1061,6 @@ html, body, #root, .work-canvas-root {
   to { opacity: 1; }
 }
 
-@keyframes work-popover-enter {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-
 .work-agy-dot {
   width: 7px;
   height: 7px;
@@ -1100,23 +1073,6 @@ html, body, #root, .work-canvas-root {
   background: var(--work-agy-working, var(--work-status-running));
   animation: work-agy-pulse 1.35s ease-in-out infinite;
   will-change: transform, opacity;
-}
-
-.work-agy-dot.is-review { background: var(--work-agy-review, var(--work-status-paused)); }
-.work-agy-dot.is-done { background: var(--work-agy-done, var(--work-status-done)); }
-.work-agy-dot.is-blocked { background: var(--work-agy-blocked, var(--work-status-error)); }
-.work-agy-dot.is-idle { background: var(--work-agy-idle, var(--work-status-idle)); }
-
-.work-agy-alias {
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.02em;
-  padding: 1px 5px;
-  border-radius: var(--radius-xs);
-  background: color-mix(in srgb, var(--work-accent) 16%, transparent);
-  color: var(--work-text);
-  border: 1px solid color-mix(in srgb, var(--work-accent) 34%, transparent);
-  flex: none;
 }
 
 .work-btn-stop {
@@ -1150,52 +1106,6 @@ html, body, #root, .work-canvas-root {
 }
 
 /* Agent presence */
-.agent-mini-chip {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 22px;
-  min-width: 0;
-  padding: 0 7px 0 5px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--agent-color) 16%, var(--work-card-bg));
-  border: 1px solid color-mix(in srgb, var(--agent-color) 52%, transparent);
-  color: var(--work-text);
-  box-shadow: var(--work-agent-chip-shadow);
-  font: inherit;
-  font-size: var(--type-xs);
-  font-weight: 600;
-  line-height: 1;
-  white-space: nowrap;
-  transition: background var(--duration-fade) var(--ease), border-color var(--duration-fade) var(--ease);
-}
-
-.agent-mini-chip.is-compact {
-  width: 20px;
-  height: 20px;
-  padding: 0;
-  justify-content: center;
-  border-radius: 999px;
-  flex: none;
-}
-
-.agent-mini-chip.is-clickable { cursor: pointer; }
-.agent-mini-chip.is-clickable:hover {
-  background: color-mix(in srgb, var(--agent-color) 24%, var(--work-card-bg));
-  border-color: var(--agent-color);
-}
-
-.agent-mini-chip.is-clickable:focus-visible { outline: 2px solid var(--agent-color); outline-offset: 2px; }
-.agent-mini-icon { display: inline-flex; align-items: center; flex: none; color: var(--agent-color); }
-:root[data-appearance='light'] .agent-mini-icon {
-  color: color-mix(in oklab, var(--agent-color) 64%, var(--black));
-}
-:root[data-appearance='light'] .agent-mini-chip.is-clickable:hover {
-  border-color: color-mix(in oklab, var(--agent-color) 68%, var(--black));
-}
-.agent-mini-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-
 .agent-mini-pulse {
   width: 5px;
   height: 5px;
@@ -1238,8 +1148,6 @@ html, body, #root, .work-canvas-root {
   font-variant-numeric: tabular-nums;
   box-shadow: var(--work-agent-chip-shadow);
 }
-
-.work-canvas-root .react-flow__node:has(.work-agent-popover) { z-index: 1001 !important; }
 
 .work-agent-popover,
 .work-toolbar-agent-popover {

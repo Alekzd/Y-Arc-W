@@ -109,9 +109,7 @@ export type BendOp =
   | { op: 'scanBoosts' }
   | { op: 'importBoosts'; ids: string[]; spaces: SpaceChoice; keepOnOff: boolean }
   | { op: 'importMenu' }
-  | { op: 'importFile' }
   | { op: 'answerReview'; id: string; add: boolean; spaces: SpaceChoice }
-  | { op: 'export'; id: string; format: BendExport }
   | { op: 'openOutside'; id: string; file: BendFile }
   | { op: 'restore'; id: string; version: number }
   | { op: 'menu'; id: string }

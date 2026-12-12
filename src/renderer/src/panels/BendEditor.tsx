@@ -166,30 +166,10 @@ function Editor({ state, editing, mode, close }: { state: AppState; editing: Ben
         </div>
         <div className="bend-foot">
           <span className="bend-sub">{FOOT_NOTE[mode.tab]}</span>
-          {mode.tab === 'look' && Object.keys(bend.look).length > 0 && (
-            <button className="btn" onClick={() => change({ look: {} })}>
-              Reset look
-            </button>
-          )}
-          {mode.tab === 'code' && (
-            <button className="btn" onClick={() => dispatch({ type: 'reload' })}>
-              Reload
-            </button>
-          )}
-          {editing.fresh && (
-            <button className="btn" onClick={() => tell({ op: 'delete', id: bend.id })}>
-              Cancel
-            </button>
-          )}
-          <button
-            className="btn primary"
-            onClick={() => {
-              sendNow()
-              close()
-            }}
-          >
-            Done
-          </button>
+        {mode.tab === 'look' && Object.keys(bend.look).length > 0 && <button className="btn" onClick={() => change({ look: {} })}>Reset look</button>}
+        {mode.tab === 'code' && <button className="btn" onClick={() => dispatch({ type: 'reload' })}>Reload</button>}
+        {editing.fresh && <button className="btn" onClick={() => tell({ op: 'delete', id: bend.id })}>Cancel</button>}
+        <button className="btn primary" onClick={() => { sendNow(); close() }}>Done</button>
         </div>
       </div>
     </div>

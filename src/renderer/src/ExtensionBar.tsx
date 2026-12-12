@@ -35,7 +35,20 @@ export function useBrowserActions(partition: string, enabled = true): Set<string
     const api = browserAction()
     if (!api) return
     const onUpdate = (state: ActionState) => {
-      setIds(new Set(state.actions.map((action) => action.id)))
+      const next = new Set(state.actions.map((action) => action.id))
+      setIds((prev) => {
+        if (prev.size === next.size) {
+          let same = true
+          for (const id of next) {
+            if (!prev.has(id)) {
+              same = false
+              break
+            }
+          }
+          if (same) return prev
+        }
+        return next
+      })
       // A standalone button only redraws when one of its attributes changes.
       for (const button of document.querySelectorAll<HTMLButtonElement & { update?: () => void }>('button[is="browser-action"]')) button.update?.()
     }

@@ -21,7 +21,7 @@ import { elementBoxAt, selectedText, viewportOf } from '../core/page-scripts'
 import { uiView } from '../core/ui-view'
 import { imageOnPage } from '../net/outbound'
 import { BOARDS, RELEASES_STILL } from './whats-new-boards'
-import releasesStill from './whats-new-releases.png?asset'
+import releasesStill from './whats-new-releases.webp?asset'
 
 const MAX_IMAGE_BYTES = 25 * 1024 * 1024
 /** YARC shortcuts a focused canvas keeps for itself: ⌘D duplicates, ⌘± and ⌘0 zoom the board. */
@@ -175,7 +175,7 @@ export class Canvases {
     const canvas = this.create(space, spotlight(spotlightId)?.title)
     canvas.temporary = true
     const files = new CanvasFiles(this.root(space.profileId), canvas.id)
-    files.writeImage(RELEASES_STILL, readFileSync(releasesStill), 'image/png')
+    files.writeImage(RELEASES_STILL, readFileSync(releasesStill), 'image/webp')
     files.writeScene(BOARDS[spotlightId])
     return canvas
   }

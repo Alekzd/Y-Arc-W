@@ -1,6 +1,5 @@
 import { app, Menu, nativeTheme, type WebContents } from 'electron'
 import { join } from 'node:path'
-import { FILE_KINDS } from '../../shared/bend-formats'
 import type { BendEditorTab, BendOp, ScriptState } from '../../shared/bend-views'
 import { ambientPackCss, appliesTo, bendParts, cleanSite, EVERY_SITE, hostChain, inOrder, LARGEST_CODE, matchesAmbientSite, matchesSite, mergedLook, newBend, NOTHING_YET, pageCss, siteHost, validBend, ZAP_MODES, type Bend, type SpaceColors } from '../../shared/bends'
 import { resolveSpaceChromeTheme } from '../../shared/chrome-theme'
@@ -472,12 +471,8 @@ export class Bends implements BendHost {
           { label: 'Boosts from Arc…', click: () => this.run(browser, { op: 'scanBoosts' }) },
           { label: 'A Bend, User Style, Userscript or Hiding Rules File…', click: () => void this.files.choose(browser) }
         ]).popup({ window: browser.window.win })
-      case 'importFile':
-        return void this.files.choose(browser)
       case 'answerReview':
         return this.files.answer(browser, String(op.id), op.add === true, op.spaces === 'all' ? 'all' : 'this')
-      case 'export':
-        return bend && Object.hasOwn(FILE_KINDS, op.format) ? void this.files.export(browser, bend, op.format) : undefined
       case 'openOutside':
         return bend ? this.files.openOutside(browser, bend, op.file === 'script' ? 'script' : 'style') : undefined
       case 'restore':

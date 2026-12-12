@@ -1,190 +1,23 @@
-# YARC's design
+# Design System
 
-What YARC looks like and where each part of that look lives in the code. Values are as of 2026-11-29; when they change, the CSS is right and this file is behind.
-
-YARC's look is designed here. It is not measured or traced from another app.
+CSS is the source of truth for values. Design is original — never trace or measure another browser.
 
 ## Principles
 
-1. **The space colours the window.** One colour per space, optionally a second for a gradient. Backgrounds, the accent and folder icons are mixed from it in CSS.
-2. **The page is a card.** Web content sits 8px in from the window edge with 8px corners (`PAD` in `src/main/core/window.ts`, `setBorderRadius(8)` in `src/main/core/tab.ts`).
-3. **The sidebar is the browser.** No tab strip, no toolbar above the page.
-4. **Panels float, then leave.** They are drawn in a transparent overlay view that is attached only while something is open.
-5. **macOS first.** Vibrancy and inset traffic lights on the Mac; a 32px caption strip and a solid gradient on Windows and Linux.
+1. **Space-driven color**: Spaces set `--space` / `--space-2` via `useSpaceTheme`; `src/renderer/src/tokens.css` mixes surfaces, accents, and gradients for light (`:root`) and dark (`[data-appearance='dark']`).
+2. **Page as card**: Web content sits inset with rounded corners (`PAD` in `core/window.ts`, `setBorderRadius(8)` in `core/tab.ts`).
+3. **Sidebar as chrome**: Panels mount in a transient transparent overlay view only while open. Layering uses native view order (window UI -> tabs -> overlay -> Peek -> permission prompt), not CSS `z-index`.
+4. **Platform framing**: macOS uses vibrancy and inset traffic lights; Win/Linux use a 32px caption strip over solid gradients.
 
-## Colour
+## Tokens & Contrast
 
-Tokens are CSS custom properties in `src/renderer/src/tokens.css`: light on `:root`, dark on `:root[data-appearance='dark']`. `base.css`, `canvas.css` and `float.css` import it, so every page has the same tokens.
+- **Enforcement**: Hex literals outside `tokens.css`, `canvas.css`, and `panels/spotlights.css` fail `test/unit/design-tokens.test.ts` (no new exceptions). Shared main/CSS lengths live in `SIDEBAR_CSS_LENGTHS` (`src/shared/sidebar-geometry.ts`).
+- **Scoped surfaces**: Settings/Library share `--set-*` (`panels/settings.css`); permission prompts use neutral `--perm-*` (`prompt.css`); Canvas uses `--canvas-*` with its own theme toggle (`canvas.css`).
+- **Contrast & geometry**: Use `--text-on()` on arbitrary fills (flips near-black at oklch L >= 0.58). `--text-3` (~3.4:1) is hints/counts only. Inner radius = outer minus border.
+- **Typography**: System UI sans stack (whole-px sizes, weights 400-700) + bundled Space Grotesk 700 (`--font-display`, Latin, SIL OFL, from `yarc://ui/`).
 
-`useSpaceTheme` (`src/renderer/src/api.ts`) writes the space's colours to `--space` and `--space-2`. `applyAppearance` sets `data-appearance` from the space's `appearance`, or from the system when it has none.
+## Sea, Motion & Library UX
 
-| Token | Light | Dark |
-|---|---|---|
-| `--bg` | space 26% into `#f4f2fb` | space 22% into `#1b1a20` |
-| `--bg-2` | space-2 40% into `#e8e4f6` | space-2 34% into `#16151a` |
-| `--accent` | space 85% with black | space 70% with white |
-| `--on-accent` | text on `--accent`, from `--text-on()`: near-black once a fill's oklch lightness reaches 0.58, where it gives more contrast than white; white below. Use `--text-on()` for text on any other fill, a hovered one included | same |
-| `--space-strong` | space with oklch lightness × 0.67 | same |
-| `--text` | `#1d1b22` | `#f1eff6` |
-| `--text-2` / `--text-3` | text at 62% / 52% | text at 62% / 40% |
-| `--panel` | `#fcfbff` | `#26242c` |
-| `--panel-line` | black 8% | white 9% |
-| `--line` | text 10% | white 10% |
-| `--hover` / `--active` | white 38% / 88% | white 7% / 15% |
-| `--field` | white 55% | white 7% |
-| `--urlfield` | black 7% | black 18% |
-| `--tile` | white 10% | white 7% |
-| `--scrim` | `rgb(10 5 25 / 0.28)` | black 35% |
-
-The window background is `linear-gradient(160deg, --bg, --bg-2)`. On macOS it is `linear-gradient(170deg, --vibrant-1, --vibrant-2)` over native vibrancy. Both carry a noise layer at 22%.
-
-The same in light and dark: `--danger` `#d33`, `--warning` `#d97706`, `--success` `#30a46c`, `--disabled-opacity` 0.4, `--float` / `--float-hover` / `--float-text` for dark round controls (Peek buttons, the notice), and `--white` / `--black` for text on a coloured fill, knobs and mixing.
-
-The palette offered for a space is `SPACE_COLORS` in `src/shared/colors.ts`: `#7c6cf2` (default), `#e0607e`, `#3fa7d6`, `#3dbb8a`, `#f2a541`, `#c06cf2`, `#5b7bd6`, `#8a8a8a`, plus any colour from the HSV picker.
-
-Three surfaces keep their own colours:
-
-- Settings adds `--set-*` tokens (`panels/settings.css`); the Library uses them too.
-- The permission prompt uses neutral `--perm-*` greys and ignores the space (`prompt.css`).
-- A canvas has the shared tokens but colours itself with its own (`--canvas-accent` `#6d5dfc`, dark `#8b7eff`, `--canvas-line`, `--canvas-hover`) and has its own light/dark switch (`canvas.css`).
-
-## Type
-
-`--font` is `-apple-system, BlinkMacSystemFont, 'Segoe UI Variable Text', 'Segoe UI', Inter, system-ui, sans-serif`, at a 13px base.
-
-One font is shipped: Space Grotesk 700, Latin only (`src/renderer/src/fonts/`, SIL Open Font License, credited in `NOTICE`). `--font-display` uses it for the welcome's titles and the "Y·RC" wordmark, whose A is the Captain logo. It is bundled and served from `yarc://ui/`, never fetched.
-
-| Token | Size / weight | Used for |
-|---|---|---|
-| `--type-7xl` | 116 / 700, `--font-display` | "Hello." |
-| `--type-6xl` | 84 / 700, `--font-display` | "All aboard." |
-| `--type-5xl` | 60 / 700, `--font-display` | "Changing ships?" |
-| `--type-wordmark` | 44 / 700, `--font-display` | The "Y·RC" wordmark |
-| `--type-4xl` | 26 / 700 | About title |
-| `--type-3xl` | 20 | Command bar input, Settings section title |
-| `--type-2xl` | 16 / 600 | Sheet header |
-| `--type-xl` | 15 / 500 | Command bar result, permission prompt |
-| `--type-lg` | 14 | Sidebar tab row |
-| `--type-md` | 13 | Base: space name, pane bar, notices |
-| `--type-sm` | 12 | Secondary lines, pills, small buttons |
-| `--type-xs` | 11 / 600 | Eyebrows, key caps, result hints |
-
-Sizes are whole pixels and weights are 400, 500, 600 or 700, which every system font has.
-
-On a canvas: title 36/700, heading 24/600, body 16/400, line height 1.25.
-
-## Size and shape
-
-| Thing | Value |
-|---|---|
-| Sidebar width | 200–480, 260 by default |
-| Sidebar padding | 8 top and bottom, 10 outer side, 6 inner side; 6 between sections (`src/shared/sidebar-geometry.ts`, read by both the CSS and the main process) |
-| Top bar, pane bar, Windows caption | 32 |
-| Address field | 36, radius 10 |
-| Tab row | 40, radius 10, 2 between rows |
-| Favorite tile | 48 tall, at least 64 wide, radius 10 |
-| Bottom bar | 34 |
-| Icon button | 28, radius 7 |
-| Command bar | 766 wide; field 64, result 50 |
-| Sheet | 760 wide, 8vh from the top, at most 84vh |
-| Settings and Library | 840 × 620, at most 84vh; rail 212 |
-| Split panes | 6 apart, at most 4 |
-| Little Window bar | 47 |
-
-| Token | Radius | Used for |
-|---|---|---|
-| `--radius-xs` | 4 | Letter tile, key cap |
-| `--radius-sm` | 7 | Icon button |
-| `--radius-md` | 8 | Page card, buttons, fields |
-| `--radius-lg` | 10 | Rows and tiles |
-| `--radius-xl` | 12 | Popovers |
-| `--radius-2xl` | 14 | Panel |
-| `--radius-pill` | 999 | Pills |
-
-Without a token: 3 favicon, 16 Settings and Library sheet and the tour card.
-
-Shadows: `--active-shadow` for a selected row or tab, `--shadow-lg` for every floating panel, `--agent-edge` for the ring around a page an AI app works in, `0 1px 3px rgb(0 0 0 / 0.12)` for pills and media cards.
-
-## The Sea
-
-An animated sea behind the welcome, the start page and any space whose background is Sea (`src/renderer/src/sea/`). Its shape is `src/shared/sea.ts`; its colours are `--sea-*` tokens.
-
-- **Three times of day**, one per welcome screen: `night` (navy sky, gold moon, stars), `dawn` (violet into peach, a low sun, faint stars) and `sunrise` (lilac, a large pale sun, no stars). Each has `--sea-<time>-sky` (a gradient), `-disc`, `-glow` and `-wave-1` (back) to `-wave-4` (front). Stars are `--sea-star`.
-- **Four waves**, each a sine path twice the box's width that slides left by half and loops: 38, 26, 18 and 12 seconds, back to front. Only `transform` animates; there is no blur over the waves.
-- **In step everywhere.** A wave's `animation-delay` is minus the time since the start of its loop (`wavePhase`), so the overlay, the window and the practice page show the same sea.
-- **Moving only when seen.** Waves and stars run only with `data-moving` on `.sea` (the sea shows in the active tab of the focused window); otherwise they are paused. Reduce Motion stops them.
-- **Gold** `--gold` `#f5c451` is the moon and the welcome's first button.
-- **A space's background** is Colour or Sea (`Space.background`, the space editor). A new install's first space starts on the Sea; new and imported spaces keep their colour. A Sea space is always light (`appearanceOf` in `src/shared/sea.ts`), so the editor hides Appearance. Its colour is the Sea's (and the accent): the waves are it mixed toward `--white` and `--black`. Its second colour is the Sky's, mixed toward white into `--sea-horizon`; without one the sky stays sunrise.
-- **Favicons on light spaces** get `--favicon-edge`, a half-pixel dark halo: pages follow the system's appearance, so with macOS in dark mode a site like GitHub serves a white favicon that vanishes on a light tile.
-- **Frost.** On a Sea space the sidebar sits on `--sea-frost`, white-lilac at 72%: about as light as a colour background, with no `backdrop-filter`. The revealed sidebar puts the frost over `--panel`, since a page is under it.
-- **The start surface** (`StartSurface.tsx`) is where the page would be when no tab is open: a search field that opens the command bar, "The good parts" cards on `--panel` with See it → and a shortcut, and links in `--white`. Its heading is `--sea-ink` `#36315f`, dark ink that reads on the sunrise sky in either appearance. It draws its own sunrise sea unless the space already does. "Hide these for good" leaves only the search field (`Settings.startSurfaceHidden`).
-
-## The welcome
-
-A new profile opens on a full-window welcome in the overlay (`panels/Onboarding.tsx`, `onboarding.css`), three screens with three dots, one time of day each:
-
-- **Hello** (night): the wordmark, "Hello.", one line, a gold Let's Go (`--gold` with `--text`), "About a minute".
-- **Changing ships?** (dawn): the browsers found, in a card on `--panel` with the space's primary button; the Arc line changes on 22 December 2026 (`arcLine`).
-- **All aboard.** (sunrise): what came over, the default-browser row, and "Left on the old ship" after an Arc import; Skip the Tour (white outline) and Show Me Around (white, `--sea-ink-strong`).
-
-Text on the night and dawn sky is `--sea-light-text` `#f4f3f8` and `--sea-light-text-2` `#d4d1e6`; on the sunrise sky `--sea-ink-strong` `#1b1840` and `--sea-ink`. The wordmark's A is `panels/captain-on-dark.svg`: the Captain with his A lightened to `#b9adff` so it reads on the night sky, an artwork file like `build/icon.svg`.
-
-Leaving, the welcome sinks below the window edge in `--duration-sink`, then the sidebar slides in (`slide-in`), hidden until then. With Reduce Motion the welcome fades out instead.
-
-## The practice tour
-
-Show Me Around, Take the YARC Tour and See it → on the start surface open a practice tab (`yarc://practice`, `practice.tsx`) with five things to try in any order: hide and peek at the sidebar, the command bar, pin, split view, a Little Window. The page sits on the sunrise sea, lined up with the window's, and shows "Five things, one minute.", a checklist card on `--panel` with a `--success` progress bar, and Done badges that tick themselves. The floating tour card (`TourCard.tsx`) stays at the bottom of the page: the step, Try it with the user's own shortcut, Back and Skip this one, then Start Browsing when all five are done. The split step opens a second practice tab to drag.
-
-## Motion
-
-Short and eased out (`--ease`): `--duration-fade` 0.12s fades, `--duration-pop` 0.14s panel pop, `--duration-slide` 0.16s floating sidebar, `--duration-toast` 0.18s toast. `--duration-sink` 0.6s for the waves sinking when the welcome ends, `--duration-twinkle` 4s for stars. Without a token: 0.2s tour card, 0.35s space colour cross-fade. A toast stays 2.2s (`TOAST_MS`).
-
-With Reduce Motion on, every page stops animating except the loading spinner, the progress bar and the welcome's fade.
-
-## Icons
-
-About 67 line icons as inline paths in `src/renderer/src/icons.tsx`: 24 unit grid, `currentColor`, round caps and joins, drawn at 16px with a 1.8 stroke by default. A site without a favicon gets its first letter on a 16px `--accent` tile.
-
-## States
-
-- Hover: `--hover`.
-- Current row, tile or tab: `--active` plus `--active-shadow`.
-- Disabled: `--disabled-opacity` (40%).
-- Focused field: `--accent` border. Focused button or link: a 2px ring of `--accent` at 60%.
-- Drop target: 2px `--accent` line or outline.
-- Selected command bar result: `--space-strong` with white text.
-
-## The Library
-
-The Library (Archive, History, Downloads, Spaces) is built on the Settings shell: the panel carries both `settings` and `library`, so it has the `--set-*` tokens, the 840 × 620 size, the side rail and the cards. What is its own is in `panels/library.css` (classes prefixed `lib-`) and `panels/library-controls.tsx`.
-
-- **One size.** The window is the same size for every list, like Settings. Switching lists never resizes it; a short list leaves room, a long one scrolls.
-- **Rail.** `set-nav` with a 26px icon tile per list. A list that has a count (archived tabs, downloads, spaces) shows it at the right of its item in `--type-sm` `--text-3`, tabular figures. Up and Down move between lists.
-- **Title bar.** `set-head`: the list's name at `--type-3xl` / 700, then, when there is something to say about what the list is of (History's profile when there are several, "since YARC opened" for Downloads), a `--type-md` `--text-3` caption after it. The list's one action (Clear Archive…, Clear List, New Space) is a button at the right, before Close. Only creating something is `primary`.
-- **What stays, what scrolls.** The title bar and a list's own controls (`lib-head`: search, pills) stay; only the rows (`set-body`) scroll.
-- **Search field.** 34 tall on `--set-input` with a `--set-input-line` border, a 16px `search` icon inside at 11px in `--text-3`. Focus is an `--accent` border and a 3px ring of `--accent` at 22%, as on a Settings select. It has the keyboard when the list opens.
-- **Scope pills.** A choice that narrows a list (History's devices) is a row of pills under the field: `--radius-pill`, `--type-sm`, a `--set-input-line` border, `--text-2`. The chosen one is filled like the chosen rail item: the space's colour at 22%, no border, `--text` / 600. The row is only there when there is something to choose: with one device there are no pills.
-- **Cards.** Rows sit in a `set-card`. A list read as a timeline (History, Archive) has one card per day under a day label (`--type-sm` / 600, `--text-2`), which sticks to the top of the rows on `--set-bg`; 12 between days. Downloads and Spaces are one card.
-- **Row** (`lib-row`). 40 tall, 14 from the card's left edge, 10 between its parts, a `--panel-line` hairline between rows inset 14. Title at 500 on one line, ending in an ellipsis; the site's host follows it in `--type-sm` `--text-3`. Hover and keyboard focus are `--text` at 4%; a row that opens something takes Tab and Enter and gets an inset focus ring.
-- **Tall row** (`lib-row tall`). 56 tall for a thing with two lines (a download, a space): a 32px tile (`lib-tile`, radius `--radius-md`, the space's colour at 16% with an `--accent` icon, or the space's own colour and emoji), the name over a `--type-sm` `--text-3` line, then its button. A failed download's tile is `--danger`.
-- **A row's time.** In a timeline the time leads the row: 38 wide, `--type-sm`, tabular figures, `--text-3`.
-- **A page without a title** is called by its address without scheme, `www.`, query and fragment; the full address is the tooltip. The host isn't repeated after it.
-- **Repeats fold.** Visits in a row that read the same, on the same device (reloads, the steps of a sign-in), are one row with “3 visits” after the title. Removing it removes them all.
-- **Chip** (`lib-chip`). A fact about a row that sets it apart sits at its right as a pill: `--set-input` with a `--set-input-line` border, `--type-xs` / 600, `--text-2`, at most 150 wide. History: the computer a visit was made on, with a 12px `screen` icon, only on visits from other computers and only while every device is shown; clicking it shows that device. Archive: the space a tab was closed in, with a dot in the space's colour, when there is more than one space. Spaces: “Current”, filled with the space's colour at 22%.
-- **Row actions** that would be noise on every row (History's Remove) appear on hover or focus at the far right in a 26px icon button, in space the row always keeps, so nothing moves.
-- **Empty.** A 48px tile (radius `--radius-2xl`, the space's colour at 16%, a 22px `--accent` line icon) 96 from the top, a `--type-xl` / 600 line in `--text` saying what is missing, and under it, when the list is simply new, one `--text-3` sentence saying what will appear here. A search without results has no sentence.
-- **More rows** load when the end of the list scrolls into view. There is no button.
-
-## Layers in a window
-
-Native views, bottom to top: the window's UI (sidebar, pane bars, toasts), tab pages, the overlay (only while a panel is open), the Peek page, the permission prompt. CSS `z-index` is hardly used.
-
-## Rules these values follow
-
-- A colour used for a state (danger, warning, success, disabled, scrim) is a token in `tokens.css`, not a literal.
-- No hex colour outside `tokens.css`, `canvas.css` and `panels/spotlights.css`; `test/unit/design-tokens.test.ts` fails on one and names the few exceptions.
-- A radius, type size or duration that is on a scale uses its token. Spotlight pictures and what is drawn on a canvas keep their own values.
-- A size the main process also needs lives in `src/shared/` and reaches the CSS as a custom property (`SIDEBAR_CSS_LENGTHS`, set in `src/renderer/src/api.ts`).
-- The canvas's tokens are prefixed `--canvas-`; a spotlight picture placed on a board gets `--accent`, `--line` and `--hover` mapped from them.
-- An inner corner is the outer one less the border between them (11 inside a 12 Settings card).
-- `--text-3` is about 3.4:1 on a panel: for hints and counts, not for text someone has to read.
+- **The Sea (`src/renderer/src/sea/`)**: Four `transform`-only sine waves synced across windows/overlay/practice via negative `animation-delay` (`wavePhase`), active only when `data-moving` (visible + focused) and halted under Reduce Motion (stops everything except spinner, progress bar, welcome fade).
+- **Sea spaces**: Force light appearance, apply `--favicon-edge` halo for dark-mode white favicons, and back sidebar with `--sea-frost` (no `backdrop-filter`).
+- **Library (`panels/library.css`)**: Reuses fixed Settings shell (no resize across sections). Header/controls stay fixed while rows scroll; search autofocuses; single-choice pills hide; repeat visits fold; hover actions keep fixed width; infinite scroll loads on intersection.

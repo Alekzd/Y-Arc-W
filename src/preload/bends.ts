@@ -48,19 +48,14 @@ function take(bends: FrameBends | null, firstAnswer: boolean): void {
   else callOffAllBut(bends?.scripts ?? [])
 }
 
-const visible = (element: Element): boolean => {
-  const box = element.getBoundingClientRect()
-  return box.width > 0 && box.height > 0
-}
-
 function anchored(anchors: ZapAnchors | null): { x: number; y: number } | null {
   if (!anchors || (!anchors.role && !anchors.tag)) return null
   const wanted = anchors.text?.trim().toLowerCase()
   const candidates = document.querySelectorAll(anchors.role ? `[role="${CSS.escape(anchors.role)}"]` : CSS.escape(anchors.tag ?? ''))
   for (const element of candidates) {
-    if (!visible(element) || (wanted && !(element.textContent ?? '').trim().toLowerCase().startsWith(wanted))) continue
+    if (wanted && !(element.textContent ?? '').trim().toLowerCase().startsWith(wanted)) continue
     const box = element.getBoundingClientRect()
-    return { x: box.left + box.width / 2, y: box.top + box.height / 2 }
+    if (box.width > 0 && box.height > 0) return { x: box.left + box.width / 2, y: box.top + box.height / 2 }
   }
   return null
 }

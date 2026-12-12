@@ -6,12 +6,11 @@ import type { AppState, Rect } from '../../shared/types'
 import { activeSpace, cx, dispatch, shortcutLabel } from './api'
 import { Icon } from './icons'
 import { Sea } from './sea/Sea'
-import { useBlankWindowDrag } from './useBlankWindowDrag'
+import { INTERACTIVE_DRAG_IGNORE, useBlankWindowDrag } from './useBlankWindowDrag'
 import './start-surface.css'
 
-const START_SURFACE_DRAG_IGNORE =
-  'button, a, input, select, textarea, [role="button"], [draggable="true"], [contenteditable="true"], ' +
-  '.start-search, .start-quick-btn, .start-card, .start-links'
+const START_SURFACE_DRAG_IGNORE = '.start-search, .start-quick-btn, .start-card, .start-links'
+const START_SURFACE_CONTEXT_IGNORE = `${INTERACTIVE_DRAG_IGNORE}, .start-card, .start-links`
 
 const GOOD_PARTS: { name: string; line: string; shortcut: CommandId; seeIt: Action }[] = [
   {
@@ -71,7 +70,7 @@ export function StartSurface({ state, rect }: { state: AppState; rect: Rect }) {
       onDoubleClick={blankDrag.onDoubleClick}
       onContextMenu={(event) => {
         const target = event.target as HTMLElement | null
-        if (event.defaultPrevented || target?.closest('button, a, input, textarea, [contenteditable="true"], .start-card, .start-links')) return
+        if (event.defaultPrevented || target?.closest(START_SURFACE_CONTEXT_IGNORE)) return
         event.preventDefault()
         dispatch({ type: 'sidebarMenu' })
       }}

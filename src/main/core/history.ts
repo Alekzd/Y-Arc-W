@@ -1,6 +1,6 @@
 import { chmodSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
+import { DatabaseSync, type StatementSync } from 'node:sqlite'
 import type { SyncRecord } from '../../shared/sync'
 
 export interface HistoryEntry {
@@ -48,7 +48,21 @@ export class History {
   /** Pages can still report navigations while the app quits. */
   private closed = false
   private linked = false
+  private pruneTimer: NodeJS.Immediate | undefined
   onChange: (() => void) | undefined
+
+  private readonly stmtInsertVisit: StatementSync
+  private readonly stmtUpsertUrl: StatementSync
+  private readonly stmtUpdateTitle: StatementSync
+  private readonly stmtDeleteTitleSyncEvent: StatementSync
+  private readonly stmtInsertSyncEvent: StatementSync
+  private readonly stmtSearchNonAscii: StatementSync
+  private readonly stmtSearchStarting: StatementSync
+  private readonly stmtSearchContaining = new Map<number, StatementSync>()
+  private readonly stmtRecentAllIter: StatementSync
+  private readonly stmtRecentDeviceIter: StatementSync
+  private readonly stmtRecentAll: StatementSync
+  private readonly stmtRecentDevice: StatementSync
 
   /** Without a folder (incognito), it lives in memory. */
   constructor(dir: string | undefined, now = Date.now()) {
@@ -60,6 +74,9 @@ export class History {
     this.db.exec(`
       PRAGMA journal_mode = WAL;
       PRAGMA synchronous = NORMAL;
+      PRAGMA temp_store = MEMORY;
+      PRAGMA cache_size = -16000;
+      PRAGMA busy_timeout = 5000;
       CREATE TABLE IF NOT EXISTS urls (
         url TEXT PRIMARY KEY,
         title TEXT NOT NULL DEFAULT '',
@@ -69,6 +86,7 @@ export class History {
       CREATE TABLE IF NOT EXISTS visits (id INTEGER PRIMARY KEY, url TEXT NOT NULL, time INTEGER NOT NULL);
       CREATE INDEX IF NOT EXISTS visits_time ON visits(time);
       CREATE INDEX IF NOT EXISTS urls_last ON urls(last_visit);
+      CREATE INDEX IF NOT EXISTS urls_rank ON urls(visit_count DESC, last_visit DESC);
     `)
     const columns = this.db.prepare('PRAGMA table_info(visits)').all() as { name: string }[]
     // synced: 0 = made here and not in the sync folder yet, 1 = in the folder (sent, or received from another device).
@@ -86,7 +104,58 @@ export class History {
       CREATE TABLE IF NOT EXISTS sync_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
     `)
     this.removeDuplicateVisits()
-    this.prune(now)
+
+    this.stmtInsertVisit = this.db.prepare('INSERT OR IGNORE INTO visits (url, time) VALUES (?, ?)')
+    this.stmtUpsertUrl = this.db.prepare(
+      `INSERT INTO urls (url, title, visit_count, last_visit) VALUES (?, ?, 1, ?)
+       ON CONFLICT(url) DO UPDATE SET visit_count = visit_count + 1,
+         last_visit = MAX(urls.last_visit, excluded.last_visit),
+         title = CASE WHEN excluded.title != '' AND excluded.last_visit >= urls.last_visit THEN excluded.title ELSE urls.title END`
+    )
+    this.stmtUpdateTitle = this.db.prepare('UPDATE urls SET title = ? WHERE url = ? AND title != ?')
+    this.stmtDeleteTitleSyncEvent = this.db.prepare(`DELETE FROM sync_events WHERE kind = 'title' AND url = ?`)
+    this.stmtInsertSyncEvent = this.db.prepare('INSERT INTO sync_events (kind, url, title, time) VALUES (?, ?, ?, ?)')
+    this.stmtSearchNonAscii = this.db.prepare(
+      `SELECT url, title, visit_count AS visitCount, last_visit AS lastVisit FROM urls
+       ORDER BY visit_count DESC, last_visit DESC`
+    )
+    this.stmtSearchStarting = this.db.prepare(
+      `SELECT url, title, visit_count AS visitCount, last_visit AS lastVisit FROM urls
+       WHERE title LIKE ?1 ESCAPE '\\' OR url LIKE 'http://' || ?1 ESCAPE '\\' OR url LIKE 'https://' || ?1 ESCAPE '\\'
+         OR url LIKE 'http://www.' || ?1 ESCAPE '\\' OR url LIKE 'https://www.' || ?1 ESCAPE '\\'
+       ORDER BY visit_count DESC, last_visit DESC LIMIT 100`
+    )
+    this.stmtRecentAllIter = this.db.prepare(
+      `SELECT v.url, u.title, u.visit_count AS visitCount, u.last_visit AS lastVisit, v.time, v.device FROM visits v
+       JOIN urls u ON u.url = v.url
+       ORDER BY v.time DESC`
+    )
+    this.stmtRecentDeviceIter = this.db.prepare(
+      `SELECT v.url, u.title, u.visit_count AS visitCount, u.last_visit AS lastVisit, v.time, v.device FROM visits v
+       JOIN urls u ON u.url = v.url
+       WHERE v.device = ?
+       ORDER BY v.time DESC`
+    )
+    this.stmtRecentAll = this.db.prepare(
+      `SELECT v.url, u.title, u.visit_count AS visitCount, u.last_visit AS lastVisit, v.time, v.device FROM visits v
+       JOIN urls u ON u.url = v.url
+       WHERE (? = '' OR v.url LIKE ? ESCAPE '\\' OR u.title LIKE ? ESCAPE '\\')
+       ORDER BY v.time DESC LIMIT ? OFFSET ?`
+    )
+    this.stmtRecentDevice = this.db.prepare(
+      `SELECT v.url, u.title, u.visit_count AS visitCount, u.last_visit AS lastVisit, v.time, v.device FROM visits v
+       JOIN urls u ON u.url = v.url
+       WHERE (? = '' OR v.url LIKE ? ESCAPE '\\' OR u.title LIKE ? ESCAPE '\\') AND v.device = ?
+       ORDER BY v.time DESC LIMIT ? OFFSET ?`
+    )
+
+    if (dir) {
+      this.pruneTimer = setImmediate(() => {
+        this.pruneTimer = undefined
+        if (!this.closed) this.prune(now)
+      })
+      this.pruneTimer.unref?.()
+    }
   }
 
   /** Once: before visits were unique, importing a browser again added all its history a second time. */
@@ -119,19 +188,12 @@ export class History {
     if (this.closed || !/^https?:/.test(url)) return
     let changed = false
     this.transaction(() => {
-      const inserted = this.db.prepare('INSERT OR IGNORE INTO visits (url, time) VALUES (?, ?)').run(url, time).changes > 0
+      const inserted = this.stmtInsertVisit.run(url, time).changes > 0
       if (inserted) {
-        this.db
-          .prepare(
-            `INSERT INTO urls (url, title, visit_count, last_visit) VALUES (?, ?, 1, ?)
-             ON CONFLICT(url) DO UPDATE SET visit_count = visit_count + 1,
-               last_visit = MAX(urls.last_visit, excluded.last_visit),
-               title = CASE WHEN excluded.title != '' AND excluded.last_visit >= urls.last_visit THEN excluded.title ELSE urls.title END`
-          )
-          .run(url, title, time)
+        this.stmtUpsertUrl.run(url, title, time)
         changed = true
       } else if (title) {
-        changed = this.db.prepare('UPDATE urls SET title = ? WHERE url = ? AND title != ?').run(title, url, title).changes > 0
+        changed = this.stmtUpdateTitle.run(title, url, title).changes > 0
       }
     })
     if (changed) this.onChange?.()
@@ -139,10 +201,24 @@ export class History {
 
   setTitle(url: string, title: string): void {
     if (!title || this.closed) return
-    const changed = this.db.prepare('UPDATE urls SET title = ? WHERE url = ? AND title != ?').run(title, url, title).changes > 0
+    const changed = this.stmtUpdateTitle.run(title, url, title).changes > 0
     if (!changed || !this.linked) return
-    this.db.prepare(`DELETE FROM sync_events WHERE kind = 'title' AND url = ?`).run(url)
+    this.stmtDeleteTitleSyncEvent.run(url)
     this.queue('title', url, title, this.now())
+  }
+
+  private containingStmt(wordCount: number): StatementSync {
+    let stmt = this.stmtSearchContaining.get(wordCount)
+    if (!stmt) {
+      const everyWord = Array.from({ length: wordCount }, () => `(url LIKE ? ESCAPE '\\' OR title LIKE ? ESCAPE '\\')`).join(' AND ')
+      stmt = this.db.prepare(
+        `SELECT url, title, visit_count AS visitCount, last_visit AS lastVisit FROM urls
+         WHERE ${everyWord}
+         ORDER BY visit_count DESC, last_visit DESC LIMIT ?`
+      )
+      this.stmtSearchContaining.set(wordCount, stmt)
+    }
+    return stmt
   }
 
   /** Pages starting with the query come first, then the most visited; the caller ranks them. */
@@ -156,11 +232,7 @@ export class History {
       const lowerWords = words.map((w) => w.toLocaleLowerCase())
       const starting: HistoryEntry[] = []
       const containing: HistoryEntry[] = []
-      const stmt = this.db.prepare(
-        `SELECT url, title, visit_count AS visitCount, last_visit AS lastVisit FROM urls
-         ORDER BY visit_count DESC, last_visit DESC`
-      )
-      for (const row of stmt.iterate() as IterableIterator<HistoryEntry>) {
+      for (const row of this.stmtSearchNonAscii.iterate() as IterableIterator<HistoryEntry>) {
         const lowerTitle = row.title.toLocaleLowerCase()
         const lowerUrl = row.url.toLocaleLowerCase()
         if (
@@ -182,22 +254,11 @@ export class History {
       return [...starting, ...containing.filter((h) => !seen.has(h.url))]
     }
     const start = `${trimmed.replace(/[\\%_]/g, (m) => `\\${m}`)}%`
-    const starting = this.db
-      .prepare(
-        `SELECT url, title, visit_count AS visitCount, last_visit AS lastVisit FROM urls
-         WHERE title LIKE ?1 ESCAPE '\\' OR url LIKE 'http://' || ?1 ESCAPE '\\' OR url LIKE 'https://' || ?1 ESCAPE '\\'
-           OR url LIKE 'http://www.' || ?1 ESCAPE '\\' OR url LIKE 'https://www.' || ?1 ESCAPE '\\'
-         ORDER BY visit_count DESC, last_visit DESC LIMIT 100`
-      )
-      .all(start) as unknown as HistoryEntry[]
-    const everyWord = words.map(() => `(url LIKE ? ESCAPE '\\' OR title LIKE ? ESCAPE '\\')`).join(' AND ')
-    const containing = this.db
-      .prepare(
-        `SELECT url, title, visit_count AS visitCount, last_visit AS lastVisit FROM urls
-         WHERE ${everyWord}
-         ORDER BY visit_count DESC, last_visit DESC LIMIT ?`
-      )
-      .all(...words.flatMap((w) => [contains(w), contains(w)]), limit) as unknown as HistoryEntry[]
+    const starting = this.stmtSearchStarting.all(start) as unknown as HistoryEntry[]
+    const containing = this.containingStmt(words.length).all(
+      ...words.flatMap((w) => [contains(w), contains(w)]),
+      limit
+    ) as unknown as HistoryEntry[]
     const seen = new Set(starting.map((h) => h.url))
     return [...starting, ...containing.filter((h) => !seen.has(h.url))]
   }
@@ -210,13 +271,7 @@ export class History {
       const lowerQuery = query.toLocaleLowerCase()
       const rows: RecentVisit[] = []
       let skipped = 0
-      const stmt = this.db.prepare(
-        `SELECT v.url, u.title, u.visit_count AS visitCount, u.last_visit AS lastVisit, v.time, v.device FROM visits v
-         JOIN urls u ON u.url = v.url
-         ${device !== undefined ? 'WHERE v.device = ?' : ''}
-         ORDER BY v.time DESC`
-      )
-      const iter = (device !== undefined ? stmt.iterate(device) : stmt.iterate()) as IterableIterator<RecentVisit>
+      const iter = (device !== undefined ? this.stmtRecentDeviceIter.iterate(device) : this.stmtRecentAllIter.iterate()) as IterableIterator<RecentVisit>
       for (const row of iter) {
         if (!row.url.toLocaleLowerCase().includes(lowerQuery) && !row.title.toLocaleLowerCase().includes(lowerQuery)) continue
         if (skipped < offset) {
@@ -229,15 +284,10 @@ export class History {
       return rows
     }
     const like = contains(query)
-    const fromDevice = device === undefined ? [] : [device]
-    return this.db
-      .prepare(
-        `SELECT v.url, u.title, u.visit_count AS visitCount, u.last_visit AS lastVisit, v.time, v.device FROM visits v
-         JOIN urls u ON u.url = v.url
-         WHERE (? = '' OR v.url LIKE ? ESCAPE '\\' OR u.title LIKE ? ESCAPE '\\') ${fromDevice.length ? 'AND v.device = ?' : ''}
-         ORDER BY v.time DESC LIMIT ? OFFSET ?`
-      )
-      .all(query, like, like, ...fromDevice, limit, offset) as unknown as RecentVisit[]
+    if (device !== undefined) {
+      return this.stmtRecentDevice.all(query, like, like, device, limit, offset) as unknown as RecentVisit[]
+    }
+    return this.stmtRecentAll.all(query, like, like, limit, offset) as unknown as RecentVisit[]
   }
 
   /** The other devices with visits here. */
@@ -258,7 +308,6 @@ export class History {
   /** Returns how many were new: a visit already here (same page, same moment) is skipped. */
   import(visits: ImportedVisit[]): number {
     if (this.closed) return 0
-    const insert = this.db.prepare('INSERT OR IGNORE INTO visits (url, time) VALUES (?, ?)')
     const upsert = this.db.prepare(
       `INSERT INTO urls (url, title, visit_count, last_visit) VALUES (?, ?, 1, ?)
        ON CONFLICT(url) DO UPDATE SET visit_count = visit_count + 1,
@@ -268,7 +317,7 @@ export class History {
     let added = 0
     this.transaction(() => {
       for (const v of visits) {
-        if (!/^https?:/.test(v.url) || !insert.run(v.url, v.time).changes) continue
+        if (!/^https?:/.test(v.url) || !this.stmtInsertVisit.run(v.url, v.time).changes) continue
         upsert.run(v.url, v.title, v.time)
         added++
       }
@@ -285,7 +334,7 @@ export class History {
       if (!this.linked) return
       const time = this.now()
       this.tombstone(url, time)
-      this.db.prepare(`DELETE FROM sync_events WHERE kind = 'title' AND url = ?`).run(url)
+      this.stmtDeleteTitleSyncEvent.run(url)
       this.queue('delete', url, '', time)
     })
     this.onChange?.()
@@ -307,6 +356,10 @@ export class History {
   close(): void {
     if (this.closed) return
     this.closed = true
+    if (this.pruneTimer) {
+      clearImmediate(this.pruneTimer)
+      this.pruneTimer = undefined
+    }
     this.db.close()
   }
 
@@ -464,7 +517,7 @@ export class History {
   }
 
   private queue(kind: 'title' | 'delete' | 'clear', url: string, title: string, time: number): void {
-    this.db.prepare('INSERT INTO sync_events (kind, url, title, time) VALUES (?, ?, ?, ?)').run(kind, url, title, time)
+    this.stmtInsertSyncEvent.run(kind, url, title, time)
     this.onChange?.()
   }
 

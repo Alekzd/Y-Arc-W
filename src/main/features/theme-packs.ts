@@ -15,7 +15,6 @@ import {
 import { isChromeModId, sanitizeChromeMods, type ThemePackImportResult } from '../../shared/ipc-types.ts'
 import type { Space, ThemePackSummary } from '../../shared/types'
 
-export { THEME_PACK_ID_RE }
 export const MAX_THEME_PACK_BYTES = 64 * 1024
 export const MAX_THEME_PACKS = 200
 

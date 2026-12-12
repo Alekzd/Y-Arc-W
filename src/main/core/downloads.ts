@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process'
-import { existsSync, writeFileSync } from 'node:fs'
+import { existsSync } from 'node:fs'
+import { access, writeFile } from 'node:fs/promises'
 import { extname } from 'node:path'
 
 const DANGEROUS = new Set([
@@ -25,13 +26,16 @@ export function markFromInternet(path: string, url: string): void {
     })
   } else if (process.platform === 'win32') {
     const stream = `${path}:Zone.Identifier`
-    if (existsSync(stream)) return
-    const host = /^https?:/i.test(url) ? `\r\nHostUrl=${url}` : ''
-    try {
-      writeFileSync(stream, `[ZoneTransfer]\r\nZoneId=3${host}\r\n`)
-    } catch (err) {
+    void (async () => {
+      try {
+        await access(stream)
+        return
+      } catch {}
+      const host = /^https?:/i.test(url) ? `\r\nHostUrl=${url}` : ''
+      await writeFile(stream, `[ZoneTransfer]\r\nZoneId=3${host}\r\n`)
+    })().catch((err) => {
       console.warn('[downloads] Mark of the Web failed', (err as Error).message)
-    }
+    })
   }
 }
 

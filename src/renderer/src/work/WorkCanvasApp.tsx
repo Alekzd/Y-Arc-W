@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   Background,
@@ -40,7 +40,6 @@ import {
 import { AgentMiniChip } from '../agent-brand'
 import { cx, dispatch, useAppState, useChromeTheme } from '../api'
 import { Icon, type IconName } from '../icons'
-import { WorkChatDrawer } from './WorkChatDrawer'
 import { WorkComposer } from './WorkComposer'
 import { CardNode } from './nodes/CardNode'
 import { ChecklistNode } from './nodes/ChecklistNode'
@@ -52,9 +51,14 @@ import { WorkAgentPaths, WorkNodeClusterContext, workAgentKey } from './nodes/Wo
 import { WorkEdgeComponent, type WorkFlowEdge } from './WorkEdge'
 import './work.css'
 
+const LazyWorkChatDrawer = lazy(() =>
+  import('./WorkChatDrawer').then((m) => ({ default: m.WorkChatDrawer }))
+)
+
 export interface WorkFlowNodeData extends Record<string, unknown> {
   workNode: WorkNode
   isEntering?: boolean
+  heightBudget?: number
   activeInstances?: AgyInstanceActivity[]
   hasConnectedEdges?: boolean
   latestReply?: WorkCanvasMessage
@@ -62,7 +66,6 @@ export interface WorkFlowNodeData extends Record<string, unknown> {
   onUpdateNode: (input: WorkNodeUpsertInput) => Promise<boolean>
   onDeleteNode: (nodeId: ID) => Promise<void>
   onSelectCluster?: (nodeId: ID) => void
-  onDeleteCluster?: (nodeId: ID) => void
   onOpenChatLog?: () => void
 }
 
@@ -100,8 +103,56 @@ const EMPTY_INSTANCES: AgyInstanceActivity[] = []
 const EMPTY_MESSAGES: WorkCanvasMessage[] = []
 const DELETE_KEY_CODE = ['Backspace', 'Delete']
 const PRO_OPTIONS = { hideAttribution: true }
+const CONNECTION_LINE_STYLE: CSSProperties = { stroke: 'var(--work-accent)', strokeWidth: 2, strokeDasharray: '4 4' }
 const RESIZE_FIT_DEBOUNCE_MS = 160
 const RESIZE_FIT_WIDTH_DELTA = 60
+
+const objectiveNodeInput = (title: string, prompt: string, logs?: string[]): WorkNodeUpsertInput => ({
+  kind: 'objective',
+  title,
+  data: { kind: 'objective', prompt, status: 'idle', ...(logs ? { logs } : {}) }
+})
+
+const cardNodeInput = (
+  title: string,
+  badge: string,
+  summary: string,
+  fields: { label: string; value: string }[]
+): WorkNodeUpsertInput => ({
+  kind: 'card',
+  title,
+  data: { kind: 'card', badge, summary, fields }
+})
+
+const tableNodeInput = (
+  columns: { key: string; label: string; type: 'text' | 'money' | 'rating' }[],
+  rows: Record<string, string | number>[]
+): WorkNodeUpsertInput => ({
+  kind: 'table',
+  title: 'Comparison Table',
+  data: { kind: 'table', columns, rows }
+})
+
+const checklistNodeInput = (
+  title: string,
+  items: { id: string; text: string; checked: boolean; priority: 'high' | 'normal' }[]
+): WorkNodeUpsertInput => ({
+  kind: 'checklist',
+  title,
+  data: { kind: 'checklist', items }
+})
+
+const draftNodeInput = (title: string, content: string): WorkNodeUpsertInput => ({
+  kind: 'draft',
+  title,
+  data: { kind: 'draft', format: 'markdown', content }
+})
+
+const livePageNodeInput = (caption: string): WorkNodeUpsertInput => ({
+  kind: 'live_page',
+  title: 'Reference Page',
+  data: { kind: 'live_page', url: 'https://example.com', caption }
+})
 
 interface StarterTemplateSpec {
   id: 'research' | 'clipping' | 'spec'
@@ -121,45 +172,26 @@ const STARTER_TEMPLATES: StarterTemplateSpec[] = [
     icon: 'search',
     testId: 'work-starter-research',
     nodes: [
-      {
-        kind: 'objective',
-        title: 'Research Objective',
-        data: {
-          kind: 'objective',
-          prompt: 'Compare leading options across pricing, capabilities, and trade-offs, then summarize key takeaways.',
-          status: 'idle'
-        }
-      },
-      {
-        kind: 'table',
-        title: 'Comparison Table',
-        data: {
-          kind: 'table',
-          columns: [
-            { key: 'option', label: 'Option', type: 'text' },
-            { key: 'price', label: 'Price', type: 'money' },
-            { key: 'rating', label: 'Score', type: 'rating' },
-            { key: 'notes', label: 'Trade-off', type: 'text' }
-          ],
-          rows: [
-            { option: 'Option A', price: 29, rating: 4.5, notes: 'Fast setup, lighter feature set' },
-            { option: 'Option B', price: 59, rating: 4.8, notes: 'Broader capabilities, higher cost' }
-          ]
-        }
-      },
-      {
-        kind: 'card',
-        title: 'Summary Card',
-        data: {
-          kind: 'card',
-          badge: 'Summary',
-          summary: 'Capture the recommended choice, rationale, and remaining open questions.',
-          fields: [
-            { label: 'Top Pick', value: 'TBD' },
-            { label: 'Status', value: 'Comparing' }
-          ]
-        }
-      }
+      objectiveNodeInput(
+        'Research Objective',
+        'Compare leading options across pricing, capabilities, and trade-offs, then summarize key takeaways.'
+      ),
+      tableNodeInput(
+        [
+          { key: 'option', label: 'Option', type: 'text' },
+          { key: 'price', label: 'Price', type: 'money' },
+          { key: 'rating', label: 'Score', type: 'rating' },
+          { key: 'notes', label: 'Trade-off', type: 'text' }
+        ],
+        [
+          { option: 'Option A', price: 29, rating: 4.5, notes: 'Fast setup, lighter feature set' },
+          { option: 'Option B', price: 59, rating: 4.8, notes: 'Broader capabilities, higher cost' }
+        ]
+      ),
+      cardNodeInput('Summary Card', 'Summary', 'Capture the recommended choice, rationale, and remaining open questions.', [
+        { label: 'Top Pick', value: 'TBD' },
+        { label: 'Status', value: 'Comparing' }
+      ])
     ],
     edges: [
       { sourceIndex: 0, targetIndex: 1, label: 'compares' },
@@ -173,37 +205,15 @@ const STARTER_TEMPLATES: StarterTemplateSpec[] = [
     icon: 'globe',
     testId: 'work-starter-clipping',
     nodes: [
-      {
-        kind: 'objective',
-        title: 'Clipping Goal',
-        data: {
-          kind: 'objective',
-          prompt: 'Collect reference pages, extract key evidence, and organize takeaways into structured notes.',
-          status: 'idle'
-        }
-      },
-      {
-        kind: 'live_page',
-        title: 'Reference Page',
-        data: {
-          kind: 'live_page',
-          url: 'https://example.com',
-          caption: 'Reference slot ready to open in Peek, Split, or New Tab.'
-        }
-      },
-      {
-        kind: 'card',
-        title: 'Notes Card',
-        data: {
-          kind: 'card',
-          badge: 'Notes',
-          summary: 'Record clipped excerpts, source citations, and follow-up links here.',
-          fields: [
-            { label: 'Topic', value: 'Reference' },
-            { label: 'Status', value: 'Collecting' }
-          ]
-        }
-      }
+      objectiveNodeInput(
+        'Clipping Goal',
+        'Collect reference pages, extract key evidence, and organize takeaways into structured notes.'
+      ),
+      livePageNodeInput('Reference slot ready to open in Peek, Split, or New Tab.'),
+      cardNodeInput('Notes Card', 'Notes', 'Record clipped excerpts, source citations, and follow-up links here.', [
+        { label: 'Topic', value: 'Reference' },
+        { label: 'Status', value: 'Collecting' }
+      ])
     ],
     edges: [
       { sourceIndex: 0, targetIndex: 1, label: 'source' },
@@ -217,37 +227,20 @@ const STARTER_TEMPLATES: StarterTemplateSpec[] = [
     icon: 'checklist',
     testId: 'work-starter-spec',
     nodes: [
-      {
-        kind: 'objective',
-        title: 'Specification Goal',
-        data: {
-          kind: 'objective',
-          prompt: 'Define scope, design decisions, edge cases, and sign-off criteria before implementation.',
-          status: 'idle'
-        }
-      },
-      {
-        kind: 'draft',
-        title: 'Draft Spec',
-        data: {
-          kind: 'draft',
-          format: 'markdown',
-          content: '# Overview\n\nDefine goals, scope, and constraints.\n\n## Design\n\n- Core components\n- Interfaces and state flow\n\n## Open Questions\n\n- Track unresolved decisions here'
-        }
-      },
-      {
-        kind: 'checklist',
-        title: 'Action Checklist',
-        data: {
-          kind: 'checklist',
-          items: [
-            { id: 'spec-1', text: 'Confirm scope and acceptance criteria', checked: false, priority: 'high' },
-            { id: 'spec-2', text: 'Verify error handling and edge cases', checked: false, priority: 'high' },
-            { id: 'spec-3', text: 'Review performance and security impact', checked: false, priority: 'normal' },
-            { id: 'spec-4', text: 'Complete final review sign-off', checked: false, priority: 'normal' }
-          ]
-        }
-      }
+      objectiveNodeInput(
+        'Specification Goal',
+        'Define scope, design decisions, edge cases, and sign-off criteria before implementation.'
+      ),
+      draftNodeInput(
+        'Draft Spec',
+        '# Overview\n\nDefine goals, scope, and constraints.\n\n## Design\n\n- Core components\n- Interfaces and state flow\n\n## Open Questions\n\n- Track unresolved decisions here'
+      ),
+      checklistNodeInput('Action Checklist', [
+        { id: 'spec-1', text: 'Confirm scope and acceptance criteria', checked: false, priority: 'high' },
+        { id: 'spec-2', text: 'Verify error handling and edge cases', checked: false, priority: 'high' },
+        { id: 'spec-3', text: 'Review performance and security impact', checked: false, priority: 'normal' },
+        { id: 'spec-4', text: 'Complete final review sign-off', checked: false, priority: 'normal' }
+      ])
     ],
     edges: [
       { sourceIndex: 0, targetIndex: 1, label: 'drafts' },
@@ -300,80 +293,69 @@ const FIT_VIEW_OPTIONS: FitViewOptions = {
 function buildSampleNode(kind: WorkNodeKind): WorkNodeUpsertInput {
   switch (kind) {
     case 'objective':
-      return {
-        kind: 'objective',
-        title: 'Research Objective',
-        data: {
-          kind: 'objective',
-          prompt: 'Gather key sources, compare findings, and synthesize structured results.',
-          status: 'idle',
-          logs: ['Initialized objective node']
-        }
-      }
+      return objectiveNodeInput(
+        'Research Objective',
+        'Gather key sources, compare findings, and synthesize structured results.',
+        ['Initialized objective node']
+      )
     case 'card':
-      return {
-        kind: 'card',
-        title: 'Summary Card',
-        data: {
-          kind: 'card',
-          badge: 'Note',
-          summary: 'Concise findings or structured metadata.',
-          fields: [
-            { label: 'Status', value: 'Draft' },
-            { label: 'Owner', value: 'Local' }
-          ]
-        }
-      }
+      return cardNodeInput('Summary Card', 'Note', 'Concise findings or structured metadata.', [
+        { label: 'Status', value: 'Draft' },
+        { label: 'Owner', value: 'Local' }
+      ])
     case 'table':
-      return {
-        kind: 'table',
-        title: 'Comparison Table',
-        data: {
-          kind: 'table',
-          columns: [
-            { key: 'item', label: 'Item', type: 'text' },
-            { key: 'price', label: 'Price', type: 'money' },
-            { key: 'rating', label: 'Rating', type: 'rating' }
-          ],
-          rows: [
-            { item: 'Option A', price: 29, rating: 4.5 },
-            { item: 'Option B', price: 49, rating: 4.8 }
-          ]
-        }
-      }
+      return tableNodeInput(
+        [
+          { key: 'item', label: 'Item', type: 'text' },
+          { key: 'price', label: 'Price', type: 'money' },
+          { key: 'rating', label: 'Rating', type: 'rating' }
+        ],
+        [
+          { item: 'Option A', price: 29, rating: 4.5 },
+          { item: 'Option B', price: 49, rating: 4.8 }
+        ]
+      )
     case 'checklist':
-      return {
-        kind: 'checklist',
-        title: 'Action Items',
-        data: {
-          kind: 'checklist',
-          items: [
-            { id: 'item-1', text: 'Define requirements', checked: true, priority: 'normal' },
-            { id: 'item-2', text: 'Verify primary sources', checked: false, priority: 'high' }
-          ]
-        }
-      }
+      return checklistNodeInput('Action Items', [
+        { id: 'item-1', text: 'Define requirements', checked: true, priority: 'normal' },
+        { id: 'item-2', text: 'Verify primary sources', checked: false, priority: 'high' }
+      ])
     case 'draft':
-      return {
-        kind: 'draft',
-        title: 'Working Draft',
-        data: {
-          kind: 'draft',
-          format: 'markdown',
-          content: '# Notes\n\nEdit this draft directly inside the node.'
-        }
-      }
+      return draftNodeInput('Working Draft', '# Notes\n\nEdit this draft directly inside the node.')
     case 'live_page':
-      return {
-        kind: 'live_page',
-        title: 'Reference Page',
-        data: {
-          kind: 'live_page',
-          url: 'https://example.com',
-          caption: 'Reference URL ready to open in Peek, Split, or New Tab.'
-        }
-      }
+      return livePageNodeInput('Reference URL ready to open in Peek, Split, or New Tab.')
   }
+}
+
+function useWindowDismiss(
+  active: boolean,
+  onDismiss: () => void,
+  containerRef?: RefObject<HTMLElement | null>,
+  returnFocusRef?: RefObject<HTMLElement | null>
+) {
+  useEffect(() => {
+    if (!active) return
+    const onBlur = () => onDismiss()
+    window.addEventListener('blur', onBlur)
+    if (!containerRef) return () => window.removeEventListener('blur', onBlur)
+    const onPointerDown = (event: PointerEvent) => {
+      if (!containerRef.current?.contains(event.target as globalThis.Node)) onDismiss()
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      event.stopPropagation()
+      onDismiss()
+      returnFocusRef?.current?.focus()
+    }
+    window.addEventListener('pointerdown', onPointerDown, true)
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      window.removeEventListener('blur', onBlur)
+      window.removeEventListener('pointerdown', onPointerDown, true)
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }, [active, onDismiss, containerRef, returnFocusRef])
 }
 
 function pairGroupKey(a: ID, b: ID): string {
@@ -605,7 +587,6 @@ function WorkCanvasInner() {
         return { ...prev, messages: synced }
       })
     } catch {
-      // Ignore message sync failures if run/bridge is idle.
     }
   }, [])
 
@@ -614,7 +595,16 @@ function WorkCanvasInner() {
     void syncMessages()
   }, [snapshot?.canvas.id, runInfo?.status, syncMessages])
 
+  const objectiveStatusKey = useMemo(
+    () =>
+      snapshot?.nodes
+        .flatMap((n) => (n.data.kind === 'objective' ? [`${n.id}:${n.data.status}`] : []))
+        .join('|') ?? '',
+    [snapshot?.nodes]
+  )
+
   useEffect(() => {
+    if (!snapshot?.canvas.id) return
     let alive = true
     window.arc.workRunStatus().then(
       (status: CliRunInfo | null) => {
@@ -630,56 +620,20 @@ function WorkCanvasInner() {
     return () => {
       alive = false
     }
-  }, [snapshot?.canvas.id, clusterActivity])
+  }, [snapshot?.canvas.id, objectiveStatusKey, clusterActivity?.activeRunId])
 
   useEffect(() => {
     if (snapshot) setTitleDraft(snapshot.canvas.title)
   }, [snapshot?.canvas.title])
 
-  useEffect(() => {
-    if (!addMenuOpen) return
-    const onPointerDown = (event: PointerEvent) => {
-      if (!addMenuRef.current?.contains(event.target as globalThis.Node)) setAddMenuOpen(false)
-    }
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return
-      event.preventDefault()
-      event.stopPropagation()
-      setAddMenuOpen(false)
-    }
-    const onBlur = () => setAddMenuOpen(false)
-    window.addEventListener('pointerdown', onPointerDown, true)
-    window.addEventListener('keydown', onKeyDown)
-    window.addEventListener('blur', onBlur)
-    return () => {
-      window.removeEventListener('pointerdown', onPointerDown, true)
-      window.removeEventListener('keydown', onKeyDown)
-      window.removeEventListener('blur', onBlur)
-    }
-  }, [addMenuOpen])
+  const closeAddMenu = useCallback(() => setAddMenuOpen(false), [])
+  const closeAgentPopover = useCallback(() => setAgentPopoverOpen(false), [])
+  const clearRegionDrag = useCallback(() => setRegionDrag(null), [])
+  const handleCloseChatDrawer = useCallback(() => setChatDrawerOpen(false), [])
 
-  useEffect(() => {
-    if (!agentPopoverOpen) return
-    const onPointerDown = (event: PointerEvent) => {
-      if (!agentPopoverRef.current?.contains(event.target as globalThis.Node)) setAgentPopoverOpen(false)
-    }
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return
-      event.preventDefault()
-      event.stopPropagation()
-      setAgentPopoverOpen(false)
-      agentToggleRef.current?.focus()
-    }
-    const onBlur = () => setAgentPopoverOpen(false)
-    window.addEventListener('pointerdown', onPointerDown, true)
-    window.addEventListener('keydown', onKeyDown)
-    window.addEventListener('blur', onBlur)
-    return () => {
-      window.removeEventListener('pointerdown', onPointerDown, true)
-      window.removeEventListener('keydown', onKeyDown)
-      window.removeEventListener('blur', onBlur)
-    }
-  }, [agentPopoverOpen])
+  useWindowDismiss(addMenuOpen, closeAddMenu, addMenuRef)
+  useWindowDismiss(agentPopoverOpen, closeAgentPopover, agentPopoverRef, agentToggleRef)
+  useWindowDismiss(Boolean(regionDrag), clearRegionDrag)
 
   const upsertNode = useCallback(
     async (input: WorkNodeUpsertInput): Promise<WorkNode | null> => {
@@ -798,16 +752,6 @@ function WorkCanvasInner() {
     [setNodes]
   )
 
-  const handleDeleteNodeCluster = useCallback(
-    (nodeId: ID) => {
-      const current = snapshotRef.current
-      if (!current) return
-      const clusterIds = getConnectedCluster([nodeId], current.nodes, current.edges)
-      void performDelete(clusterIds, [])
-    },
-    [performDelete]
-  )
-
   const handleOpenChatLog = useCallback(() => {
     setChatDrawerOpen(true)
   }, [])
@@ -817,10 +761,9 @@ function WorkCanvasInner() {
       onUpdateNode: handleUpdateNode,
       onDeleteNode: handleDeleteNode,
       onSelectCluster: handleSelectNodeCluster,
-      onDeleteCluster: handleDeleteNodeCluster,
       onOpenChatLog: handleOpenChatLog
     }),
-    [handleUpdateNode, handleDeleteNode, handleSelectNodeCluster, handleDeleteNodeCluster, handleOpenChatLog]
+    [handleUpdateNode, handleDeleteNode, handleSelectNodeCluster, handleOpenChatLog]
   )
 
   const handleMoveEnd: OnMoveEnd = useCallback((event) => {
@@ -1038,10 +981,9 @@ function WorkCanvasInner() {
   const clusterContextValue = useMemo(
     () => ({
       connectedNodeIds,
-      onSelectCluster: nodeActions.onSelectCluster,
-      onDeleteCluster: nodeActions.onDeleteCluster
+      onSelectCluster: nodeActions.onSelectCluster
     }),
-    [connectedNodeIds, nodeActions.onSelectCluster, nodeActions.onDeleteCluster]
+    [connectedNodeIds, nodeActions.onSelectCluster]
   )
 
   const handleFocusNode = useCallback(
@@ -1071,7 +1013,6 @@ function WorkCanvasInner() {
           draggingNodeIdsRef.current.has(workNode.id) && prevNode
             ? prevNode.position
             : { x: workNode.position.x, y: workNode.position.y }
-        const heightBudget = `${estimateWorkNodeSize(workNode).height}px`
         const isEntering = enteringIds.has(workNode.id)
         const nextActiveInstances = activeInstancesByNodeId.get(workNode.id) ?? EMPTY_INSTANCES
         const instancesUnchanged = sameActiveInstances(prevNode?.data.activeInstances, nextActiveInstances)
@@ -1079,6 +1020,28 @@ function WorkCanvasInner() {
         const hasConnectedEdges = connectedNodeIds.has(workNode.id)
         const latestReply = workNode.kind === 'objective' ? latestReplyByNodeId.get(workNode.id) : undefined
         const nodeMessageCount = workNode.kind === 'objective' ? messageCount : undefined
+        const latestReplyText = latestReply?.text.trim() ? latestReply.text : undefined
+        const hasActions = workNode.data.kind === 'objective'
+          ? Boolean(
+              workNode.data.status === 'running' ||
+                (workNode.data.logs?.length ?? 0) > 0 ||
+                (nodeMessageCount ?? 0) > 0 ||
+                Boolean(latestReplyText)
+            )
+          : false
+        const canReuseHeight =
+          prevNode &&
+          prevNode.data.workNode === workNode &&
+          prevNode.data.heightBudget !== undefined &&
+          (workNode.kind !== 'objective' ||
+            (prevNode.data.latestReply === latestReply && prevNode.data.messageCount === nodeMessageCount))
+        const numericHeightBudget = canReuseHeight
+          ? prevNode.data.heightBudget!
+          : estimateWorkNodeSize(
+              workNode,
+              workNode.kind === 'objective' ? { latestReplyText, hasActions } : undefined
+            ).height
+        const heightBudget = `${numericHeightBudget}px`
 
         if (
           prevNode &&
@@ -1088,6 +1051,7 @@ function WorkCanvasInner() {
           prevStyleBudget === heightBudget &&
           prevNode.data.workNode === workNode &&
           prevNode.data.isEntering === isEntering &&
+          prevNode.data.heightBudget === numericHeightBudget &&
           prevNode.data.hasConnectedEdges === hasConnectedEdges &&
           prevNode.data.latestReply === latestReply &&
           prevNode.data.messageCount === nodeMessageCount &&
@@ -1095,7 +1059,6 @@ function WorkCanvasInner() {
           prevNode.data.onUpdateNode === nodeActions.onUpdateNode &&
           prevNode.data.onDeleteNode === nodeActions.onDeleteNode &&
           prevNode.data.onSelectCluster === nodeActions.onSelectCluster &&
-          prevNode.data.onDeleteCluster === nodeActions.onDeleteCluster &&
           prevNode.data.onOpenChatLog === nodeActions.onOpenChatLog
         ) {
           if (prev[index] !== prevNode) changed = true
@@ -1116,6 +1079,7 @@ function WorkCanvasInner() {
           data: {
             workNode,
             isEntering,
+            heightBudget: numericHeightBudget,
             activeInstances: instancesUnchanged
               ? (prevNode?.data.activeInstances ?? EMPTY_INSTANCES)
               : nextActiveInstances,
@@ -1125,7 +1089,6 @@ function WorkCanvasInner() {
             onUpdateNode: nodeActions.onUpdateNode,
             onDeleteNode: nodeActions.onDeleteNode,
             onSelectCluster: nodeActions.onSelectCluster,
-            onDeleteCluster: nodeActions.onDeleteCluster,
             onOpenChatLog: nodeActions.onOpenChatLog
           }
         }
@@ -1280,13 +1243,6 @@ function WorkCanvasInner() {
   }, [setEdges, setNodes])
 
   useEffect(() => {
-    if (!regionDrag) return
-    const onBlur = () => setRegionDrag(null)
-    window.addEventListener('blur', onBlur)
-    return () => window.removeEventListener('blur', onBlur)
-  }, [regionDrag])
-
-  useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.isComposing || event.keyCode === 229) return
       const target = event.target as HTMLElement | null
@@ -1296,7 +1252,7 @@ function WorkCanvasInner() {
           target.tagName === 'TEXTAREA' ||
           target.tagName === 'SELECT' ||
           target.isContentEditable ||
-          !!target.closest('.work-chat-drawer, .work-composer, .work-modal-backdrop, [role="dialog"], .work-agent-popover'))
+          !!target.closest('.work-chat-drawer, .work-composer, .work-provider-modal-backdrop, [role="dialog"], .work-agent-popover'))
       ) {
         return
       }
@@ -1476,7 +1432,6 @@ function WorkCanvasInner() {
       const active = await window.arc.workToggleSplit()
       setSplitActive(active)
     } catch {
-      // Ignore if window has no active split partner.
     }
   }
 
@@ -1980,7 +1935,7 @@ function WorkCanvasInner() {
             selectionMode={SelectionMode.Partial}
             selectionKeyCode="Shift"
             panOnDrag={canvasTool === 'select' ? [1, 2] : true}
-            connectionLineStyle={{ stroke: 'var(--work-accent)', strokeWidth: 2, strokeDasharray: '4 4' }}
+            connectionLineStyle={CONNECTION_LINE_STYLE}
             fitView
             fitViewOptions={FIT_VIEW_OPTIONS}
             minZoom={0.2}
@@ -2025,15 +1980,19 @@ function WorkCanvasInner() {
           </div>
         ) : null}
 
-        <WorkChatDrawer
-          open={chatDrawerOpen}
-          messages={messages}
-          isRunning={isRunActive}
-          hasAgentBar={Boolean(appState?.agentBarVisible)}
-          onSync={syncMessages}
-          onClose={() => setChatDrawerOpen(false)}
-          onFocusNode={handleFocusNode}
-        />
+        {chatDrawerOpen ? (
+          <Suspense fallback={null}>
+            <LazyWorkChatDrawer
+              open
+              messages={messages}
+              isRunning={isRunActive}
+              hasAgentBar={Boolean(appState?.agentBarVisible)}
+              onSync={syncMessages}
+              onClose={handleCloseChatDrawer}
+              onFocusNode={handleFocusNode}
+            />
+          </Suspense>
+        ) : null}
 
         {nodeCount === 0 ? (
           <div className={cx('work-empty-overlay', appState?.agentBarVisible && 'has-agent-bar')}>

@@ -1,10 +1,11 @@
 import { execFile } from 'node:child_process'
 import { gunzipSync, gzipSync } from 'node:zlib'
 import { randomBytes } from 'node:crypto'
-import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, rmSync } from 'node:fs'
 import { readdir, readFile, stat } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import type { SyncRecord } from '../../shared/sync'
+import { writeFileAtomic } from '../core/atomic-file.ts'
 import type { History } from '../core/history'
 import { currentKey, parseHeader, sealWith, SyncCryptoError, unsealWith, type Keyring, type SyncHeader } from './crypto.ts'
 import { deviceInfo, type DeviceInfo } from './device.ts'
@@ -364,10 +365,7 @@ function requestDownload(paths: string[]): void {
 
 /** Writes to a temporary name, then renames, so other devices never see half a file from this side. */
 export function writeAtomic(path: string, data: Buffer): void {
-  const dir = join(path, '..')
-  mkdirSync(dir, { recursive: true })
-  const tmp = join(dir, `.${newSyncId()}.tmp`)
-  writeFileSync(tmp, data)
-  renameSync(tmp, path)
+  mkdirSync(dirname(path), { recursive: true })
+  writeFileAtomic(path, data)
 }
 

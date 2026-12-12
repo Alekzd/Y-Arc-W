@@ -9,6 +9,7 @@ export type Level = 'error' | 'warn' | 'info'
 export class LogFile {
   readonly file: string
   private readonly now: () => Date
+  private dirEnsured = false
 
   constructor(file: string, now: () => Date = () => new Date()) {
     this.file = file
@@ -17,9 +18,13 @@ export class LogFile {
 
   write(level: Level, text: string): void {
     try {
-      mkdirSync(dirname(this.file), { recursive: true })
+      if (!this.dirEnsured) {
+        mkdirSync(dirname(this.file), { recursive: true })
+        this.dirEnsured = true
+      }
       if (sizeOf(this.file) > MAX_BYTES) renameSync(this.file, `${this.file}.old`)
-      appendFileSync(this.file, `${this.now().toISOString()} ${level.toUpperCase()} ${text}\n`, { mode: 0o600 })
+      const line = `${this.now().toISOString()} ${level.toUpperCase()} ${text}\n`
+      appendFileSync(this.file, line, { mode: 0o600 })
     } catch {}
   }
 }

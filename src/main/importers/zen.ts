@@ -44,6 +44,15 @@ const SESSION_MOZLZ4_MAX = 64 * 1024 * 1024
 const SEARCH_MOZLZ4_MAX = 4 * 1024 * 1024
 const ZEN_TEXT_MAX = 8 * 1024 * 1024
 
+function readJsonSafe<T>(file: string, parse: (json: unknown) => T, fallback: T): T {
+  if (!isSafeRegularFile(file, ZEN_TEXT_MAX)) return fallback
+  try {
+    return parse(JSON.parse(readFileSync(file, 'utf8')))
+  } catch {
+    return fallback
+  }
+}
+
 function isSafeRegularFile(path: string, maxBytes: number): boolean {
   try {
     const st = lstatSync(path)
@@ -114,13 +123,7 @@ export function readZenPrefs(dir: string): Map<string, string | number | boolean
 }
 
 export function readZenContainers(dir: string): Map<number, string> {
-  const file = join(dir, 'containers.json')
-  if (!isSafeRegularFile(file, ZEN_TEXT_MAX)) return new Map()
-  try {
-    return parseContainers(JSON.parse(readFileSync(file, 'utf8')))
-  } catch {
-    return new Map()
-  }
+  return readJsonSafe(join(dir, 'containers.json'), parseContainers, new Map())
 }
 
 export async function readZenHistory(dir: string, limit = 50_000): Promise<ImportedVisit[]> {
@@ -359,28 +362,22 @@ const ZEN_KEY_COMMAND_MAP: Record<string, string> = {
 }
 
 const MOD_ORDER = ['Mod', 'Ctrl', 'Cmd', 'Alt', 'Shift'] as const
+const MOD_ALIASES: Record<string, string> = {
+  accel: 'Mod',
+  mod: 'Mod',
+  ctrl: 'Ctrl',
+  control: 'Ctrl',
+  cmd: 'Cmd',
+  command: 'Cmd',
+  meta: 'Cmd',
+  os: 'Cmd',
+  alt: 'Alt',
+  option: 'Alt',
+  shift: 'Shift'
+}
 
 function normalizeModifier(raw: string): string | undefined {
-  switch (raw.trim().toLowerCase()) {
-    case 'accel':
-    case 'mod':
-      return 'Mod'
-    case 'ctrl':
-    case 'control':
-      return 'Ctrl'
-    case 'cmd':
-    case 'command':
-    case 'meta':
-    case 'os':
-      return 'Cmd'
-    case 'alt':
-    case 'option':
-      return 'Alt'
-    case 'shift':
-      return 'Shift'
-    default:
-      return undefined
-  }
+  return MOD_ALIASES[raw.trim().toLowerCase()]
 }
 
 const VK_MAP: Record<string, string> = {
@@ -496,13 +493,7 @@ export function parseZenCustomKeys(json: unknown, mac = process.platform === 'da
 }
 
 export function readZenCustomKeys(dir: string, mac = process.platform === 'darwin'): ParsedZenCustomKeys {
-  const file = join(dir, 'customKeys.json')
-  if (!isSafeRegularFile(file, ZEN_TEXT_MAX)) return { keys: [], skippedEmpty: 0, skippedInvalid: 0 }
-  try {
-    return parseZenCustomKeys(JSON.parse(readFileSync(file, 'utf8')), mac)
-  } catch {
-    return { keys: [], skippedEmpty: 0, skippedInvalid: 0 }
-  }
+  return readJsonSafe(join(dir, 'customKeys.json'), (json) => parseZenCustomKeys(json, mac), { keys: [], skippedEmpty: 0, skippedInvalid: 0 })
 }
 
 /** Applies mapped Zen custom keys only when the target command exists in runtime BINDINGS and does not conflict. */
@@ -619,13 +610,7 @@ export function parseZenExtensions(json: unknown): ParsedZenExtensions {
 }
 
 export function readZenExtensions(dir: string): ParsedZenExtensions {
-  const file = join(dir, 'extensions.json')
-  if (!isSafeRegularFile(file, ZEN_TEXT_MAX)) return { extensions: [], skippedSystem: 0, skippedDisabled: 0 }
-  try {
-    return parseZenExtensions(JSON.parse(readFileSync(file, 'utf8')))
-  } catch {
-    return { extensions: [], skippedSystem: 0, skippedDisabled: 0 }
-  }
+  return readJsonSafe(join(dir, 'extensions.json'), parseZenExtensions, { extensions: [], skippedSystem: 0, skippedDisabled: 0 })
 }
 
 export interface ZenSafePrefs {

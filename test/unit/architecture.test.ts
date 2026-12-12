@@ -109,3 +109,16 @@ test('a Bend’s script, the one script YARC did not write, runs in an isolated 
 test('preloads are built standalone: a sandboxed preload can’t load a chunk shared with another', () => {
   assert.match(readFileSync('electron.vite.config.ts', 'utf8'), /preload: \{\s*build: \{[^}]*isolatedEntries: true/)
 })
+
+test('shared uses strip-types-safe TypeScript: no enum, namespace, or constructor parameter properties', () => {
+  const disallowed = /(?:^|[;{}])\s*(?:export\s+)?(?:declare\s+)?(?:const\s+)?(?:enum|namespace)\s+[A-Za-z_$]|\bconstructor\s*\([^)]*\b(?:public|private|protected|readonly)\b/m
+  const hits = sources('src/shared').filter((file) => disallowed.test(codeOf(file)))
+  assert.deepEqual(hits, [])
+})
+
+test('e2e specs contain no .only() or fixed waitForTimeout()', () => {
+  const disallowed = /\.only\s*\(|\bwaitForTimeout\s*\(/
+  const specs = globSync('**/*.spec.ts', { cwd: 'test/e2e' }).map((file) => `test/e2e/${file.replaceAll('\\', '/')}`)
+  const hits = specs.filter((file) => disallowed.test(codeOf(file)))
+  assert.deepEqual(hits, [])
+})

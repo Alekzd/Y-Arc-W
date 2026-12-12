@@ -40,7 +40,7 @@ const NEARBY_SEARCH = 20_000
 type RemoteLocation = Extract<SyncLocation, { kind: 'cloud' | 'server' }>
 
 export class HistorySync {
-  status: HistorySyncStatus
+  private _status: HistorySyncStatus | undefined
   private engine: SyncEngine | undefined
   private header: SyncHeader | undefined
   private master: Buffer | undefined
@@ -58,12 +58,19 @@ export class HistorySync {
   private credential: string | undefined
   private signingIn: AbortController | undefined
   private sidebar: SidebarSync | undefined
-  private name = deviceName(this.dir)
+  private _name: string | undefined
   private others = new Map<string, DeviceInfo>()
 
   constructor(host: SyncHost) {
     this.host = host
-    this.status = this.offStatus()
+  }
+
+  get status(): HistorySyncStatus {
+    return (this._status ??= this.offStatus())
+  }
+
+  private get name(): string {
+    return (this._name ??= deviceName(this.dir))
   }
 
   start(): void {
@@ -485,7 +492,7 @@ export class HistorySync {
   }
 
   setDeviceName(name: string): void {
-    this.name = saveDeviceName(this.dir, name)
+    this._name = saveDeviceName(this.dir, name)
     if (this.status.state === 'on') this.setStatus(this.status)
     this.passSoon()
   }
@@ -690,7 +697,7 @@ export class HistorySync {
 
   private setStatus(status: HistorySyncStatus): void {
     const linking = this.syncsSpaces() ? this.sidebar?.linking : undefined
-    this.status = status.state === 'on' ? { ...status, peers: this.nearby?.peerCount, linking, deviceName: this.name } : status
+    this._status = status.state === 'on' ? { ...status, peers: this.nearby?.peerCount, linking, deviceName: this.name } : status
     this.host.emitSoon()
   }
 

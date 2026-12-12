@@ -4,7 +4,7 @@ import logo from '../../../../build/icon.svg'
 import { arc } from '../api'
 import { Icon, type IconName } from '../icons'
 import { SeaPicture, SeaStartPage, SeaStill, SeaTurnItOn } from './spotlight-sea'
-import { AiApps, AiAppsConnect, AiAppsInCharge, AiAppsReads } from './spotlight-agent'
+import { AI_APPS_FACTS, AiApps } from './spotlight-agent'
 import './spotlights.css'
 
 export function MiniWindow({ tabs = 4, active = 0, children }: { tabs?: number; active?: number; children?: ReactNode }) {
@@ -179,107 +179,87 @@ function PasswordGate({ icon, children }: { icon: IconName; children: ReactNode 
   )
 }
 
+function HistoryStage({ icon, title, subtitle, rows, sealed }: { icon: IconName; title: string; subtitle: string; rows: string[]; sealed?: boolean }) {
+  return (
+    <section className={sealed ? 'hs-stage hs-sealed' : 'hs-stage'}>
+      <header>
+        <Icon name={icon} size={28} />
+        <h4>{title}</h4>
+        <p>{subtitle}</p>
+      </header>
+      <HistoryList rows={rows} />
+    </section>
+  )
+}
+
 function HistorySyncFlow() {
   return (
     <div className="hs-flow">
-      <section className="hs-stage">
-        <header>
-          <Icon name="screen" size={28} />
-          <h4>This computer</h4>
-          <p>Your history, as you browsed it</p>
-        </header>
-        <HistoryList rows={SYNCED_PAGES} />
-      </section>
+      <HistoryStage icon="screen" title="This computer" subtitle="Your history, as you browsed it" rows={SYNCED_PAGES} />
       <PasswordGate icon="lock">
         Sealed with
         <br />
         your password
       </PasswordGate>
-      <section className="hs-stage hs-sealed">
-        <header>
-          <Icon name="folder" size={28} />
-          <h4>A place you own</h4>
-          <p>It only ever sees this</p>
-        </header>
-        <HistoryList rows={SEALED_FILES} />
-      </section>
+      <HistoryStage icon="folder" title="A place you own" subtitle="It only ever sees this" rows={SEALED_FILES} sealed />
       <PasswordGate icon="unlock">
         Opened with
         <br />
         the same one
       </PasswordGate>
-      <section className="hs-stage">
-        <header>
-          <Icon name="screen" size={28} />
-          <h4>Your other computer</h4>
-          <p>Same password, same history</p>
-        </header>
-        <HistoryList rows={SYNCED_PAGES} />
-      </section>
+      <HistoryStage icon="screen" title="Your other computer" subtitle="Same password, same history" rows={SYNCED_PAGES} />
     </div>
   )
 }
 
-const TURN_IT_ON = ['Open Settings and choose Sync', 'Pick where the files live', 'Choose a sync password', 'Repeat on your other computer']
-const PLACES: { icon: IconName; name: string }[] = [
-  { icon: 'cloud', name: 'iCloud Drive' },
-  { icon: 'folder', name: 'A synced folder' },
-  { icon: 'server', name: 'Your own server' },
-  { icon: 'nearby', name: 'Nearby computers' }
-]
-const WHO_CAN_READ_IT = [
-  { who: 'Not YARC: no account, no server', canRead: false },
-  { who: 'Not the place you store it', canRead: false },
-  { who: 'Only you, with your password', canRead: true }
-]
-
-function HistorySyncTurnItOn() {
-  return (
-    <section className="hs-fact">
-      <h4>Turn it on</h4>
-      <ol className="hs-numbered">
-        {TURN_IT_ON.map((step) => (
-          <li key={step}>{step}</li>
-        ))}
-      </ol>
-      <button className="hs-try" onPointerDown={(event) => event.stopPropagation()} onClick={() => void arc.canvasSpotlightAction('historySync')}>
-        Set Up Sync
-      </button>
-    </section>
-  )
+export type FactSpec = {
+  title: string
+  steps?: readonly string[]
+  places?: readonly { icon: IconName; name: string }[]
+  readers?: readonly { who: string; canRead: boolean }[]
+  note?: string
+  action?: { label: string; command: string }
 }
 
-function HistorySyncPlaces() {
+function FactCard({ spec }: { spec: FactSpec }) {
   return (
     <section className="hs-fact">
-      <h4>Where it can live</h4>
-      <ul className="hs-places">
-        {PLACES.map(({ icon, name }) => (
-          <li key={name}>
-            <Icon name={icon} size={18} stroke={2} />
-            {name}
-          </li>
-        ))}
-      </ul>
-      <p>Your own server is any WebDAV address. Nearby is experimental.</p>
-    </section>
-  )
-}
-
-function HistorySyncWhoCanReadIt() {
-  return (
-    <section className="hs-fact">
-      <h4>Who can read it</h4>
-      <ul className="hs-readers">
-        {WHO_CAN_READ_IT.map(({ who, canRead }) => (
-          <li key={who} className={canRead ? 'hs-can-read' : undefined}>
-            <b>
-              <Icon name={canRead ? 'lock' : 'x'} size={canRead ? 17 : 14} stroke={2.2} />
-            </b>
-            {who}
-          </li>
-        ))}
-      </ul>
+      <h4>{spec.title}</h4>
+      {spec.steps && (
+        <ol className="hs-numbered">
+          {spec.steps.map((step) => (
+            <li key={step}>{step}</li>
+          ))}
+        </ol>
+      )}
+      {spec.places && (
+        <ul className="hs-places">
+          {spec.places.map(({ icon, name }) => (
+            <li key={name}>
+              <Icon name={icon} size={18} stroke={2} />
+              {name}
+            </li>
+          ))}
+        </ul>
+      )}
+      {spec.readers && (
+        <ul className="hs-readers">
+          {spec.readers.map(({ who, canRead }) => (
+            <li key={who} className={canRead ? 'hs-can-read' : undefined}>
+              <b>
+                <Icon name={canRead ? 'lock' : 'x'} size={canRead ? 17 : 14} stroke={2.2} />
+              </b>
+              {who}
+            </li>
+          ))}
+        </ul>
+      )}
+      {spec.note && <p>{spec.note}</p>}
+      {spec.action && (
+        <button className="hs-try" onPointerDown={(event) => event.stopPropagation()} onClick={() => void arc.canvasSpotlightAction(spec.action!.command)}>
+          {spec.action.label}
+        </button>
+      )}
     </section>
   )
 }
@@ -441,60 +421,51 @@ function Bends() {
   )
 }
 
-const MAKE_A_BEND = ['Open the site to change', 'Click Bend in its address field', 'Change its look, zap clutter', 'It’s saved as you go']
-const BENDABLE: { icon: IconName; name: string }[] = [
-  { icon: 'bolt', name: 'Hide or blur' },
-  { icon: 'sun', name: 'Colours' },
-  { icon: 'text', name: 'Font and size' },
-  { icon: 'code', name: 'Your own styles' }
-]
-const BRING_BOOSTS = ['Open Settings', 'Choose Import & Export', 'Bring Boosts from Arc…', 'Pick the ones to keep']
-
-function BendsMakeOne() {
-  return (
-    <section className="hs-fact">
-      <h4>Make one</h4>
-      <ol className="hs-numbered">
-        {MAKE_A_BEND.map((step) => (
-          <li key={step}>{step}</li>
-        ))}
-      </ol>
-      <button className="hs-try" onPointerDown={(event) => event.stopPropagation()} onClick={() => void arc.canvasSpotlightAction('bendSite')}>
-        Bend This Site
-      </button>
-    </section>
-  )
-}
-
-function BendsWhatChanges() {
-  return (
-    <section className="hs-fact">
-      <h4>What a Bend can change</h4>
-      <ul className="hs-places">
-        {BENDABLE.map(({ icon, name }) => (
-          <li key={name}>
-            <Icon name={icon} size={18} stroke={2} />
-            {name}
-          </li>
-        ))}
-      </ul>
-      <p>Also light or dark and letter case, each for the sites and Spaces you pick.</p>
-    </section>
-  )
-}
-
-function BendsFromArc() {
-  return (
-    <section className="hs-fact">
-      <h4>Coming from Arc?</h4>
-      <ol className="hs-numbered">
-        {BRING_BOOSTS.map((step) => (
-          <li key={step}>{step}</li>
-        ))}
-      </ol>
-      <p>Zaps, fonts and styles come over as they were; colours come close.</p>
-    </section>
-  )
+const FACTS: Record<string, FactSpec> = {
+  ...AI_APPS_FACTS,
+  'bends-make-one': {
+    title: 'Make one',
+    steps: ['Open the site to change', 'Click Bend in its address field', 'Change its look, zap clutter', 'It’s saved as you go'],
+    action: { label: 'Bend This Site', command: 'bendSite' }
+  },
+  'bends-what-changes': {
+    title: 'What a Bend can change',
+    places: [
+      { icon: 'bolt', name: 'Hide or blur' },
+      { icon: 'sun', name: 'Colours' },
+      { icon: 'text', name: 'Font and size' },
+      { icon: 'code', name: 'Your own styles' }
+    ],
+    note: 'Also light or dark and letter case, each for the sites and Spaces you pick.'
+  },
+  'bends-from-arc': {
+    title: 'Coming from Arc?',
+    steps: ['Open Settings', 'Choose Import & Export', 'Bring Boosts from Arc…', 'Pick the ones to keep'],
+    note: 'Zaps, fonts and styles come over as they were; colours come close.'
+  },
+  'history-sync-turn-it-on': {
+    title: 'Turn it on',
+    steps: ['Open Settings and choose Sync', 'Pick where the files live', 'Choose a sync password', 'Repeat on your other computer'],
+    action: { label: 'Set Up Sync', command: 'historySync' }
+  },
+  'history-sync-places': {
+    title: 'Where it can live',
+    places: [
+      { icon: 'cloud', name: 'iCloud Drive' },
+      { icon: 'folder', name: 'A synced folder' },
+      { icon: 'server', name: 'Your own server' },
+      { icon: 'nearby', name: 'Nearby computers' }
+    ],
+    note: 'Your own server is any WebDAV address. Nearby is experimental.'
+  },
+  'history-sync-who-can-read-it': {
+    title: 'Who can read it',
+    readers: [
+      { who: 'Not YARC: no account, no server', canRead: false },
+      { who: 'Not the place you store it', canRead: false },
+      { who: 'Only you, with your password', canRead: true }
+    ]
+  }
 }
 
 const PICTURES: Record<string, () => ReactNode> = {
@@ -503,18 +474,9 @@ const PICTURES: Record<string, () => ReactNode> = {
   'sea-start-page': SeaStartPage,
   'sea-still': SeaStill,
   'ai-apps': AiApps,
-  'ai-apps-connect': AiAppsConnect,
-  'ai-apps-reads': AiAppsReads,
-  'ai-apps-in-charge': AiAppsInCharge,
   bends: Bends,
-  'bends-make-one': BendsMakeOne,
-  'bends-what-changes': BendsWhatChanges,
-  'bends-from-arc': BendsFromArc,
   'spaces-sync': SpacesSync,
   'history-sync': HistorySync,
-  'history-sync-turn-it-on': HistorySyncTurnItOn,
-  'history-sync-places': HistorySyncPlaces,
-  'history-sync-who-can-read-it': HistorySyncWhoCanReadIt,
   'canvas-notes': CanvasNotes,
   'live-folders': LiveFolders,
   'traffic-control': TrafficControl,
@@ -522,13 +484,13 @@ const PICTURES: Record<string, () => ReactNode> = {
   'floating-player': FloatingPlayer
 }
 
-const WITH_A_BUTTON = ['sea-turn-it-on', 'history-sync-turn-it-on', 'bends-make-one', 'ai-apps-connect']
-
 export function SpotlightPicture({ id }: { id: string }) {
+  const fact = FACTS[id]
   const draw = PICTURES[id]
+  const hasButton = id === 'sea-turn-it-on' || Boolean(fact?.action)
   return (
-    <div className="spotlight-picture" aria-hidden={!WITH_A_BUTTON.includes(id)}>
-      {draw ? draw() : <img className="logo" src={logo} alt="" />}
+    <div className="spotlight-picture" aria-hidden={!hasButton}>
+      {fact ? <FactCard spec={fact} /> : draw ? draw() : <img className="logo" src={logo} alt="" />}
     </div>
   )
 }

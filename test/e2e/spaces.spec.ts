@@ -187,13 +187,14 @@ test('Export Everything writes bookmarks with open tabs, history, extensions and
 })
 
 type Shade = 'white' | 'dark'
-// From each fill's oklch lightness: dark text from 0.58 up, white below. Settings' hover darkens its fill 12%.
+// From each clamped fill's oklch lightness: dark text from 0.55 up, white below.
+// Light --accent/--set-fill clamp l to 0.32..0.50 (always white); dark --accent clamps 0.56..0.72 and --set-fill 0.55..0.72 (hover darkens 12%).
 const READABLE_ON: { color: string; light: Record<'page' | 'settings' | 'settingsHover', Shade>; dark: Record<'page' | 'settings' | 'settingsHover', Shade> }[] = [
-  { color: '#eeeeee', light: { page: 'dark', settings: 'dark', settingsHover: 'dark' }, dark: { page: 'dark', settings: 'dark', settingsHover: 'dark' } },
-  { color: '#dcdddc', light: { page: 'dark', settings: 'dark', settingsHover: 'dark' }, dark: { page: 'dark', settings: 'dark', settingsHover: 'dark' } },
-  { color: '#a0a0a0', light: { page: 'dark', settings: 'dark', settingsHover: 'white' }, dark: { page: 'dark', settings: 'white', settingsHover: 'white' } },
-  { color: '#787778', light: { page: 'white', settings: 'white', settingsHover: 'white' }, dark: { page: 'dark', settings: 'white', settingsHover: 'white' } },
-  { color: '#1f2f80', light: { page: 'white', settings: 'white', settingsHover: 'white' }, dark: { page: 'white', settings: 'white', settingsHover: 'white' } }
+  { color: '#eeeeee', light: { page: 'white', settings: 'white', settingsHover: 'white' }, dark: { page: 'dark', settings: 'dark', settingsHover: 'dark' } },
+  { color: '#dcdddc', light: { page: 'white', settings: 'white', settingsHover: 'white' }, dark: { page: 'dark', settings: 'dark', settingsHover: 'dark' } },
+  { color: '#a0a0a0', light: { page: 'white', settings: 'white', settingsHover: 'white' }, dark: { page: 'dark', settings: 'dark', settingsHover: 'dark' } },
+  { color: '#787778', light: { page: 'white', settings: 'white', settingsHover: 'white' }, dark: { page: 'dark', settings: 'dark', settingsHover: 'white' } },
+  { color: '#1f2f80', light: { page: 'white', settings: 'white', settingsHover: 'white' }, dark: { page: 'dark', settings: 'dark', settingsHover: 'white' } }
 ]
 
 const shadeOf = (color: string) => {

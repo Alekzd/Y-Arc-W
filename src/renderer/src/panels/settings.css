@@ -873,7 +873,6 @@
 .settings .set-steps b {
   width: 22px;
   height: 22px;
-  box-sizing: border-box;
   display: grid;
   place-items: center;
   border: 1.5px solid color-mix(in oklab, var(--text) 30%, transparent);
@@ -1575,7 +1574,6 @@
 .settings .provider-select,
 .settings .provider-textarea {
   width: 100%;
-  box-sizing: border-box;
   padding: 6px 9px;
   border-radius: var(--radius-md);
   border: 1px solid var(--set-input-line);

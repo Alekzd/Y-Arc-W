@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import type { AgyActivityState, AgyInstanceActivity, CliRunInfo, ClusterActivitySnapshot } from '../../shared/cli-presets.ts'
 
 const DEFAULT_POLL_MS = 2_000
+const WATCHED_POLL_MS = 15_000
 const WATCH_DEBOUNCE_MS = 100
 const MAX_RUN_AGE_MS = 2 * 60 * 60 * 1000
 const SYNTAX_CACHE_GRACE_MS = 10_000
@@ -132,7 +133,7 @@ interface ParseRunResult {
   syntaxError?: boolean
 }
 
-function parseRunFile(filePath: string, now: number): ParseRunResult {
+function parseRunFile(filePath: string, now: number, mtime: number): ParseRunResult {
   try {
     const content = readFileSync(filePath, 'utf8')
     let raw: unknown
@@ -147,10 +148,6 @@ function parseRunFile(filePath: string, now: number): ParseRunResult {
     const runId = asString(raw.runId) ?? asString(raw.id)
     if (!runId) return { parsed: null }
 
-    let mtime = now
-    try {
-      mtime = statSync(filePath).mtimeMs
-    } catch {}
     const updatedAt = parseTimestamp(raw.updatedAt) ?? parseTimestamp(raw.createdAt) ?? mtime
     if (now - updatedAt > MAX_RUN_AGE_MS) return { parsed: null }
 
@@ -280,7 +277,7 @@ export class ClusterActivityReader {
   private debounceTimer: ReturnType<typeof setTimeout> | undefined
   private watcher: FSWatcher | undefined
   private lastSignature: string | undefined
-  private readonly cachedRuns = new Map<string, { parsed: ParsedRunFile; cachedAt: number }>()
+  private readonly cachedRuns = new Map<string, { parsed: ParsedRunFile | null; mtimeMs: number; size: number; cachedAt: number }>()
 
   constructor(
     busRunsDir = process.env.YARC_CLUSTER_BUS_DIR?.trim() ||
@@ -302,19 +299,33 @@ export class ClusterActivityReader {
         for (const entry of entries) {
           if (!entry.isFile() || !entry.name.endsWith('.json')) continue
           seenFiles.add(entry.name)
-          const result = parseRunFile(join(this.busRunsDir, entry.name), now)
+          const filePath = join(this.busRunsDir, entry.name)
+          let st: { mtimeMs: number; size: number }
+          try {
+            st = statSync(filePath)
+          } catch {
+            this.cachedRuns.delete(entry.name)
+            continue
+          }
+          const cached = this.cachedRuns.get(entry.name)
+          if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
+            if (cached.parsed && now - cached.parsed.updatedAt <= MAX_RUN_AGE_MS) {
+              runs.push(cached.parsed)
+            }
+            continue
+          }
+          const result = parseRunFile(filePath, now, st.mtimeMs)
           if (result.parsed) {
-            this.cachedRuns.set(entry.name, { parsed: result.parsed, cachedAt: now })
+            this.cachedRuns.set(entry.name, { parsed: result.parsed, mtimeMs: st.mtimeMs, size: st.size, cachedAt: now })
             runs.push(result.parsed)
           } else if (result.syntaxError) {
-            const cached = this.cachedRuns.get(entry.name)
-            if (cached && now - cached.cachedAt <= SYNTAX_CACHE_GRACE_MS && now - cached.parsed.updatedAt <= MAX_RUN_AGE_MS) {
+            if (cached?.parsed && now - cached.cachedAt <= SYNTAX_CACHE_GRACE_MS && now - cached.parsed.updatedAt <= MAX_RUN_AGE_MS) {
               runs.push(cached.parsed)
             } else {
               this.cachedRuns.delete(entry.name)
             }
           } else {
-            this.cachedRuns.delete(entry.name)
+            this.cachedRuns.set(entry.name, { parsed: null, mtimeMs: st.mtimeMs, size: st.size, cachedAt: now })
           }
         }
         for (const cachedFile of this.cachedRuns.keys()) {
@@ -399,7 +410,7 @@ export class ClusterActivityReader {
     }
   }
 
-  start(onChange: (snap: ClusterActivitySnapshot) => void, intervalMs = DEFAULT_POLL_MS): void {
+  start(onChange: (snap: ClusterActivitySnapshot) => void, intervalMs?: number): void {
     this.stop()
     const check = (): void => {
       const snap = this.snapshot()
@@ -410,17 +421,27 @@ export class ClusterActivityReader {
     }
 
     check()
-
-    const period = Math.max(25, intervalMs)
-    this.pollTimer = setInterval(() => {
-      if (this.busRunsDir && !this.watcher && existsSync(this.busRunsDir)) {
-        this.attachWatcher(check)
-      }
-      check()
-    }, period)
-    this.pollTimer.unref?.()
-
     this.attachWatcher(check)
+
+    const schedulePoll = (ms: number): void => {
+      if (this.pollTimer) clearInterval(this.pollTimer)
+      this.pollTimer = setInterval(() => {
+        const hadWatcher = Boolean(this.watcher)
+        if (this.busRunsDir && !this.watcher && existsSync(this.busRunsDir)) {
+          this.attachWatcher(check)
+          if (!hadWatcher && this.watcher && intervalMs === undefined) {
+            schedulePoll(WATCHED_POLL_MS)
+          }
+        }
+        check()
+      }, ms)
+      this.pollTimer.unref?.()
+    }
+
+    const period = intervalMs !== undefined
+      ? Math.max(25, intervalMs)
+      : (this.watcher ? WATCHED_POLL_MS : DEFAULT_POLL_MS)
+    schedulePoll(period)
   }
 
   stop(): void {

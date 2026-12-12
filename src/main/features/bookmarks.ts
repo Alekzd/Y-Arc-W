@@ -27,6 +27,8 @@ const FAVICON_BACKFILL_CONCURRENCY = 4
 const FAVICON_FETCH_TIMEOUT_MS = 4000
 const FAVICON_HTML_MAX_BYTES = 64 * 1024
 const ORIGIN_CACHE_MAX = 500
+const MAX_AUTO_BACKFILL_ORIGINS = 12
+const NEGATIVE_TTL_MS = 30 * 60_000
 const BLOCKED_METADATA_HOSTS = new Set(['169.254.169.254', '169.254.170.2', 'metadata.google.internal', 'fd00:ec2::254'])
 
 function isHttpUrl(raw: string): boolean {
@@ -96,13 +98,24 @@ function collectFolderLinks(nodes: BookmarkNode[]): BookmarkLink[] {
 }
 
 export class Bookmarks {
-  private readonly originCache = new Map<string, string | null>()
+  private readonly originCache = new Map<string, { favicon: string | null; expiresAt?: number }>()
   private readonly inFlight = new Set<ID>()
 
   constructor(private browser: Browser) {}
 
   private cacheKey(profileId: ID, origin: string): string {
     return `${profileId}\0${origin}`
+  }
+
+  private getOriginCache(profileId: ID, origin: string, now = Date.now()): string | null | undefined {
+    const key = this.cacheKey(profileId, origin)
+    const entry = this.originCache.get(key)
+    if (!entry) return undefined
+    if (entry.expiresAt !== undefined && now >= entry.expiresAt) {
+      this.originCache.delete(key)
+      return undefined
+    }
+    return entry.favicon
   }
 
   private setOriginCache(profileId: ID, origin: string, favicon: string | null): void {
@@ -113,7 +126,7 @@ export class Bookmarks {
       const oldest = this.originCache.keys().next().value
       if (oldest !== undefined) this.originCache.delete(oldest)
     }
-    this.originCache.set(key, favicon)
+    this.originCache.set(key, favicon === null ? { favicon: null, expiresAt: Date.now() + NEGATIVE_TTL_MS } : { favicon })
   }
 
   updateFaviconForUrl(profileId: ID, pageUrl: string, favicon: string): boolean {
@@ -150,8 +163,9 @@ export class Bookmarks {
   }
 
   hasMissingFavicons(profileId: ID): boolean {
+    const now = Date.now()
     const targets = this.collectFaviconTargets(profileId, false)
-    return targets.some((target) => !this.originCache.has(this.cacheKey(profileId, target.origin)))
+    return targets.some((target) => this.getOriginCache(profileId, target.origin, now) === undefined)
   }
 
   async backfillFavicons(profileId: ID, force = false): Promise<number> {
@@ -172,31 +186,33 @@ export class Bookmarks {
 
       const resolvedByOrigin = new Map<string, string | null>()
       const pendingOrigins: { origin: string; sampleUrl: string }[] = []
+      const now = Date.now()
 
       for (const [origin, group] of byOrigin) {
-        const key = this.cacheKey(profileId, origin)
-        if (!force && this.originCache.has(key)) {
-          resolvedByOrigin.set(origin, this.originCache.get(key) ?? null)
+        const cached = force ? undefined : this.getOriginCache(profileId, origin, now)
+        if (cached !== undefined) {
+          resolvedByOrigin.set(origin, cached)
         } else {
           pendingOrigins.push({ origin, sampleUrl: group.sampleUrl })
         }
       }
 
-      if (pendingOrigins.length > 0) {
+      const batch = force ? pendingOrigins : pendingOrigins.slice(0, MAX_AUTO_BACKFILL_ORIGINS)
+      if (batch.length > 0) {
         const session = this.browser.profiles.get(profileId).session
         let nextIndex = 0
         const worker = async (): Promise<void> => {
-          while (nextIndex < pendingOrigins.length) {
-            const current = pendingOrigins[nextIndex++]
+          while (nextIndex < batch.length) {
+            const current = batch[nextIndex++]
             if (!current) break
-            const icon = await this.fetchOriginFavicon(session, current.origin, current.sampleUrl)
+            const icon = await this.fetchOriginFavicon(session, current.origin, current.sampleUrl, force)
             const cached = icon ?? null
             this.setOriginCache(profileId, current.origin, cached)
             resolvedByOrigin.set(current.origin, cached)
           }
         }
         await Promise.all(
-          Array.from({ length: Math.min(FAVICON_BACKFILL_CONCURRENCY, pendingOrigins.length) }, () => worker())
+          Array.from({ length: Math.min(FAVICON_BACKFILL_CONCURRENCY, batch.length) }, () => worker())
         )
       }
 
@@ -258,11 +274,11 @@ export class Bookmarks {
     return targets
   }
 
-  private async fetchOriginFavicon(session: Session, origin: string, pageUrl: string): Promise<string | undefined> {
+  private async fetchOriginFavicon(session: Session, origin: string, pageUrl: string, force = false): Promise<string | undefined> {
     if (!isAllowedRemoteUrl(origin) || !isAllowedRemoteUrl(pageUrl)) return undefined
     const allowLoopback = isLoopbackHost(pageUrl)
     const direct = await this.fetchFaviconWithTimeout(session, `${origin}/favicon.ico`, allowLoopback)
-    if (direct) return direct
+    if (direct || !force) return direct
 
     const htmlHead = await this.fetchHtmlHead(session, pageUrl)
     if (!htmlHead) return undefined
@@ -355,7 +371,7 @@ export class Bookmarks {
     }
     const nodes = this.list(profileId, section, true)
     if (!nodes) return
-    const resolvedFavicon = favicon ?? (this.originCache.get(this.cacheKey(profileId, originOf(cleanUrl))) ?? undefined)
+    const resolvedFavicon = favicon ?? (this.getOriginCache(profileId, originOf(cleanUrl)) ?? undefined)
     const item: BookmarkLink = {
       kind: 'link',
       id: newId(),

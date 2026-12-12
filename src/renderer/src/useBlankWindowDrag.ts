@@ -3,10 +3,13 @@ import { dispatch } from './api'
 
 const BLANK_DRAG_SLOP = 4
 
+export const INTERACTIVE_DRAG_IGNORE =
+  'button, a, input, select, textarea, [role="button"], [draggable="true"], [contenteditable="true"]'
+
 export interface BlankWindowDragOptions {
   disabled?: boolean
   right?: boolean
-  ignoreSelector: string
+  ignoreSelector?: string
 }
 
 function isOnScrollbar(root: HTMLElement, target: EventTarget | null, clientX: number, clientY: number): boolean {
@@ -25,7 +28,7 @@ function isOnScrollbar(root: HTMLElement, target: EventTarget | null, clientX: n
   return false
 }
 
-export function isBlankDragTarget(
+function isBlankDragTarget(
   root: HTMLElement,
   event: { target: EventTarget | null; clientX: number; clientY: number },
   ignoreSelector: string
@@ -36,10 +39,6 @@ export function isBlankDragTarget(
   return true
 }
 
-/**
- * Shared blank-space window drag + double-click maximize hook for `-webkit-app-region: no-drag` chrome surfaces.
- * Keeps DOM contextmenu and HTML5 drag-and-drop 100% native while dragging works across both normal and maximized windows.
- */
 export function useBlankWindowDrag(options: BlankWindowDragOptions) {
   const optsRef = useRef(options)
   optsRef.current = options
@@ -82,6 +81,7 @@ export function useBlankWindowDrag(options: BlankWindowDragOptions) {
     (event: ReactPointerEvent<HTMLElement>) => {
       if (event.pointerType !== 'mouse') return
       const { disabled, ignoreSelector } = optsRef.current
+      const fullIgnoreSelector = ignoreSelector ? `${INTERACTIVE_DRAG_IGNORE}, ${ignoreSelector}` : INTERACTIVE_DRAG_IGNORE
       if (
         disabled ||
         event.button !== 0 ||
@@ -89,7 +89,7 @@ export function useBlankWindowDrag(options: BlankWindowDragOptions) {
         event.metaKey ||
         event.altKey ||
         event.shiftKey ||
-        !isBlankDragTarget(event.currentTarget, event, ignoreSelector)
+        !isBlankDragTarget(event.currentTarget, event, fullIgnoreSelector)
       ) {
         return
       }
@@ -177,7 +177,8 @@ export function useBlankWindowDrag(options: BlankWindowDragOptions) {
 
   const onDoubleClick = useCallback((event: ReactMouseEvent<HTMLElement>) => {
     const { disabled, ignoreSelector } = optsRef.current
-    if (disabled || !isBlankDragTarget(event.currentTarget, event, ignoreSelector)) return
+    const fullIgnoreSelector = ignoreSelector ? `${INTERACTIVE_DRAG_IGNORE}, ${ignoreSelector}` : INTERACTIVE_DRAG_IGNORE
+    if (disabled || !isBlankDragTarget(event.currentTarget, event, fullIgnoreSelector)) return
     dispatch({ type: 'windowDrag', phase: 'toggleMaximize' })
   }, [])
 

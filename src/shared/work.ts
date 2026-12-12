@@ -451,25 +451,46 @@ export interface WorkNodeSizeEstimateOptions {
   hasActions?: boolean
 }
 
+const isSpace = (c: number): boolean =>
+  c === 32 || c === 9 || c === 11 || c === 12 || c === 160 || c === 0x1680 ||
+  (c >= 0x2000 && c <= 0x200a) || c === 0x2028 || c === 0x2029 || c === 0x202f || c === 0x205f || c === 0x3000 || c === 0xfeff
+
 function wrappedLineCount(text: string, capacity: number): number {
   if (!text) return 0
   const lineWidth = Math.max(1, Math.floor(capacity))
-  let count = 0
-  for (const line of text.split(/\r\n|\r|\n/)) {
-    let used = 0
-    count++
-    for (const word of line.match(/\S+/g) ?? []) {
-      // Full-width characters take roughly twice the space of Latin text.
-      const wordWidth = word.replace(/[\u2e80-\uffef]/g, '  ').length
-      if (used > 0 && used + 1 + Math.min(wordWidth, lineWidth) > lineWidth) {
-        count++
-        used = 0
-      }
-      if (used > 0) used++
-      const extraLines = Math.floor((used + wordWidth - 1) / lineWidth)
-      count += extraLines
-      used += wordWidth - extraLines * lineWidth
+  let count = 1
+  let used = 0
+  const n = text.length
+  let i = 0
+  while (i < n) {
+    const c = text.charCodeAt(i)
+    if (c === 13 || c === 10) {
+      if (c === 13 && i + 1 < n && text.charCodeAt(i + 1) === 10) i++
+      count++
+      used = 0
+      i++
+      continue
     }
+    if (isSpace(c)) {
+      i++
+      continue
+    }
+    let wordWidth = 0
+    while (i < n) {
+      const wc = text.charCodeAt(i)
+      if (wc === 13 || wc === 10 || isSpace(wc)) break
+      // Full-width characters take roughly twice the space of Latin text.
+      wordWidth += wc >= 0x2e80 && wc <= 0xffef ? 2 : 1
+      i++
+    }
+    if (used > 0 && used + 1 + Math.min(wordWidth, lineWidth) > lineWidth) {
+      count++
+      used = 0
+    }
+    if (used > 0) used++
+    const extraLines = Math.floor((used + wordWidth - 1) / lineWidth)
+    count += extraLines
+    used += wordWidth - extraLines * lineWidth
   }
   return count
 }
@@ -679,13 +700,21 @@ export function autoLayoutNodes(nodes: WorkNode[], edges: WorkEdge[]): Map<ID, W
 
     const orderedColumns = [...columns.keys()].sort((a, b) => a - b).map((index) => columns.get(index)!)
     const rowIndex = new Map<ID, number>()
-    const averageParentRow = (id: ID): number => {
-      const parents = incoming.get(id)!.filter((parent) => rowIndex.has(parent))
-      if (!parents.length) return Number.MAX_SAFE_INTEGER
-      return parents.reduce((sum, parent) => sum + rowIndex.get(parent)!, 0) / parents.length
-    }
     for (const column of orderedColumns) {
-      column.sort((a, b) => averageParentRow(a) - averageParentRow(b) || compareNodes(byId.get(a)!, byId.get(b)!))
+      const avg = new Map<ID, number>()
+      for (const id of column) {
+        let sum = 0
+        let count = 0
+        for (const parent of incoming.get(id)!) {
+          const row = rowIndex.get(parent)
+          if (row !== undefined) {
+            sum += row
+            count++
+          }
+        }
+        avg.set(id, count ? sum / count : Number.MAX_SAFE_INTEGER)
+      }
+      column.sort((a, b) => avg.get(a)! - avg.get(b)! || compareNodes(byId.get(a)!, byId.get(b)!))
       column.forEach((id, index) => rowIndex.set(id, index))
     }
     placeColumns(orderedColumns)
@@ -722,43 +751,11 @@ export function workTableToCsv(data: WorkTableData): string {
   return [header, ...lines].join('\n')
 }
 
-export function getDownstreamCluster(
+function collectCluster(
   seedIds: Iterable<ID>,
   nodes: readonly Pick<WorkNode, 'id'>[],
-  edges: readonly Pick<WorkEdge, 'sourceNodeId' | 'targetNodeId'>[]
-): ID[] {
-  const valid = new Set(nodes.map((node) => node.id))
-  const visited = new Set<ID>()
-  const queue: ID[] = []
-  for (const id of seedIds) {
-    if (valid.has(id) && !visited.has(id)) {
-      visited.add(id)
-      queue.push(id)
-    }
-  }
-  if (visited.size === 0) return []
-  const out = new Map<ID, ID[]>()
-  for (const edge of edges) {
-    const list = out.get(edge.sourceNodeId)
-    if (list) list.push(edge.targetNodeId)
-    else out.set(edge.sourceNodeId, [edge.targetNodeId])
-  }
-  for (let head = 0; head < queue.length; head++) {
-    const current = queue[head]
-    for (const next of out.get(current) ?? []) {
-      if (valid.has(next) && !visited.has(next)) {
-        visited.add(next)
-        queue.push(next)
-      }
-    }
-  }
-  return nodes.filter((node) => visited.has(node.id)).map((node) => node.id)
-}
-
-export function getConnectedCluster(
-  seedIds: Iterable<ID>,
-  nodes: readonly Pick<WorkNode, 'id'>[],
-  edges: readonly Pick<WorkEdge, 'sourceNodeId' | 'targetNodeId'>[]
+  edges: readonly Pick<WorkEdge, 'sourceNodeId' | 'targetNodeId'>[],
+  undirected: boolean
 ): ID[] {
   const valid = new Set(nodes.map((node) => node.id))
   const visited = new Set<ID>()
@@ -778,11 +775,10 @@ export function getConnectedCluster(
   }
   for (const edge of edges) {
     link(edge.sourceNodeId, edge.targetNodeId)
-    link(edge.targetNodeId, edge.sourceNodeId)
+    if (undirected) link(edge.targetNodeId, edge.sourceNodeId)
   }
   for (let head = 0; head < queue.length; head++) {
-    const current = queue[head]
-    for (const next of adj.get(current) ?? []) {
+    for (const next of adj.get(queue[head]) ?? []) {
       if (valid.has(next) && !visited.has(next)) {
         visited.add(next)
         queue.push(next)
@@ -791,6 +787,18 @@ export function getConnectedCluster(
   }
   return nodes.filter((node) => visited.has(node.id)).map((node) => node.id)
 }
+
+export const getDownstreamCluster = (
+  seedIds: Iterable<ID>,
+  nodes: readonly Pick<WorkNode, 'id'>[],
+  edges: readonly Pick<WorkEdge, 'sourceNodeId' | 'targetNodeId'>[]
+): ID[] => collectCluster(seedIds, nodes, edges, false)
+
+export const getConnectedCluster = (
+  seedIds: Iterable<ID>,
+  nodes: readonly Pick<WorkNode, 'id'>[],
+  edges: readonly Pick<WorkEdge, 'sourceNodeId' | 'targetNodeId'>[]
+): ID[] => collectCluster(seedIds, nodes, edges, true)
 
 export function workCanvasToMarkdown(snapshot: WorkCanvasSnapshot): string {
   const sections: string[] = [`# ${snapshot.canvas.title}`]

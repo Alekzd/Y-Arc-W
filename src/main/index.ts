@@ -53,17 +53,16 @@ app.on('web-contents-created', (_e, wc) => {
     if (wc.getUserAgent() !== ua) wc.setUserAgent(ua)
   })
 })
-// Matches electron-builder's appId.
 if (process.platform === 'win32') app.setAppUserModelId('local.yarc.work')
 
 type LaunchTask = 'newTab' | 'newWindow' | 'littleArc' | 'incognito'
-function taskArg(argv: string[]): LaunchTask | undefined {
-  if (argv.includes('--new-tab')) return 'newTab'
-  if (argv.includes('--new-window')) return 'newWindow'
-  if (argv.includes('--little-arc')) return 'littleArc'
-  if (argv.includes('--incognito')) return 'incognito'
-  return undefined
-}
+const LAUNCH_TASKS: readonly [flag: string, task: LaunchTask, title: string, description: string][] = [
+  ['--new-tab', 'newTab', 'New Tab', 'Open the command bar in YARC Work'],
+  ['--new-window', 'newWindow', 'New Window', 'Open another YARC Work window'],
+  ['--little-arc', 'littleArc', 'New Little Window', 'Open a small window for a quick lookup'],
+  ['--incognito', 'incognito', 'New Incognito Window', 'Browse without saving history, cookies or site data']
+]
+const taskArg = (argv: string[]): LaunchTask | undefined => LAUNCH_TASKS.find(([flag]) => argv.includes(flag))?.[1]
 
 function runTask(browser: Browser, task: LaunchTask): void {
   if (task === 'littleArc') return void browser.openLittle()
@@ -75,20 +74,16 @@ function runTask(browser: Browser, task: LaunchTask): void {
 
 function installJumpList(): void {
   if (process.platform !== 'win32' || !app.isPackaged) return
-  const task = (args: string, title: string, description: string) => ({
-    program: process.execPath,
-    arguments: args,
-    iconPath: process.execPath,
-    iconIndex: 0,
-    title,
-    description
-  })
-  app.setUserTasks([
-    task('--new-tab', 'New Tab', 'Open the command bar in YARC Work'),
-    task('--new-window', 'New Window', 'Open another YARC Work window'),
-    task('--little-arc', 'New Little Window', 'Open a small window for a quick lookup'),
-    task('--incognito', 'New Incognito Window', 'Browse without saving history, cookies or site data')
-  ])
+  app.setUserTasks(
+    LAUNCH_TASKS.map(([arguments_, , title, description]) => ({
+      program: process.execPath,
+      arguments: arguments_,
+      iconPath: process.execPath,
+      iconIndex: 0,
+      title,
+      description
+    }))
+  )
 }
 
 if (!app.requestSingleInstanceLock()) {
@@ -111,7 +106,6 @@ if (!app.requestSingleInstanceLock()) {
     else browser.focusWindow()
   })
 
-  // Possibly before ready.
   app.on('open-url', (e, url) => {
     e.preventDefault()
     openUrl(url)
@@ -133,7 +127,7 @@ if (!app.requestSingleInstanceLock()) {
     installAppMenu(browser)
     installDockMenu(browser)
     browser.start()
-    installJumpList()
+    setImmediate(installJumpList)
     if (pendingUrls.length) for (const url of pendingUrls.splice(0)) browser.openExternalUrl(url)
     else if (pendingTask) runTask(browser, pendingTask)
     pendingTask = undefined

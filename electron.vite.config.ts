@@ -12,6 +12,7 @@ export default defineConfig({
     // The Google secret comes from release CI's environment, not git (docs/history-sync.md).
     define: { __CHANGELOG__: JSON.stringify(changelog), __GOOGLE_CLIENT_SECRET__: JSON.stringify(process.env.GOOGLE_CLIENT_SECRET ?? '') },
     build: {
+      minify: true,
       // Bundled so only the code we use ships; the rest stay in node_modules.
       externalizeDeps: { exclude: ['tldts-experimental', '@ghostery/adblocker-electron'] },
       rollupOptions: { input: { index: resolve('src/main/index.ts'), 'adblock-build': resolve('src/main/net/adblock-build.ts') } }
@@ -21,6 +22,7 @@ export default defineConfig({
     build: {
       // Sandboxed preloads can only require('electron'): bundle the rest, and no chunk shared between them.
       isolatedEntries: true,
+      minify: true,
       externalizeDeps: { exclude: ['electron-chrome-extensions'] },
       rollupOptions: { input: { ui: resolve('src/preload/ui.ts'), 'adblock-scriptlets': resolve('src/preload/adblock-scriptlets.ts'), 'extension-browser': resolve('src/preload/extension-browser.ts'), 'extension-dnr': resolve('src/preload/extension-dnr.ts'), 'swipe-nav': resolve('src/preload/swipe-nav.ts'), bends: resolve('src/preload/bends.ts') } }
     }

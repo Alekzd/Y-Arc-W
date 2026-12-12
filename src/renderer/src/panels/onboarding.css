@@ -303,16 +303,6 @@
 
 /* All aboard. */
 
-.onboarding-aboard {
-  color: var(--sea-ink-strong);
-  --onboarding-dot: color-mix(in srgb, var(--white) 45%, transparent);
-  --onboarding-dot-on: var(--white);
-}
-
-.onboarding-aboard :is(.lead, .onboarding-small) {
-  color: var(--sea-ink);
-}
-
 .all-aboard h1 {
   font-size: var(--type-6xl);
   letter-spacing: -0.035em;

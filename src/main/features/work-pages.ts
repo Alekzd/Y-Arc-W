@@ -230,6 +230,7 @@ export class WorkPages {
     })
     page.wc.once('destroyed', () => {
       if (this.pages.get(canvasId)?.page !== page) return
+      this.expandedState.delete(canvasId)
       this.pages.delete(canvasId)
       this.browser.detachEverywhere(page.view)
     })
@@ -326,10 +327,7 @@ export class WorkPages {
     this.splitTabs.delete(canvasId)
     if (found.profileId !== target.profileId) this.dropPage(canvasId)
     if (fromSpace && fromSpace.activeItemId === canvasId) {
-      const remainingTab = spaceItems(this.browser.state, fromSpace)[0]?.id
-      const remainingCanvas = spaceCanvases(fromSpace)[0]?.id
-      const remainingWork = this.browser.work.listCanvases(fromSpace.profileId, fromSpace.id)[0]?.id
-      fromSpace.activeItemId = remainingTab ?? remainingCanvas ?? remainingWork
+      fromSpace.activeItemId = this.nextActiveInSpace(fromSpace)
     }
     this.browser.relayout()
   }
@@ -414,11 +412,7 @@ export class WorkPages {
     this.dropPage(canvasId)
     this.browser.work.deleteCanvas(found.profileId, canvasId)
     for (const space of this.browser.state.spaces) {
-      if (space.activeItemId !== canvasId) continue
-      const remainingTab = spaceItems(this.browser.state, space)[0]?.id
-      const remainingCanvas = spaceCanvases(space)[0]?.id
-      const remainingWork = this.browser.work.listCanvases(space.profileId, space.id)[0]?.id
-      space.activeItemId = remainingTab ?? remainingCanvas ?? remainingWork
+      if (space.activeItemId === canvasId) space.activeItemId = this.nextActiveInSpace(space)
     }
     this.browser.relayout()
   }
@@ -439,14 +433,18 @@ export class WorkPages {
     }
     if (deletedIds.size === 0) return 0
     for (const space of this.browser.state.spaces) {
-      if (!space.activeItemId || !deletedIds.has(space.activeItemId)) continue
-      const remainingTab = spaceItems(this.browser.state, space)[0]?.id
-      const remainingCanvas = spaceCanvases(space)[0]?.id
-      const remainingWork = this.browser.work.listCanvases(space.profileId, space.id)[0]?.id
-      space.activeItemId = remainingTab ?? remainingCanvas ?? remainingWork
+      if (space.activeItemId && deletedIds.has(space.activeItemId)) space.activeItemId = this.nextActiveInSpace(space)
     }
     this.browser.relayout()
     return deletedIds.size
+  }
+
+  private nextActiveInSpace(space: AppState['spaces'][number]): ID | undefined {
+    return (
+      spaceItems(this.browser.state, space)[0]?.id ??
+      spaceCanvases(space)[0]?.id ??
+      this.browser.work.listCanvases(space.profileId, space.id)[0]?.id
+    )
   }
 
   openUrl(url: string, mode: 'peek' | 'tab' | 'split' = 'peek'): void {
@@ -552,6 +550,7 @@ export class WorkPages {
 
   dropPage(canvasId: ID): void {
     const restored = this.restoreExpanded(canvasId, false)
+    this.expandedState.delete(canvasId)
     this.splitRatios.delete(canvasId)
     const entry = this.pages.get(canvasId)
     if (!entry) {

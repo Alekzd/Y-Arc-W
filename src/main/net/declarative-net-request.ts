@@ -9,8 +9,9 @@ import {
   type Session,
   type WebFrameMain
 } from 'electron'
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
-import { join, resolve, sep } from 'node:path'
+import { mkdir, readFile, rm } from 'node:fs/promises'
+import { dirname, join, resolve, sep } from 'node:path'
+import { writeFileAtomic } from '../core/atomic-file'
 import {
   allowAllPriority,
   decide,
@@ -201,13 +202,19 @@ export class NetRules {
   private frameAllows = new Map<string, number>()
   private wantedRequestHeaders = false
   private workers = new WeakSet<ServiceWorkerMain>()
+  private readonly dir: string
+  private readonly onRequestHeaderRules: (wanted: boolean) => void
+  private readonly grantedOrigins: (extensionId: string) => string[]
 
   constructor(
     session: Session,
-    private dir: string,
-    private onRequestHeaderRules: (wanted: boolean) => void,
-    private grantedOrigins: (extensionId: string) => string[]
+    dir: string,
+    onRequestHeaderRules: (wanted: boolean) => void,
+    grantedOrigins: (extensionId: string) => string[]
   ) {
+    this.dir = dir
+    this.onRequestHeaderRules = onRequestHeaderRules
+    this.grantedOrigins = grantedOrigins
     bySession.set(session, this)
     listenOnIpc()
     session.extensions.on('extension-loaded', (_e, ext) => void this.load(ext))
@@ -506,7 +513,6 @@ async function readSaved(file: string): Promise<Saved> {
 }
 
 async function writeAtomically(file: string, data: string): Promise<void> {
-  await mkdir(join(file, '..'), { recursive: true })
-  await writeFile(`${file}.tmp`, data)
-  await rename(`${file}.tmp`, file)
+  await mkdir(dirname(file), { recursive: true })
+  writeFileAtomic(file, data)
 }

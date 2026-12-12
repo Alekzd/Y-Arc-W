@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from 'node:fs'
+import { mkdir } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { AGENT_DEFAULT_PORT } from '../../shared/agent.ts'
 import { normalizeBookmarkUrl, type BookmarkNode } from '../../shared/bookmarks.ts'
 import { FIRST_SPACE, SPACE_COLORS } from '../../shared/colors.ts'
-import { writeFileAtomic } from './atomic-file.ts'
+import { writeFileAtomic, writeFileAtomicAsync } from './atomic-file.ts'
 import { upgradeSplit } from '../../shared/split.ts'
 import type { PersistedState, Profile, Settings, Space } from '../../shared/types.ts'
 
@@ -114,7 +115,7 @@ export function incognitoState(settings: Settings): PersistedState {
   return state
 }
 
-const SAVE_COALESCE_MS = 150
+const SAVE_COALESCE_MS = 1000
 
 export class Store {
   state: PersistedState
@@ -123,6 +124,7 @@ export class Store {
   private timer: NodeJS.Timeout | undefined
   private lastSavedJson: string | undefined
   private dirEnsured = false
+  private writeSeq = 0
   beforeWrite: (() => void) | undefined
 
   /** Without a file (incognito), it lives in memory only. */
@@ -160,23 +162,49 @@ export class Store {
 
   saveSoon(delayMs = SAVE_COALESCE_MS): void {
     if (!this.file || this.timer) return
-    this.timer = setTimeout(() => this.flush(), delayMs)
+    this.timer = setTimeout(() => {
+      this.timer = undefined
+      void this.flushAsync()
+    }, delayMs)
     this.timer.unref?.()
+  }
+
+  private pendingJson(): string | undefined {
+    if (!this.file) return undefined
+    this.beforeWrite?.()
+    const json = JSON.stringify(this.state)
+    return json === this.lastSavedJson ? undefined : json
+  }
+
+  private async flushAsync(): Promise<void> {
+    const json = this.pendingJson()
+    if (!json || !this.file) return
+    const seq = ++this.writeSeq
+    try {
+      if (!this.dirEnsured) {
+        await mkdir(dirname(this.file), { recursive: true })
+        this.dirEnsured = true
+      }
+      if (this.writeSeq !== seq) return
+      await writeFileAtomicAsync(this.file, json)
+      if (this.writeSeq === seq) this.lastSavedJson = json
+    } catch (err) {
+      console.error('[store] could not save state', err)
+    }
   }
 
   flush(): void {
     clearTimeout(this.timer)
     this.timer = undefined
-    if (!this.file) return
-    this.beforeWrite?.()
-    const json = JSON.stringify(this.state)
-    if (json === this.lastSavedJson) return
+    const json = this.pendingJson()
+    if (!json || !this.file) return
+    const seq = ++this.writeSeq
     if (!this.dirEnsured) {
       mkdirSync(dirname(this.file), { recursive: true })
       this.dirEnsured = true
     }
     writeFileAtomic(this.file, json)
-    this.lastSavedJson = json
+    if (this.writeSeq === seq) this.lastSavedJson = json
   }
 
   replace(next: PersistedState): void {

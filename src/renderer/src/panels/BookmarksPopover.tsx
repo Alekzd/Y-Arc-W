@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent, type MouseEvent } from 'react'
 import { findBookmark, hasBookmarkUrl, normalizeBookmarkUrl, type BookmarkFolder, type BookmarkNode, type BookmarkSection } from '../../../shared/bookmarks'
 import type { AppState, ID, OverlayMode } from '../../../shared/types'
 import { activeTab, dispatch, displayHost } from '../api'
@@ -25,9 +25,7 @@ export function BookmarksPopover({ state, mode, close }: { state: AppState; mode
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [close])
-  if (mode.kind === 'bookmark-editor') {
-    return <BookmarkEditorCard state={state} mode={mode} close={close} />
-  }
+  if (mode.kind === 'bookmark-editor') return <BookmarkEditorCard state={state} mode={mode} close={close} />
   return <BookmarksListPopover state={state} mode={mode} close={close} />
 }
 
@@ -103,22 +101,18 @@ function BookmarksListPopover({ state, mode, close }: { state: AppState; mode: B
     setAddingFolder(false)
   }
 
+  const openMenu = (id: ID) => (event: MouseEvent) => {
+    event.preventDefault()
+    dispatch({ type: 'bookmarkMenu', profileId: mode.profileId, id, section: targetSection })
+  }
+
   return (
     <>
       <div className="scrim clear" onMouseDown={close} />
-      <div
-        className="bookmarks-popover"
-        role="dialog"
-        aria-label={currentTitle}
-        style={popoverStyle}
-      >
+      <div className="bookmarks-popover" role="dialog" aria-label={currentTitle} style={popoverStyle}>
         <div className="bookmarks-popover-head">
           {path.length > 0 ? (
-            <button
-              className="icon-btn"
-              title="Back"
-              onClick={() => setPath((prev) => prev.slice(0, -1))}
-            >
+            <button className="icon-btn" title="Back" onClick={() => setPath((prev) => prev.slice(0, -1))}>
               <Icon name="back" size={14} />
             </button>
           ) : null}
@@ -131,15 +125,7 @@ function BookmarksListPopover({ state, mode, close }: { state: AppState; mode: B
           ) : (
             currentItems.map((node) =>
               node.kind === 'folder' ? (
-                <button
-                  key={node.id}
-                  className="bookmarks-popover-row"
-                  onClick={() => setPath((prev) => [...prev, node.id])}
-                  onContextMenu={(event) => {
-                    event.preventDefault()
-                    dispatch({ type: 'bookmarkMenu', profileId: mode.profileId, id: node.id, section: targetSection })
-                  }}
-                >
+                <button key={node.id} className="bookmarks-popover-row" onClick={() => setPath((prev) => [...prev, node.id])} onContextMenu={openMenu(node.id)}>
                   <Icon name="folder" size={14} />
                   <span className="bookmarks-popover-row-title">{node.title}</span>
                   <Icon name="chevron" size={13} />
@@ -152,23 +138,16 @@ function BookmarksListPopover({ state, mode, close }: { state: AppState; mode: B
                   onMouseDown={(event) => {
                     if (event.button === 1) event.preventDefault()
                   }}
-                  onClick={(event) => {
-                    dispatch({
-                      type: 'open',
-                      url: node.url,
-                      where: event.ctrlKey || event.metaKey || event.button === 1 ? 'tab' : 'current'
-                    })
-                  }}
+                  onClick={(event) =>
+                    dispatch({ type: 'open', url: node.url, where: event.ctrlKey || event.metaKey || event.button === 1 ? 'tab' : 'current' })
+                  }
                   onAuxClick={(event) => {
                     if (event.button === 1) {
                       event.preventDefault()
                       dispatch({ type: 'open', url: node.url, where: 'tab' })
                     }
                   }}
-                  onContextMenu={(event) => {
-                    event.preventDefault()
-                    dispatch({ type: 'bookmarkMenu', profileId: mode.profileId, id: node.id, section: targetSection })
-                  }}
+                  onContextMenu={openMenu(node.id)}
                 >
                   <Favicon url={node.url} favicon={node.favicon} className="bookmark-fav" />
                   <span className="bookmarks-popover-row-title">{node.title || displayHost(node.url)}</span>
@@ -240,13 +219,16 @@ function BookmarkEditorCard({ state, mode, close }: { state: AppState; mode: Boo
     : undefined
   const isFolder = existing?.kind === 'folder'
 
-  const [title, setTitle] = useState(existing?.title ?? mode.initialTitle ?? '')
-  const [url, setUrl] = useState(existing?.kind === 'link' ? existing.url : (mode.initialUrl ?? ''))
+  const initialTitle = existing?.title ?? mode.initialTitle ?? ''
+  const initialUrl = existing?.kind === 'link' ? existing.url : (mode.initialUrl ?? '')
+
+  const [title, setTitle] = useState(initialTitle)
+  const [url, setUrl] = useState(initialUrl)
 
   useEffect(() => {
-    setTitle(existing?.title ?? mode.initialTitle ?? '')
-    setUrl(existing?.kind === 'link' ? existing.url : (mode.initialUrl ?? ''))
-  }, [mode.bookmarkId, mode.initialTitle, mode.initialUrl, existing])
+    setTitle(initialTitle)
+    setUrl(initialUrl)
+  }, [mode.bookmarkId, initialTitle, initialUrl])
 
   const resolvedUrl = isFolder
     ? ''

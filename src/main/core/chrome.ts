@@ -2,7 +2,9 @@ import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 
-function chromePath(): string | undefined {
+let cachedChromePath: string | null | undefined
+
+function resolveChromePath(): string | undefined {
   if (process.platform === 'darwin') {
     const app = '/Applications/Google Chrome.app'
     return existsSync(app) ? app : undefined
@@ -18,6 +20,11 @@ function chromePath(): string | undefined {
   }
   for (const p of ['/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium']) if (existsSync(p)) return p
   return undefined
+}
+
+function chromePath(): string | undefined {
+  if (cachedChromePath === undefined) cachedChromePath = resolveChromePath() ?? null
+  return cachedChromePath ?? undefined
 }
 
 export const chromeInstalled = (): boolean => !!chromePath()

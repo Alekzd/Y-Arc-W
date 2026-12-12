@@ -18,6 +18,7 @@ function App() {
   const [state, setState] = useState<AgentBarState | null>(null)
   const [allowableId, setAllowableId] = useState<string>()
   const box = useRef<HTMLDivElement>(null)
+  const lastSize = useRef<{ width: number; height: number }>(undefined)
 
   useEffect(() => {
     const off = arc.onAgentBar(setState)
@@ -25,9 +26,22 @@ function App() {
     return off
   }, [])
 
+  const hasBox = !!state && !state.approval
   useLayoutEffect(() => {
-    if (state && !state.approval && box.current) void arc.agentBar({ kind: 'size', width: box.current.offsetWidth + 2 * SHADOW_ROOM, height: box.current.offsetHeight + 2 * SHADOW_ROOM })
-  })
+    const el = box.current
+    if (!hasBox || !el) return
+    const report = () => {
+      const width = el.offsetWidth + 2 * SHADOW_ROOM
+      const height = el.offsetHeight + 2 * SHADOW_ROOM
+      if (lastSize.current?.width === width && lastSize.current?.height === height) return
+      lastSize.current = { width, height }
+      void arc.agentBar({ kind: 'size', width, height })
+    }
+    report()
+    const observer = new ResizeObserver(report)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [hasBox])
 
   useEffect(() => {
     if (!state?.approval) return

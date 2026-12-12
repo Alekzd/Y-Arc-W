@@ -257,9 +257,10 @@ export function snapMove(moving: Box, others: Box[], threshold: number): { dx: n
   const guides: Guide[] = []
   for (const axis of ['x', 'y'] as const) {
     let best: { delta: number; at: number } | undefined
+    const mineLines = lines(moving, axis)
     for (const other of others) {
-      for (const mine of lines(moving, axis)) {
-        for (const theirs of lines(other, axis)) {
+      for (const theirs of lines(other, axis)) {
+        for (const mine of mineLines) {
           const delta = theirs - mine
           if (Math.abs(delta) <= threshold && (!best || Math.abs(delta) < Math.abs(best.delta))) best = { delta, at: theirs }
         }

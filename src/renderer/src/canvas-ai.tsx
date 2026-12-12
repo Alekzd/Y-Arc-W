@@ -1,6 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
-import type { ApiProviderConfig } from '../../shared/api-providers'
-import { DIRECT_API_DEFAULTS, isValidProviderBaseUrl } from '../../shared/api-providers'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type Dispatch, type KeyboardEvent, type ReactNode, type RefObject, type SetStateAction } from 'react'
+import { isValidProviderBaseUrl, type ApiProviderConfig } from '../../shared/api-providers'
 import type { BoardItem } from '../../shared/canvas'
 import type { CliPreset } from '../../shared/cli-presets'
 import type { CanvasAiChatRequest } from '../../shared/ipc'
@@ -8,7 +7,7 @@ import { resolveT3Options, type T3Catalog, type T3ModelInfo, type T3ProviderInst
 import { AgentBrandIcon } from './agent-brand'
 import { arc, cx } from './api'
 import { Icon } from './icons'
-import { isLoopbackBaseUrl, ProviderSetupModal, type ProviderSetupTab } from './work/ProviderSetupModal'
+import { isApiProviderReady, isLoopbackBaseUrl, ProviderSetupModal, type ProviderSetupTab } from './work/ProviderSetupModal'
 import {
   AnchoredPopover,
   ApiProviderBadge,
@@ -19,6 +18,7 @@ import {
   t3ProviderBrand,
   type ComposerMode
 } from './work/WorkComposer'
+import './work/work-picker.css'
 
 export interface CanvasAiDrawerProps {
   open: boolean
@@ -49,50 +49,26 @@ const MAX_ITEM_TEXT_CHARS = 1200
 const MAX_HISTORY_MESSAGES = 12
 
 const BLOCKED_SVG_TAGS = new Set([
-  'script',
-  'foreignobject',
-  'iframe',
-  'object',
-  'embed',
-  'applet',
-  'frame',
-  'frameset',
-  'meta',
-  'link',
-  'base',
-  'form',
-  'input',
-  'textarea',
-  'button',
-  'select',
-  'audio',
-  'video',
-  'canvas',
-  'set',
-  'animate',
-  'animatetransform',
-  'animatemotion'
+  'script', 'foreignobject', 'iframe', 'object', 'embed', 'applet', 'frame', 'frameset',
+  'meta', 'link', 'base', 'form', 'input', 'textarea', 'button', 'select',
+  'audio', 'video', 'canvas', 'set', 'animate', 'animatetransform', 'animatemotion'
 ])
-
 const URL_ATTRS = new Set(['href', 'xlink:href', 'src', 'action', 'formaction', 'data', 'poster'])
 const PRESENTATION_URL_ATTRS = new Set(['fill', 'stroke', 'filter', 'clip-path', 'mask', 'marker-start', 'marker-mid', 'marker-end'])
+const QUICK_PROMPTS = ['Summarize key ideas on this board', 'Extract concrete action items', 'Draw an SVG architecture diagram']
 
-const QUICK_PROMPTS = [
-  'Summarize key ideas on this board',
-  'Extract concrete action items',
-  'Draw an SVG architecture diagram'
-]
+const isProviderReady = (p: ApiProviderConfig): boolean =>
+  Boolean(p.model.trim()) && isValidProviderBaseUrl(p.baseUrl) && isApiProviderReady(p)
 
-function isLoopbackHost(url: string): boolean {
-  const host = URL.parse(url)?.hostname.toLowerCase().replace(/\.+$/, '') ?? ''
-  return host === 'localhost' || host === '127.0.0.1' || host === '[::1]'
-}
-
-function isProviderReady(provider: ApiProviderConfig): boolean {
-  if (!provider.enabled || !provider.model.trim() || !isValidProviderBaseUrl(provider.baseUrl)) return false
-  const isLoopbackOpenAi = provider.kind === 'openai-compatible' && isLoopbackHost(provider.baseUrl)
-  const requiresKey = (DIRECT_API_DEFAULTS[provider.kind]?.requiresKey ?? true) && !isLoopbackOpenAi
-  return !requiresKey || Boolean(provider.hasApiKey)
+function pickPreferred<T extends { id: string }>(pools: T[][], ids: string[]): T | undefined {
+  for (const pool of pools) {
+    for (const id of ids) {
+      const hit = id ? pool.find((item) => item.id === id) : undefined
+      if (hit) return hit
+    }
+    if (pool[0]) return pool[0]
+  }
+  return undefined
 }
 
 function isSafeFragmentRef(value: string): boolean {
@@ -112,10 +88,6 @@ function sanitizeStyleValue(value: string): string {
   if (compactLower.includes('javascript:') || compactLower.includes('vbscript:') || compactLower.includes('expression(')) return ''
   const cleaned = stripExternalCssUrls(value)
   return /url\s*\(/i.test(cleaned.replace(/url\s*\([^)]*\)/gi, '')) ? '' : cleaned
-}
-
-function isUnsafeUrl(value: string): boolean {
-  return !isSafeFragmentRef(value)
 }
 
 function ensureSvgDimensions(svg: Element): void {
@@ -198,7 +170,7 @@ export function sanitizeSvg(raw: string): string | null {
         el.removeAttribute(attr.name)
         continue
       }
-      if ((URL_ATTRS.has(name) || URL_ATTRS.has(localName)) && isUnsafeUrl(attr.value)) {
+      if ((URL_ATTRS.has(name) || URL_ATTRS.has(localName)) && !isSafeFragmentRef(attr.value)) {
         el.removeAttribute(attr.name)
         continue
       }
@@ -358,24 +330,14 @@ function StructuredText({ content }: { content: string }) {
 
   const flushList = () => {
     if (!listItems) return
-    const items = listItems.items
-    if (listItems.ordered) {
-      elements.push(
-        <ol key={`ol-${key++}`} className="canvas-ai-list">
-          {items.map((item, idx) => (
-            <li key={idx}>{renderInline(item)}</li>
-          ))}
-        </ol>
-      )
-    } else {
-      elements.push(
-        <ul key={`ul-${key++}`} className="canvas-ai-list">
-          {items.map((item, idx) => (
-            <li key={idx}>{renderInline(item)}</li>
-          ))}
-        </ul>
-      )
-    }
+    const Tag = listItems.ordered ? 'ol' : 'ul'
+    elements.push(
+      <Tag key={`${Tag}-${key++}`} className="canvas-ai-list">
+        {listItems.items.map((item, idx) => (
+          <li key={idx}>{renderInline(item)}</li>
+        ))}
+      </Tag>
+    )
     listItems = null
   }
 
@@ -599,28 +561,13 @@ export function CanvasAiDrawer({
 
       const nextCliList = cliRes.status === 'fulfilled' && cliRes.value ? (cliRes.value.presets ?? []) : []
       const cliDefaultId = cliRes.status === 'fulfilled' && cliRes.value ? cliRes.value.defaultPresetId : ''
-      const cliEnabled = nextCliList.filter((p) => p.enabled)
-      const preferredCli =
-        (selectedPresetRef.current ? cliEnabled.find((p) => p.id === selectedPresetRef.current) : undefined) ??
-        cliEnabled.find((p) => p.id === cliDefaultId) ??
-        cliEnabled[0] ??
-        nextCliList[0]
+      const preferredCli = pickPreferred([nextCliList.filter((p) => p.enabled), nextCliList], [selectedPresetRef.current, cliDefaultId])
       setCliPresets(nextCliList)
       setSelectedPresetId(preferredCli?.id ?? '')
 
       const apiList = apiRes.status === 'fulfilled' && apiRes.value ? (apiRes.value.providers ?? []) : []
       const apiDefaultId = apiRes.status === 'fulfilled' && apiRes.value ? apiRes.value.defaultProviderId : ''
-      const apiReady = apiList.filter(isProviderReady)
-      const apiEnabled = apiList.filter((p) => p.enabled)
-      const currentApi = selectedProviderRef.current
-      const preferredApi =
-        (currentApi ? apiReady.find((p) => p.id === currentApi) : undefined) ??
-        apiReady.find((p) => p.id === apiDefaultId) ??
-        apiReady[0] ??
-        (currentApi ? apiEnabled.find((p) => p.id === currentApi) : undefined) ??
-        apiEnabled.find((p) => p.id === apiDefaultId) ??
-        apiEnabled[0] ??
-        apiList[0]
+      const preferredApi = pickPreferred([apiList.filter(isProviderReady), apiList.filter((p) => p.enabled), apiList], [selectedProviderRef.current, apiDefaultId])
       setProviders(apiList)
       setSelectedProviderId(preferredApi?.id ?? '')
       setProvidersLoaded(true)
@@ -825,17 +772,27 @@ export function CanvasAiDrawer({
     }
   }
 
-  const handleCopy = (id: string, text: string) => {
-    void navigator.clipboard?.writeText(text).catch(() => {})
-    setCopiedId(id)
-    if (copiedTimerRef.current !== undefined) window.clearTimeout(copiedTimerRef.current)
-    copiedTimerRef.current = window.setTimeout(() => setCopiedId((cur) => (cur === id ? undefined : cur)), 1400)
+  const flashBadge = (
+    setter: Dispatch<SetStateAction<string | undefined>>,
+    timerRef: RefObject<number | undefined>,
+    id: string
+  ) => {
+    setter(id)
+    if (timerRef.current !== undefined) window.clearTimeout(timerRef.current)
+    timerRef.current = window.setTimeout(() => setter((cur) => (cur === id ? undefined : cur)), 1400)
   }
 
-  const handlePinFeedback = (id: string) => {
-    setPinnedId(id)
-    if (pinnedTimerRef.current !== undefined) window.clearTimeout(pinnedTimerRef.current)
-    pinnedTimerRef.current = window.setTimeout(() => setPinnedId((cur) => (cur === id ? undefined : cur)), 1400)
+  const handleCopy = (id: string, text: string) => {
+    void navigator.clipboard?.writeText(text).catch(() => {})
+    flashBadge(setCopiedId, copiedTimerRef, id)
+  }
+
+  const handlePinFeedback = (id: string) => flashBadge(setPinnedId, pinnedTimerRef, id)
+
+  const toggleModelMenu = () => {
+    const next = openMenu === 'model' ? null : 'model'
+    setOpenMenu(next)
+    if (next === 'model') void loadProviders()
   }
 
   return (
@@ -1086,11 +1043,7 @@ export function CanvasAiDrawer({
                       aria-haspopup="dialog"
                       disabled={loading}
                       style={{ '--agent-color': selectedT3Brand?.color } as CSSProperties}
-                      onClick={() => {
-                        const next = openMenu === 'model' ? null : 'model'
-                        setOpenMenu(next)
-                        if (next === 'model') void loadProviders()
-                      }}
+                      onClick={toggleModelMenu}
                     >
                       {selectedT3Brand ? <AgentBrandIcon provider={selectedT3Brand.provider} /> : null}
                       {selectedT3Provider ? <span className="work-t3-provider-tag">{selectedT3Provider.displayName}</span> : null}
@@ -1219,11 +1172,7 @@ export function CanvasAiDrawer({
                     aria-expanded={openMenu === 'model'}
                     aria-haspopup="menu"
                     disabled={loading}
-                    onClick={() => {
-                      const next = openMenu !== 'model'
-                      setOpenMenu(next ? 'model' : null)
-                      if (next) void loadProviders()
-                    }}
+                    onClick={toggleModelMenu}
                   >
                     {selectedApiProvider ? <ApiProviderBadge provider={selectedApiProvider} /> : null}
                     <span className="work-composer-select-label" title={selectedApiProvider ? `${selectedApiProvider.label} (${selectedApiProvider.model})` : undefined}>
@@ -1290,11 +1239,7 @@ export function CanvasAiDrawer({
                     aria-expanded={openMenu === 'model'}
                     aria-haspopup="menu"
                     disabled={loading}
-                    onClick={() => {
-                      const next = openMenu !== 'model'
-                      setOpenMenu(next ? 'model' : null)
-                      if (next) void loadProviders()
-                    }}
+                    onClick={toggleModelMenu}
                   >
                     {selectedCliPreset ? <PresetBrandBadge preset={selectedCliPreset} /> : null}
                     {selectedCliPreset?.instanceAlias ? (

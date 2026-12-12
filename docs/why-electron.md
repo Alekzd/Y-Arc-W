@@ -1,45 +1,29 @@
 # Why Electron
 
-YARC is built on [Electron](https://www.electronjs.org/): Chromium plus Node.js, the same engine as Chrome with an app around it. Electron apps have a reputation for eating memory, so this page explains the choice and shows what we measured.
+Electron 45 (Chromium 156 + Node.js) gives YARC real Chromium compatibility (Google sign-in, SSO), Chrome Web Store per-profile extensions, and React UI across macOS/Windows/Linux without maintaining a Chromium fork.
 
-## What it gives a one-person browser
+## Tradeoffs
 
-- **Real Chromium.** Electron 45 is Chromium 156. Sites behave as in Chrome, and Google sign-in works, company SSO included.
-- **Chrome Web Store extensions**, installed per profile (`electron-chrome-extensions`, `electron-chrome-web-store`).
-- **Security fixes without a fork.** Almost every browser zero-day is in Chromium or V8. Electron ships Chromium's security fixes as patch releases, usually within a day or two of Chrome. YARC merges and releases them automatically, a day after Electron publishes them ([how](electron-notes.md#6-security-updates-from-an-electron-release-to-users)). A Chromium fork would mean rebasing on every Chrome release, with builds that take hours, which isn't realistic for one person.
-- **macOS, Windows and Linux from one codebase**, with the interface in React.
-
-## What it costs
-
-- **No Netflix, Disney+ or Spotify web.** Stock Electron has no Widevine module, and adding one needs a licence from Google and a different Electron build. The only one available, castlabs' Electron for Content Security, trails Electron's releases, Chrome security fixes included, so YARC doesn't use it: shipping security fixes the day after Electron does matters more.
-- **Some extension APIs are YARC's own work.** Electron's `declarativeNetRequest` ignores the rule lists extensions ship, so YARC implements its own to let Manifest V3 blockers like uBlock Origin Lite block. Manifest V2 extensions aren't supported.
-- **No Chrome Sync.** Google only lets Chrome use it, so YARC imports from Chrome instead.
-- **New Chromium features arrive a little later.** Electron takes a new Chromium major every 8 weeks; on 2026-11-21 Electron 45 ran Chromium 156 while Chrome was on 158. Security fixes don't wait for that.
+- **Security cadence:** Electron ships Chromium/V8 zero-day patches within 1-2 days of Chrome; YARC auto-merges and releases a day after Electron ([how](electron-notes.md#6-security-updates-from-an-electron-release-to-users)).
+- **No Widevine DRM:** Stock Electron lacks Widevine (no Netflix/Disney+/Spotify web). Castlabs' fork trails Electron security releases, so it is not used.
+- **Extension API gaps:** Electron's `declarativeNetRequest` ignores bundled static rulesets, so YARC implements its own DNR engine for MV3 blockers (uBlock Origin Lite). MV2 is unsupported.
+- **No Chrome Sync:** Restricted by Google to Chrome; YARC imports local Chrome data and runs its own sync.
+- **Engine lag:** Electron bumps Chromium majors roughly every 8 weeks (e.g. Chromium 156 vs Chrome 158 on 2026-11-21); security patches do not wait.
 
 ## Memory, measured
 
-Measured on 2026-11-21 on Windows 11: the private working set of every process, summed, with ad blocking off and the same 8 real pages in each browser. "Bare Electron" is a minimal Electron app that shows the pages in `WebContentsView`s with no YARC code, to separate the engine from YARC.
+Windows 11 private working set sum (2026-11-21), ad-block off, 8 identical pages vs 0 tabs ("Bare Electron" = minimal `WebContentsView` host):
 
-| | 8 pages | No tabs |
+| Browser | 8 pages | No tabs |
 | --- | ---: | ---: |
 | Chrome 158 | 746 MB | 122 MB |
 | Bare Electron 45 | 734 MB | 63 MB |
 | YARC | 844 MB | 123 MB |
 
-Electron's engine costs what Chrome's does. YARC's own code adds about 110 MB, roughly one more open page:
+YARC overhead (~110 MB total): sidebar/overlay ~40-50 MB, main process ~40 MB (ad-block engine ~17 MB), page preloads ~15-20 MB. Moving filter-list parsing out of main into an ephemeral child process dropped main JS heap from 98 MB to 18 MB and no-tabs total from 143 MB to 123 MB (8-page figure predates that change).
 
-| Where YARC's extra memory goes | |
-| --- | ---: |
-| Sidebar and overlay (command bar, panels) | ~40–50 MB |
-| Main process, over bare Electron (of which the ad-block engine ~17 MB) | ~40 MB |
-| Preload scripts in pages | ~15–20 MB |
+### Measurement pitfalls
 
-The ad blocker used to parse its filter lists in the main process on first launch and on each daily update, briefly adding about 150 MB. It now does that in a separate process that exits when it's done: on a fresh profile the main process's JavaScript heap went from 98 to 18 MB, and the no-tabs figure from 143 to the 123 MB above. The 8-page figure was measured before that change.
-
-### Measuring it yourself
-
-Watch for these. Each one faked a gap while we measured:
-
-- **Drive the browsers over the DevTools protocol and disconnect before measuring.** While Playwright is connected, every tab reports itself visible, so background tabs aren't trimmed.
-- **Check every page's title.** Reddit served Chrome-with-remote-debugging a "Prove your humanity" page, which made Electron look 100 MB worse.
-- **Keep the windows uncovered.** Chromium trims windows hidden behind others, so overlapping windows change the numbers.
+- Disconnect CDP/Playwright before sampling (active DevTools prevents background tab trimming).
+- Verify page titles (Reddit served bot-gate pages under remote debugging, skewing Electron +100 MB).
+- Keep windows uncovered (Chromium trims occluded windows).

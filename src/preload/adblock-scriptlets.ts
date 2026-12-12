@@ -2,7 +2,7 @@
 import { ipcRenderer, webFrame } from 'electron'
 import { PAGE_IPC } from '../shared/ipc'
 
-if (window === window.top && !location.href.startsWith('devtools://')) {
+if (window === window.top && (location.protocol === 'http:' || location.protocol === 'https:')) {
   const scriptlets: string[] = ipcRenderer.sendSync(PAGE_IPC.adblockScriptlets, location.href) ?? []
   for (const code of scriptlets) webFrame.executeJavaScript(code).catch(() => {})
 }

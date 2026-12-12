@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
+import type { Action } from '../../shared/actions'
 import { devtoolsWidthWithin } from '../../shared/devtools-layout'
 import { dividers, dragBorder, SPLIT_GAP, type Divider } from '../../shared/split'
 import { findItem } from '../../shared/tree'
-import { applyChromeMods } from '../../shared/ipc-types'
 import type { SwipeHint } from '../../shared/ipc'
 import type { AppState, Rect } from '../../shared/types'
-import { activeSpace, arc, cx, dispatch, displayHost, isMac, useAppState, useChromeTheme, useToast } from './api'
+import { activeSpace, arc, cx, dispatch, displayHost, isMac, useAppState, useChromeMods, useChromeTheme, useRafValue, useToast } from './api'
 import { BookmarkBar } from './BookmarkBar'
 import { Icon } from './icons'
 import { Sea } from './sea/Sea'
@@ -23,10 +23,7 @@ function App() {
   const state = useAppState()
   const { space, charcoal } = useChromeTheme(state)
   const toast = useToast()
-
-  useEffect(() => {
-    applyChromeMods(state?.settings.enabledChromeMods)
-  }, [state?.settings.enabledChromeMods])
+  useChromeMods(state?.settings.enabledChromeMods)
 
   if (!state || !space) return null
   const s = state.settings
@@ -113,9 +110,12 @@ function CaptionStrip({ state }: { state: AppState }) {
   return <div className="caption-strip" style={{ left, right: 0, height: content.y }} />
 }
 
-function useStills(): Record<string, string> {
+function useStills(enabled: boolean): Record<string, string> {
   const [stills, setStills] = useState<Record<string, string>>({})
-  useEffect(() => arc.onStill(({ id, image }) => setStills((s) => ({ ...s, [id]: image }))), [])
+  useEffect(() => {
+    if (!enabled) return
+    return arc.onStill(({ id, image }) => setStills((s) => ({ ...s, [id]: image })))
+  }, [enabled])
   return stills
 }
 
@@ -240,7 +240,8 @@ function ContentDecor({ state }: { state: AppState }) {
   const workDrag = useRef<{ canvasId: string } | undefined>(undefined)
   const [dragPaneId, setDragPaneId] = useState<string | undefined>(undefined)
   const [dropOverPaneId, setDropOverPaneId] = useState<string | undefined>(undefined)
-  const stills = useStills()
+  const stills = useStills(views.some((v) => v.elsewhere))
+  const resizeRaf = useRafValue<Action>(dispatch)
 
   if (views.length === 0) return <StartSurface state={state} rect={content} />
   const blanks = <PageBlanks state={state} />
@@ -348,12 +349,24 @@ function ContentDecor({ state }: { state: AppState }) {
                   if (!g) return
                   const length = g.divider.dir === 'row' ? g.divider.group.width : g.divider.group.height
                   const sizes = dragBorder(g.divider.sizes, g.divider.index, along(g.divider, e) - g.start, length)
-                  dispatch({ type: 'resizeSplit', splitId: g.splitId, path: g.divider.path, sizes })
+                  resizeRaf.schedule({ type: 'resizeSplit', splitId: g.splitId, path: g.divider.path, sizes })
                 }}
-                onPointerUp={() => (drag.current = undefined)}
-                onPointerCancel={() => (drag.current = undefined)}
-                onLostPointerCapture={() => (drag.current = undefined)}
-                onDoubleClick={() => dispatch({ type: 'resizeSplit', splitId: split.id, path: d.path, sizes: d.sizes.map(() => 1) })}
+                onPointerUp={() => {
+                  drag.current = undefined
+                  resizeRaf.flush()
+                }}
+                onPointerCancel={() => {
+                  drag.current = undefined
+                  resizeRaf.cancel()
+                }}
+                onLostPointerCapture={() => {
+                  drag.current = undefined
+                  resizeRaf.cancel()
+                }}
+                onDoubleClick={() => {
+                  resizeRaf.cancel()
+                  dispatch({ type: 'resizeSplit', splitId: split.id, path: d.path, sizes: d.sizes.map(() => 1) })
+                }}
               />
             )
           })
@@ -371,12 +384,24 @@ function ContentDecor({ state }: { state: AppState }) {
                   const activeDrag = workDrag.current
                   if (!activeDrag) return
                   const ratio = Math.min(0.75, Math.max(0.25, (e.clientX - content.x) / Math.max(1, content.width)))
-                  dispatch({ type: 'workResizeSplit', canvasId: activeDrag.canvasId, ratio })
+                  resizeRaf.schedule({ type: 'workResizeSplit', canvasId: activeDrag.canvasId, ratio })
                 }}
-                onPointerUp={() => (workDrag.current = undefined)}
-                onPointerCancel={() => (workDrag.current = undefined)}
-                onLostPointerCapture={() => (workDrag.current = undefined)}
-                onDoubleClick={() => dispatch({ type: 'workResizeSplit', canvasId: splitId, ratio: 0.5 })}
+                onPointerUp={() => {
+                  workDrag.current = undefined
+                  resizeRaf.flush()
+                }}
+                onPointerCancel={() => {
+                  workDrag.current = undefined
+                  resizeRaf.cancel()
+                }}
+                onLostPointerCapture={() => {
+                  workDrag.current = undefined
+                  resizeRaf.cancel()
+                }}
+                onDoubleClick={() => {
+                  resizeRaf.cancel()
+                  dispatch({ type: 'workResizeSplit', canvasId: splitId, ratio: 0.5 })
+                }}
               />
             )
           : null}
@@ -402,6 +427,11 @@ function DevtoolsBars({ state }: { state: AppState }) {
 
 function DevtoolsBar({ id, bar, rect, paneWidth }: { id: string; bar: Rect; rect: Rect; paneWidth: number }) {
   const drag = useRef<{ startX: number; width: number } | undefined>(undefined)
+  const barWidthRef = useRef(bar.width)
+  barWidthRef.current = bar.width
+  const widthRaf = useRafValue<number>((width) => {
+    if (width !== barWidthRef.current) dispatch({ type: 'settings', patch: { devtoolsWidth: width } })
+  })
   return (
     <>
       <div className="pane-card" style={{ left: bar.x, top: bar.y, width: bar.width, height: bar.height + rect.height }} />
@@ -416,11 +446,20 @@ function DevtoolsBar({ id, bar, rect, paneWidth }: { id: string; bar: Rect; rect
           const start = drag.current
           if (!start) return
           const width = devtoolsWidthWithin(paneWidth, start.width + start.startX - event.clientX)
-          if (width !== bar.width) dispatch({ type: 'settings', patch: { devtoolsWidth: width } })
+          widthRaf.schedule(width)
         }}
-        onPointerUp={() => (drag.current = undefined)}
-        onPointerCancel={() => (drag.current = undefined)}
-        onLostPointerCapture={() => (drag.current = undefined)}
+        onPointerUp={() => {
+          drag.current = undefined
+          widthRaf.flush()
+        }}
+        onPointerCancel={() => {
+          drag.current = undefined
+          widthRaf.cancel()
+        }}
+        onLostPointerCapture={() => {
+          drag.current = undefined
+          widthRaf.cancel()
+        }}
       />
       <div className="pane-bar devtools-bar" style={{ left: bar.x, top: bar.y, width: bar.width, height: bar.height }}>
         <span className="devtools-title">Developer Tools</span>

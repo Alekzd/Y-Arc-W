@@ -15,9 +15,7 @@ import { PERMISSION_KEYS, permissionOrigin } from '../../shared/permissions'
 import type { ID } from '../../shared/types'
 import { originOf } from '../../shared/url'
 
-export function credentialStorage() {
-  return safeStorage
-}
+export const credentialStorage = () => safeStorage
 
 export interface ProfileRuntime {
   id: ID
@@ -31,11 +29,6 @@ const PROMPT = new Set(['media', 'geolocation', 'notifications', 'midi', 'midiSy
 
 /** Reported "granted" until blocked: Electron's check can't say "ask", and Meet reads "denied" as blocked and never requests. */
 const ASK_ON_REQUEST = new Set(['media'])
-
-function crossOrigin(url: string, embedding: string | undefined): boolean {
-  if (!embedding) return false
-  return originOf(url) !== originOf(embedding)
-}
 
 /** Not on macOS: the Keychain would ask for the login password after every update (docs/electron-notes.md section 8). */
 function cookieCipher(): Cipher | undefined {
@@ -276,7 +269,8 @@ export class Profiles {
     // A frame's permission is the top-level page's: the prompt names the site the user is on (a frame still needs the page's `allow`).
     ses.setPermissionCheckHandler((wc, permission, origin, details) => {
       if (AUTO_GRANT.has(permission)) return true
-      if (permission === 'notifications' && crossOrigin(origin, (details as { embeddingOrigin?: string }).embeddingOrigin)) return false
+      const embedding = (details as { embeddingOrigin?: string }).embeddingOrigin
+      if (permission === 'notifications' && embedding && originOf(origin) !== originOf(embedding)) return false
       const top = permissionOrigin(wc && !details.isMainFrame ? wc.getURL() : origin)
       if (!top) return false
       const type = (details as { mediaType?: string }).mediaType
@@ -287,7 +281,7 @@ export class Profiles {
       if (AUTO_GRANT.has(permission)) return callback(true)
       if (!PROMPT.has(permission) || !wc) return callback(false)
       // Meet inside Gmail would otherwise ask on every launch.
-      if (permission === 'notifications' && !details.isMainFrame && crossOrigin(details.requestingUrl, wc.getURL())) return callback(false)
+      if (permission === 'notifications' && !details.isMainFrame && originOf(details.requestingUrl) !== originOf(wc.getURL())) return callback(false)
       const top = permissionOrigin(details.isMainFrame ? details.requestingUrl : wc.getURL())
       if (!top) return callback(false)
       const requested = (details as { mediaTypes?: string[] }).mediaTypes ?? []

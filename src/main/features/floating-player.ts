@@ -30,7 +30,7 @@ export class FloatingPlayer {
   private lastBounds: Rectangle | undefined
   private drag: { dx: number; dy: number; width: number; height: number } | undefined
   private latestOpen = 0
-  private keepLifted: ReturnType<typeof setInterval> | undefined
+  private unhookRelift: (() => void) | undefined
   private disposing = false
 
   constructor(private host: FloatingHost) {
@@ -72,9 +72,17 @@ export class FloatingPlayer {
     this.tab = tab
     this.cssKey = key
     this.show(anchor, size)
-    this.keepLifted = setInterval(() => {
+    const relift = () => {
       if (this.tab === tab && !tab.destroyed) void liftVideo(tab.wc)
-    }, 1000)
+    }
+    wc.on('did-navigate-in-page', relift)
+    wc.on('did-finish-load', relift)
+    this.unhookRelift = () => {
+      if (!wc.isDestroyed()) {
+        wc.off('did-navigate-in-page', relift)
+        wc.off('did-finish-load', relift)
+      }
+    }
     return true
   }
 
@@ -83,8 +91,8 @@ export class FloatingPlayer {
     const tab = this.tab
     this.tab = undefined
     this.drag = undefined
-    clearInterval(this.keepLifted)
-    this.keepLifted = undefined
+    this.unhookRelift?.()
+    this.unhookRelift = undefined
     const win = this.window
     if (win?.isVisible()) {
       this.remember()
@@ -184,8 +192,8 @@ export class FloatingPlayer {
     })
     win.on('closed', () => {
       const controls = this.controls
-      clearInterval(this.keepLifted)
-      this.keepLifted = undefined
+      this.unhookRelift?.()
+      this.unhookRelift = undefined
       this.drag = undefined
       this.tab = undefined
       this.cssKey = undefined

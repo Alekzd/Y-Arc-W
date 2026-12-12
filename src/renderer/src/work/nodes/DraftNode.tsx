@@ -14,13 +14,13 @@ export function DraftNode({ data, selected }: NodeProps<DraftFlowNode>) {
   const [copied, setCopied] = useState(false)
   const copiedTimerRef = useRef<number | undefined>(undefined)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
-  const editingRef = useRef(editing)
-  const draftTextRef = useRef(draftText)
-  const latestContentRef = useRef(nodeData.content)
   const cancelledRef = useRef(false)
   const savingRef = useRef(false)
   const flushedDraftRef = useRef<string | null>(null)
-  const latestMetaRef = useRef({
+  const latestRef = useRef({
+    editing,
+    draftText,
+    content: nodeData.content,
     id: workNode.id,
     title: workNode.title,
     revision: workNode.revision,
@@ -28,8 +28,10 @@ export function DraftNode({ data, selected }: NodeProps<DraftFlowNode>) {
     language: nodeData.language,
     onUpdateNode
   })
-
-  latestMetaRef.current = {
+  latestRef.current = {
+    editing,
+    draftText,
+    content: nodeData.content,
     id: workNode.id,
     title: workNode.title,
     revision: workNode.revision,
@@ -39,47 +41,34 @@ export function DraftNode({ data, selected }: NodeProps<DraftFlowNode>) {
   }
 
   useEffect(() => {
-    editingRef.current = editing
     if (editing) textareaRef.current?.focus()
-  }, [editing])
-
-  useEffect(() => {
-    draftTextRef.current = draftText
-  }, [draftText])
-
-  useEffect(() => {
-    latestContentRef.current = nodeData.content
-  }, [nodeData.content])
-
-  useEffect(() => {
-    if (!editing) setDraftText(nodeData.content)
+    else setDraftText(nodeData.content)
   }, [editing, nodeData.content])
 
   useEffect(() => {
     const flushDirtyDraft = () => {
-      if (!editingRef.current || cancelledRef.current || savingRef.current) return
-      const nextContent = draftTextRef.current
-      if (nextContent === latestContentRef.current || flushedDraftRef.current === nextContent) return
+      const latest = latestRef.current
+      if (!latest.editing || cancelledRef.current || savingRef.current) return
+      const nextContent = latest.draftText
+      if (nextContent === latest.content || flushedDraftRef.current === nextContent) return
       flushedDraftRef.current = nextContent
-      const meta = latestMetaRef.current
-      void meta.onUpdateNode({
-        id: meta.id,
+      void latest.onUpdateNode({
+        id: latest.id,
         kind: 'draft',
-        title: meta.title,
-        expectedRevision: meta.revision,
+        title: latest.title,
+        expectedRevision: latest.revision,
         data: {
           kind: 'draft',
-          format: meta.format,
-          language: meta.language,
+          format: latest.format,
+          language: latest.language,
           content: nextContent
         }
       })
     }
 
-    const onPageHide = () => flushDirtyDraft()
-    window.addEventListener('pagehide', onPageHide)
+    window.addEventListener('pagehide', flushDirtyDraft)
     return () => {
-      window.removeEventListener('pagehide', onPageHide)
+      window.removeEventListener('pagehide', flushDirtyDraft)
       flushDirtyDraft()
       if (copiedTimerRef.current !== undefined) {
         window.clearTimeout(copiedTimerRef.current)
@@ -99,13 +88,12 @@ export function DraftNode({ data, selected }: NodeProps<DraftFlowNode>) {
         setCopied(false)
       }, 1600)
     } catch {
-      // Clipboard write may fail if document lacks focus.
     }
   }
 
   const handleCancel = () => {
     cancelledRef.current = true
-    editingRef.current = false
+    latestRef.current.editing = false
     setDraftText(nodeData.content)
     setEditing(false)
   }
@@ -127,7 +115,7 @@ export function DraftNode({ data, selected }: NodeProps<DraftFlowNode>) {
         }
       })
       if (ok) {
-        editingRef.current = false
+        latestRef.current.editing = false
         setEditing(false)
       }
     } finally {
@@ -159,7 +147,7 @@ export function DraftNode({ data, selected }: NodeProps<DraftFlowNode>) {
               onClick={() => {
                 cancelledRef.current = false
                 flushedDraftRef.current = null
-                editingRef.current = true
+                latestRef.current.editing = true
                 setDraftText(nodeData.content)
                 setEditing(true)
               }}
@@ -182,7 +170,7 @@ export function DraftNode({ data, selected }: NodeProps<DraftFlowNode>) {
             value={draftText}
             onChange={(event) => {
               const next = event.target.value
-              draftTextRef.current = next
+              latestRef.current.draftText = next
               flushedDraftRef.current = null
               setDraftText(next)
             }}

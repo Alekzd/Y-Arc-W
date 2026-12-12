@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import {
   DIRECT_API_DEFAULTS,
@@ -169,6 +169,132 @@ function ensureMcpEnv(mcpInjection: CliMcpInjection, env?: Record<string, string
   }
 }
 
+function ProviderField({ label, wide, children }: { label: string; wide?: boolean; children: ReactNode }) {
+  return (
+    <label className={cx('provider-field', wide && 'provider-field-wide')}>
+      <span>{label}</span>
+      {children}
+    </label>
+  )
+}
+
+function TextField({
+  label, value, placeholder, onChange, mono, wide
+}: {
+  label: string; value: string; placeholder?: string; onChange: (value: string) => void; mono?: boolean; wide?: boolean
+}) {
+  return (
+    <ProviderField label={label} wide={wide}>
+      <input
+        type="text"
+        className={cx('provider-input', mono && 'is-mono')}
+        value={value}
+        placeholder={placeholder}
+        onChange={(e) => onChange(e.target.value)}
+      />
+    </ProviderField>
+  )
+}
+
+function SelectField<T extends string>({
+  label, value, options, onChange
+}: {
+  label: string; value: T; options: { value: T; label: string }[]; onChange: (value: T) => void
+}) {
+  return (
+    <ProviderField label={label}>
+      <select className="provider-select" value={value} onChange={(e) => onChange(e.target.value as T)}>
+        {options.map((opt) => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
+      </select>
+    </ProviderField>
+  )
+}
+
+function TextAreaField({
+  label, value, placeholder, rows, onChange, mono, wide
+}: {
+  label: string; value: string; placeholder?: string; rows: number; onChange: (value: string) => void; mono?: boolean; wide?: boolean
+}) {
+  return (
+    <ProviderField label={label} wide={wide}>
+      <textarea
+        className={cx('provider-textarea', mono && 'is-mono')}
+        rows={rows}
+        value={value}
+        placeholder={placeholder}
+        onChange={(e) => onChange(e.target.value)}
+      />
+    </ProviderField>
+  )
+}
+
+function ProviderFormShell({
+  testId,
+  enabled,
+  incognito,
+  busy,
+  isNew,
+  canSetDefault,
+  canDelete,
+  saveLabel,
+  onToggleEnabled,
+  onSetDefault,
+  onDelete,
+  onCancel,
+  onSave,
+  children
+}: {
+  testId: string
+  enabled: boolean
+  incognito: boolean
+  busy: boolean
+  isNew: boolean
+  canSetDefault?: boolean
+  canDelete?: boolean
+  saveLabel: string
+  onToggleEnabled: (enabled: boolean) => void
+  onSetDefault?: () => void
+  onDelete?: () => void
+  onCancel: () => void
+  onSave: () => void
+  children: ReactNode
+}) {
+  return (
+    <div className="provider-form" data-testid={testId}>
+      <div className="provider-form-grid">{children}</div>
+      <div className="provider-form-footer">
+        <label className="provider-check">
+          <input
+            type="checkbox"
+            checked={enabled}
+            disabled={incognito}
+            onChange={(event) => onToggleEnabled(event.target.checked)}
+          />
+          <span>Enabled</span>
+        </label>
+        <div className="provider-form-actions">
+          {!isNew && canSetDefault && onSetDefault ? (
+            <button type="button" className="provider-btn" disabled={incognito || busy} onClick={onSetDefault}>
+              Set Default
+            </button>
+          ) : null}
+          {!isNew && canDelete && onDelete ? (
+            <button type="button" className="provider-btn provider-btn-danger" disabled={incognito || busy} onClick={onDelete}>
+              Delete
+            </button>
+          ) : null}
+          <button type="button" className="provider-btn" disabled={busy} onClick={onCancel}>
+            Cancel
+          </button>
+          <button type="button" className="provider-btn provider-btn-primary" disabled={incognito || busy} onClick={onSave}>
+            {saveLabel}
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 export function ProviderSetupContent({
   initialTab = 'api',
   variant = 'modal',
@@ -253,6 +379,27 @@ export function ProviderSetupContent({
     void scanEnvironment()
   }, [loadApiProviders, loadPresets, scanEnvironment])
 
+  const runApiMutation = async (
+    busyKey: string,
+    action: () => Promise<ApiProvidersSnapshot>,
+    fallbackErr: string,
+    onSuccess: (next: ApiProvidersSnapshot) => void
+  ) => {
+    if (incognito) return
+    setApiBusyId(busyKey)
+    setErrorMessage(null)
+    try {
+      const next = await action()
+      setApiSnapshot(next)
+      onSuccess(next)
+      onChanged?.()
+    } catch (err) {
+      notifyError(err instanceof Error ? err.message : fallbackErr)
+    } finally {
+      setApiBusyId(null)
+    }
+  }
+
   const handleToggleApiEnabled = async (provider: ApiProviderConfig) => {
     if (incognito) return
     const nextEnabled = !provider.enabled
@@ -264,30 +411,27 @@ export function ProviderSetupContent({
       notifyError('Enter an API key before enabling this cloud provider.')
       return
     }
-    setApiBusyId(provider.id)
-    setErrorMessage(null)
-    try {
-      const next = await window.arc.workSaveApiProvider({
-        id: provider.id,
-        label: provider.label,
-        kind: provider.kind,
-        enabled: nextEnabled,
-        baseUrl: provider.baseUrl,
-        model: provider.model,
-        systemPrompt: provider.systemPrompt
-      })
-      setApiSnapshot(next)
-      if (editingApiId === provider.id) {
-        const updated = next.providers.find((item) => item.id === provider.id)
-        if (updated) setApiDraft((prev) => (prev ? { ...prev, enabled: updated.enabled } : makeApiDraftFromConfig(updated)))
+    await runApiMutation(
+      provider.id,
+      () =>
+        window.arc.workSaveApiProvider({
+          id: provider.id,
+          label: provider.label,
+          kind: provider.kind,
+          enabled: nextEnabled,
+          baseUrl: provider.baseUrl,
+          model: provider.model,
+          systemPrompt: provider.systemPrompt
+        }),
+      'Failed to update API provider',
+      (next) => {
+        if (editingApiId === provider.id) {
+          const updated = next.providers.find((item) => item.id === provider.id)
+          if (updated) setApiDraft((prev) => (prev ? { ...prev, enabled: updated.enabled } : makeApiDraftFromConfig(updated)))
+        }
+        notifyStatus(`${provider.label} ${nextEnabled ? 'enabled' : 'disabled'}.`)
       }
-      notifyStatus(`${provider.label} ${nextEnabled ? 'enabled' : 'disabled'}.`)
-      onChanged?.()
-    } catch (err) {
-      notifyError(err instanceof Error ? err.message : 'Failed to update API provider')
-    } finally {
-      setApiBusyId(null)
-    }
+    )
   }
 
   const handleStartEditApi = (provider: ApiProviderConfig) => {
@@ -308,18 +452,9 @@ export function ProviderSetupContent({
     const baseUrl = draft.baseUrl.trim()
     const model = draft.model.trim()
     const trimmedKey = draft.apiKey.trim()
-    if (!label) {
-      notifyError('Provider label is required.')
-      return
-    }
-    if (!isValidProviderBaseUrl(baseUrl)) {
-      notifyError('Base URL must be a valid http:// or https:// URL.')
-      return
-    }
-    if (!model) {
-      notifyError('Model name is required.')
-      return
-    }
+    if (!label) return notifyError('Provider label is required.')
+    if (!isValidProviderBaseUrl(baseUrl)) return notifyError('Base URL must be a valid http:// or https:// URL.')
+    if (!model) return notifyError('Model name is required.')
     const existingProvider = !isNew && draft.id
       ? apiSnapshot?.providers.find((item) => item.id === draft.id)
       : undefined
@@ -329,101 +464,76 @@ export function ProviderSetupContent({
       return
     }
 
-    const busyKey = isNew ? '__new__' : (draft.id ?? '__edit__')
-    setApiBusyId(busyKey)
-    setErrorMessage(null)
-    try {
-      const next = await window.arc.workSaveApiProvider({
-        id: isNew ? undefined : draft.id,
-        label,
-        kind: draft.kind,
-        enabled: draft.enabled,
-        baseUrl,
-        model,
-        apiKey: trimmedKey.length > 0 ? trimmedKey : undefined,
-        systemPrompt: draft.systemPrompt.trim() || undefined
-      })
-      setApiSnapshot(next)
-      if (isNew) {
-        setAddingApi(false)
-        setNewApiDraft(makeNewApiDraft())
-        notifyStatus(`Added API provider "${label}".`)
-      } else {
-        setEditingApiId(null)
-        setApiDraft(null)
-        notifyStatus(`Saved "${label}".`)
+    await runApiMutation(
+      isNew ? '__new__' : (draft.id ?? '__edit__'),
+      () =>
+        window.arc.workSaveApiProvider({
+          id: isNew ? undefined : draft.id,
+          label,
+          kind: draft.kind,
+          enabled: draft.enabled,
+          baseUrl,
+          model,
+          apiKey: trimmedKey.length > 0 ? trimmedKey : undefined,
+          systemPrompt: draft.systemPrompt.trim() || undefined
+        }),
+      'Failed to save API provider',
+      () => {
+        if (isNew) {
+          setAddingApi(false)
+          setNewApiDraft(makeNewApiDraft())
+          notifyStatus(`Added API provider "${label}".`)
+        } else {
+          setEditingApiId(null)
+          setApiDraft(null)
+          notifyStatus(`Saved "${label}".`)
+        }
       }
-      onChanged?.()
-    } catch (err) {
-      notifyError(err instanceof Error ? err.message : 'Failed to save API provider')
-    } finally {
-      setApiBusyId(null)
-    }
+    )
   }
 
-  const handleClearApiKey = async (provider: ApiProviderConfig) => {
-    if (incognito) return
-    setApiBusyId(provider.id)
-    setErrorMessage(null)
-    try {
-      const next = await window.arc.workSaveApiProvider({
-        id: provider.id,
-        label: provider.label,
-        kind: provider.kind,
-        enabled: provider.enabled,
-        baseUrl: provider.baseUrl,
-        model: provider.model,
-        apiKey: '',
-        systemPrompt: provider.systemPrompt
-      })
-      setApiSnapshot(next)
-      if (editingApiId === provider.id) {
-        setApiDraft((prev) => (prev ? { ...prev, apiKey: '' } : null))
+  const handleClearApiKey = (provider: ApiProviderConfig) =>
+    runApiMutation(
+      provider.id,
+      () =>
+        window.arc.workSaveApiProvider({
+          id: provider.id,
+          label: provider.label,
+          kind: provider.kind,
+          enabled: provider.enabled,
+          baseUrl: provider.baseUrl,
+          model: provider.model,
+          apiKey: '',
+          systemPrompt: provider.systemPrompt
+        }),
+      'Failed to clear API key',
+      () => {
+        if (editingApiId === provider.id) setApiDraft((prev) => (prev ? { ...prev, apiKey: '' } : null))
+        notifyStatus(`Cleared stored API key for "${provider.label}".`)
       }
-      notifyStatus(`Cleared stored API key for "${provider.label}".`)
-      onChanged?.()
-    } catch (err) {
-      notifyError(err instanceof Error ? err.message : 'Failed to clear API key')
-    } finally {
-      setApiBusyId(null)
-    }
-  }
+    )
 
-  const handleSetDefaultApi = async (providerId: string, label: string) => {
-    if (incognito) return
-    setApiBusyId(providerId)
-    setErrorMessage(null)
-    try {
-      const next = await window.arc.workSetDefaultApiProvider(providerId)
-      setApiSnapshot(next)
-      notifyStatus(`Set "${label}" as default Direct API provider.`)
-      onChanged?.()
-    } catch (err) {
-      notifyError(err instanceof Error ? err.message : 'Failed to set default API provider')
-    } finally {
-      setApiBusyId(null)
-    }
-  }
+  const handleSetDefaultApi = (providerId: string, label: string) =>
+    runApiMutation(
+      providerId,
+      () => window.arc.workSetDefaultApiProvider(providerId),
+      'Failed to set default API provider',
+      () => notifyStatus(`Set "${label}" as default Direct API provider.`)
+    )
 
-  const handleDeleteApi = async (providerId: string, label: string) => {
-    if (incognito) return
-    setApiBusyId(providerId)
-    setErrorMessage(null)
-    try {
-      const next = await window.arc.workDeleteApiProvider(providerId)
-      setApiSnapshot(next)
-      if (editingApiId === providerId) {
-        setEditingApiId(null)
-        setApiDraft(null)
+  const handleDeleteApi = (providerId: string, label: string) =>
+    runApiMutation(
+      providerId,
+      () => window.arc.workDeleteApiProvider(providerId),
+      'Failed to delete API provider',
+      () => {
+        if (editingApiId === providerId) {
+          setEditingApiId(null)
+          setApiDraft(null)
+        }
+        notifyStatus(`Deleted "${label}".`)
       }
-      notifyStatus(`Deleted "${label}".`)
-      onChanged?.()
-    } catch (err) {
-      notifyError(err instanceof Error ? err.message : 'Failed to delete API provider')
-    } finally {
-      setApiBusyId(null)
-    }
-  }
+    )
 
   const persistPresets = async (nextConfig: CliPresetsConfig, successText: string): Promise<boolean> => {
     if (incognito) return false
@@ -594,132 +704,56 @@ export function ProviderSetupContent({
         : 'Optional for local Ollama'
 
     return (
-      <div className="provider-form" data-testid={options.isNew ? 'provider-api-new-form' : `provider-api-edit-form-${draft.id}`}>
-        <div className="provider-form-grid">
-          <label className="provider-field">
-            <span>Label</span>
+      <ProviderFormShell
+        testId={options.isNew ? 'provider-api-new-form' : `provider-api-edit-form-${draft.id}`}
+        enabled={draft.enabled}
+        incognito={incognito}
+        busy={busy}
+        isNew={options.isNew}
+        canSetDefault={Boolean(options.existing && !options.isDefault)}
+        canDelete={Boolean(options.existing && options.canDelete)}
+        saveLabel={options.isNew ? 'Add Provider' : 'Save'}
+        onToggleEnabled={(enabled) => setDraft({ ...draft, enabled })}
+        onSetDefault={options.existing ? () => void handleSetDefaultApi(options.existing!.id, options.existing!.label) : undefined}
+        onDelete={options.existing ? () => void handleDeleteApi(options.existing!.id, options.existing!.label) : undefined}
+        onCancel={options.onCancel}
+        onSave={() => void handleSaveApiDraft(draft, options.isNew)}
+      >
+        <TextField label="Label" value={draft.label} placeholder="e.g. OpenAI GPT-4o or Local LM Studio" onChange={(label) => setDraft({ ...draft, label })} />
+        <SelectField label="API Protocol" value={draft.kind} options={API_KIND_OPTIONS} onChange={(kind) => handleKindChange(draft, kind, setDraft)} />
+        <TextField label="Base URL" wide mono value={draft.baseUrl} placeholder={DIRECT_API_DEFAULTS[draft.kind].baseUrl} onChange={(baseUrl) => setDraft({ ...draft, baseUrl })} />
+        <TextField label="Model" mono value={draft.model} placeholder={DIRECT_API_DEFAULTS[draft.kind].model} onChange={(model) => setDraft({ ...draft, model })} />
+        <ProviderField label="API Key">
+          <div className="provider-key-row">
             <input
-              type="text"
-              className="provider-input"
-              value={draft.label}
-              placeholder="e.g. OpenAI GPT-4o or Local LM Studio"
-              onChange={(event) => setDraft({ ...draft, label: event.target.value })}
-            />
-          </label>
-          <label className="provider-field">
-            <span>API Protocol</span>
-            <select
-              className="provider-select"
-              value={draft.kind}
-              onChange={(event) => handleKindChange(draft, event.target.value as DirectApiKind, setDraft)}
-            >
-              {API_KIND_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="provider-field provider-field-wide">
-            <span>Base URL</span>
-            <input
-              type="text"
+              type="password"
               className="provider-input is-mono"
-              value={draft.baseUrl}
-              placeholder={DIRECT_API_DEFAULTS[draft.kind].baseUrl}
-              onChange={(event) => setDraft({ ...draft, baseUrl: event.target.value })}
+              autoComplete="off"
+              value={draft.apiKey}
+              placeholder={keyPlaceholder}
+              onChange={(event) => setDraft({ ...draft, apiKey: event.target.value })}
             />
-          </label>
-          <label className="provider-field">
-            <span>Model</span>
-            <input
-              type="text"
-              className="provider-input is-mono"
-              value={draft.model}
-              placeholder={DIRECT_API_DEFAULTS[draft.kind].model}
-              onChange={(event) => setDraft({ ...draft, model: event.target.value })}
-            />
-          </label>
-          <label className="provider-field">
-            <span>API Key</span>
-            <div className="provider-key-row">
-              <input
-                type="password"
-                className="provider-input is-mono"
-                autoComplete="off"
-                value={draft.apiKey}
-                placeholder={keyPlaceholder}
-                onChange={(event) => setDraft({ ...draft, apiKey: event.target.value })}
-              />
-              {options.existing?.hasApiKey ? (
-                <button
-                  type="button"
-                  className="provider-btn provider-btn-subtle"
-                  disabled={incognito || busy}
-                  onClick={() => void handleClearApiKey(options.existing!)}
-                >
-                  Clear Key
-                </button>
-              ) : null}
-            </div>
-          </label>
-          <label className="provider-field provider-field-wide">
-            <span>System Prompt (Optional)</span>
-            <textarea
-              className="provider-textarea"
-              rows={2}
-              value={draft.systemPrompt}
-              placeholder="Optional instructions prepended to Direct API requests..."
-              onChange={(event) => setDraft({ ...draft, systemPrompt: event.target.value })}
-            />
-          </label>
-        </div>
-
-        <div className="provider-form-footer">
-          <label className="provider-check">
-            <input
-              type="checkbox"
-              checked={draft.enabled}
-              disabled={incognito}
-              onChange={(event) => setDraft({ ...draft, enabled: event.target.checked })}
-            />
-            <span>Enabled</span>
-          </label>
-          <div className="provider-form-actions">
-            {!options.isNew && options.existing && !options.isDefault ? (
+            {options.existing?.hasApiKey ? (
               <button
                 type="button"
-                className="provider-btn"
+                className="provider-btn provider-btn-subtle"
                 disabled={incognito || busy}
-                onClick={() => void handleSetDefaultApi(options.existing!.id, options.existing!.label)}
+                onClick={() => void handleClearApiKey(options.existing!)}
               >
-                Set Default
+                Clear Key
               </button>
             ) : null}
-            {!options.isNew && options.existing && options.canDelete ? (
-              <button
-                type="button"
-                className="provider-btn provider-btn-danger"
-                disabled={incognito || busy}
-                onClick={() => void handleDeleteApi(options.existing!.id, options.existing!.label)}
-              >
-                Delete
-              </button>
-            ) : null}
-            <button type="button" className="provider-btn" disabled={busy} onClick={options.onCancel}>
-              Cancel
-            </button>
-            <button
-              type="button"
-              className="provider-btn provider-btn-primary"
-              disabled={incognito || busy}
-              onClick={() => void handleSaveApiDraft(draft, options.isNew)}
-            >
-              {options.isNew ? 'Add Provider' : 'Save'}
-            </button>
           </div>
-        </div>
-      </div>
+        </ProviderField>
+        <TextAreaField
+          label="System Prompt (Optional)"
+          wide
+          rows={2}
+          value={draft.systemPrompt}
+          placeholder="Optional instructions prepended to Direct API requests..."
+          onChange={(systemPrompt) => setDraft({ ...draft, systemPrompt })}
+        />
+      </ProviderFormShell>
     )
   }
 
@@ -734,123 +768,36 @@ export function ProviderSetupContent({
       onCancel: () => void
     }
   ) => (
-    <div className="provider-form" data-testid={options.isNew ? 'provider-cli-new-form' : `provider-cli-edit-form-${draft.id}`}>
-      <div className="provider-form-grid">
-        <label className="provider-field">
-          <span>Label</span>
-          <input
-            type="text"
-            className="provider-input"
-            value={draft.label}
-            placeholder="e.g. Claude Code or Gemini CLI"
-            onChange={(event) => setDraft({ ...draft, label: event.target.value })}
-          />
-        </label>
-        <label className="provider-field">
-          <span>Command</span>
-          <input
-            type="text"
-            className="provider-input is-mono"
-            value={draft.command}
-            placeholder="e.g. claude, codex, opencode, gemini"
-            onChange={(event) => setDraft({ ...draft, command: event.target.value })}
-          />
-        </label>
-        <label className="provider-field provider-field-wide">
-          <span>Arguments (one argument per line; supports {'{{prompt}}'}, {'{{mcpConfigFile}}'})</span>
-          <textarea
-            className="provider-textarea is-mono"
-            rows={3}
-            value={draft.argsText}
-            placeholder={'-p\n{{prompt}}'}
-            onChange={(event) => setDraft({ ...draft, argsText: event.target.value })}
-          />
-        </label>
-        <label className="provider-field">
-          <span>Output Mode</span>
-          <select
-            className="provider-select"
-            value={draft.outputMode}
-            onChange={(event) => setDraft({ ...draft, outputMode: event.target.value as CliOutputMode })}
-          >
-            {CLI_OUTPUT_MODES.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="provider-field">
-          <span>MCP Injection</span>
-          <select
-            className="provider-select"
-            value={draft.mcpInjection}
-            onChange={(event) => setDraft({ ...draft, mcpInjection: event.target.value as CliMcpInjection })}
-          >
-            {CLI_MCP_MODES.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="provider-field provider-field-wide">
-          <span>Agent Alias (Optional)</span>
-          <input
-            type="text"
-            className="provider-input is-mono"
-            value={draft.instanceAlias}
-            placeholder="e.g. claude, codex, agy1"
-            onChange={(event) => setDraft({ ...draft, instanceAlias: event.target.value })}
-          />
-        </label>
-      </div>
-
-      <div className="provider-form-footer">
-        <label className="provider-check">
-          <input
-            type="checkbox"
-            checked={draft.enabled}
-            disabled={incognito}
-            onChange={(event) => setDraft({ ...draft, enabled: event.target.checked })}
-          />
-          <span>Enabled</span>
-        </label>
-        <div className="provider-form-actions">
-          {!options.isNew && options.existing && !options.isDefault ? (
-            <button
-              type="button"
-              className="provider-btn"
-              disabled={incognito || cliBusy}
-              onClick={() => void handleSetDefaultPreset(options.existing!)}
-            >
-              Set Default
-            </button>
-          ) : null}
-          {!options.isNew && options.existing && options.canDelete ? (
-            <button
-              type="button"
-              className="provider-btn provider-btn-danger"
-              disabled={incognito || cliBusy}
-              onClick={() => void handleDeletePreset(options.existing!)}
-            >
-              Delete
-            </button>
-          ) : null}
-          <button type="button" className="provider-btn" disabled={cliBusy} onClick={options.onCancel}>
-            Cancel
-          </button>
-          <button
-            type="button"
-            className="provider-btn provider-btn-primary"
-            disabled={incognito || cliBusy}
-            onClick={() => void handleSaveCliDraft(draft, options.isNew)}
-          >
-            {options.isNew ? 'Add CLI Preset' : 'Save'}
-          </button>
-        </div>
-      </div>
-    </div>
+    <ProviderFormShell
+      testId={options.isNew ? 'provider-cli-new-form' : `provider-cli-edit-form-${draft.id}`}
+      enabled={draft.enabled}
+      incognito={incognito}
+      busy={cliBusy}
+      isNew={options.isNew}
+      canSetDefault={Boolean(options.existing && !options.isDefault)}
+      canDelete={Boolean(options.existing && options.canDelete)}
+      saveLabel={options.isNew ? 'Add CLI Preset' : 'Save'}
+      onToggleEnabled={(enabled) => setDraft({ ...draft, enabled })}
+      onSetDefault={options.existing ? () => void handleSetDefaultPreset(options.existing!) : undefined}
+      onDelete={options.existing ? () => void handleDeletePreset(options.existing!) : undefined}
+      onCancel={options.onCancel}
+      onSave={() => void handleSaveCliDraft(draft, options.isNew)}
+    >
+      <TextField label="Label" value={draft.label} placeholder="e.g. Claude Code or Gemini CLI" onChange={(label) => setDraft({ ...draft, label })} />
+      <TextField label="Command" mono value={draft.command} placeholder="e.g. claude, codex, opencode, gemini" onChange={(command) => setDraft({ ...draft, command })} />
+      <TextAreaField
+        label="Arguments (one argument per line; supports {{prompt}}, {{mcpConfigFile}})"
+        wide
+        mono
+        rows={3}
+        value={draft.argsText}
+        placeholder={'-p\n{{prompt}}'}
+        onChange={(argsText) => setDraft({ ...draft, argsText })}
+      />
+      <SelectField label="Output Mode" value={draft.outputMode} options={CLI_OUTPUT_MODES} onChange={(outputMode) => setDraft({ ...draft, outputMode })} />
+      <SelectField label="MCP Injection" value={draft.mcpInjection} options={CLI_MCP_MODES} onChange={(mcpInjection) => setDraft({ ...draft, mcpInjection })} />
+      <TextField label="Agent Alias (Optional)" wide mono value={draft.instanceAlias} placeholder="e.g. claude, codex, agy1" onChange={(instanceAlias) => setDraft({ ...draft, instanceAlias })} />
+    </ProviderFormShell>
   )
 
   return (

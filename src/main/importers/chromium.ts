@@ -218,9 +218,9 @@ function readBookmarkRoots(profileDir: string): Record<string, BookmarkNode>[] {
   return out
 }
 
-export function readBookmarks(profileDir: string, now = Date.now()): PinnedNode[] {
+function bookmarksFromRoots(rootsList: Record<string, BookmarkNode>[], now: number): PinnedNode[] {
   const out: PinnedNode[] = []
-  for (const roots of readBookmarkRoots(profileDir)) {
+  for (const roots of rootsList) {
     out.push(...convertBookmarks(roots.bookmark_bar?.children, now))
     for (const [key, fallback] of [['other', 'Other bookmarks'], ['synced', 'Mobile bookmarks']] as const) {
       const children = convertBookmarks(roots[key]?.children, now)
@@ -228,6 +228,10 @@ export function readBookmarks(profileDir: string, now = Date.now()): PinnedNode[
     }
   }
   return out
+}
+
+export function readBookmarks(profileDir: string, now = Date.now()): PinnedNode[] {
+  return bookmarksFromRoots(readBookmarkRoots(profileDir), now)
 }
 
 export interface ImportedProfileBookmarks {
@@ -261,10 +265,10 @@ function convertProfileBookmarks(nodes: BookmarkNode[] | undefined, depth = 0): 
   return out
 }
 
-export function readProfileBookmarks(profileDir: string): ImportedProfileBookmarks {
+function profileBookmarksFromRoots(rootsList: Record<string, BookmarkNode>[]): ImportedProfileBookmarks {
   const bar: ProfileBookmarkNode[] = []
   const other: ProfileBookmarkNode[] = []
-  for (const roots of readBookmarkRoots(profileDir)) {
+  for (const roots of rootsList) {
     mergeBookmarkNodes(bar, convertProfileBookmarks(roots.bookmark_bar?.children))
     mergeBookmarkNodes(other, convertProfileBookmarks(roots.other?.children))
     const synced = convertProfileBookmarks(roots.synced?.children)
@@ -280,6 +284,15 @@ export function readProfileBookmarks(profileDir: string): ImportedProfileBookmar
     }
   }
   return { bar, other }
+}
+
+export function readProfileBookmarks(profileDir: string): ImportedProfileBookmarks {
+  return profileBookmarksFromRoots(readBookmarkRoots(profileDir))
+}
+
+export function readChromiumBookmarks(profileDir: string, now = Date.now()): { pinned: PinnedNode[]; profile: ImportedProfileBookmarks } {
+  const roots = readBookmarkRoots(profileDir)
+  return { pinned: bookmarksFromRoots(roots, now), profile: profileBookmarksFromRoots(roots) }
 }
 
 export function countTabs(nodes: PinnedNode[]): number {

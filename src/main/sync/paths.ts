@@ -34,27 +34,30 @@ export class FolderHashes {
   async list(): Promise<Map<string, string>> {
     const root = this.root
     const paths = [HEADER_FILE]
-    for (const kind of ['profiles', 'devices', 'sidebar']) paths.push(...(await idsIn(join(root, kind))).map((device) => `${kind}/${device}`))
+    const topIds = await Promise.all(['profiles', 'devices', 'sidebar'].map(async (kind) => (await idsIn(join(root, kind))).map((device) => `${kind}/${device}`)))
+    for (const group of topIds) paths.push(...group)
     for (const profileKey of await idsIn(join(root, 'history')))
       for (const device of await idsIn(join(root, 'history', profileKey)))
         for (const chunk of await idsIn(join(root, 'history', profileKey, device))) paths.push(`history/${profileKey}/${device}/${chunk}`)
     const files = new Map<string, string>()
-    for (const path of paths) {
-      try {
-        const full = join(root, path)
-        const info = await stat(full)
-        const cached = this.cache.get(path)
-        if (cached && cached.size === info.size && cached.mtime === info.mtimeMs) {
-          files.set(path, cached.hash)
-          continue
+    await Promise.all(
+      paths.map(async (path) => {
+        try {
+          const full = join(root, path)
+          const info = await stat(full)
+          const cached = this.cache.get(path)
+          if (cached && cached.size === info.size && cached.mtime === info.mtimeMs) {
+            files.set(path, cached.hash)
+            return
+          }
+          const hash = contentHash(await readFile(full))
+          this.cache.set(path, { size: info.size, mtime: info.mtimeMs, hash })
+          files.set(path, hash)
+        } catch {
+          // Not there (no sync.json yet), or removed meanwhile.
         }
-        const hash = contentHash(await readFile(full))
-        this.cache.set(path, { size: info.size, mtime: info.mtimeMs, hash })
-        files.set(path, hash)
-      } catch {
-        // Not there (no sync.json yet), or removed meanwhile.
-      }
-    }
+      })
+    )
     return files
   }
 

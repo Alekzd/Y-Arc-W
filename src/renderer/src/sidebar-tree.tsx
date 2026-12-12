@@ -1,8 +1,8 @@
 import { useEffect, useRef, type DragEvent, type MouseEvent, type ReactNode } from 'react'
 import type { DropTarget } from '../../shared/actions'
 import type { EditRequest } from '../../shared/ipc'
-import { MAX_PANES, paneIds, splitRows } from '../../shared/split'
-import { folderPeekVisibleIds, hasActiveTabInNodes, isAwayFromSaved, spaceItems, tabTitle } from '../../shared/tree'
+import { MAX_PANES, splitRows } from '../../shared/split'
+import { findItem, folderPeekVisibleIds, hasActiveTabInNodes, isAwayFromSaved, tabTitle } from '../../shared/tree'
 import type { AppState, ID, PinnedCanvas, PinnedNode, Space, TabItem } from '../../shared/types'
 import { arc, cx, dispatch, displayHost, isMac, openMenu } from './api'
 import { Favicon, Icon } from './icons'
@@ -29,6 +29,7 @@ export interface Ctx {
   dragCanvasId?: ID
   dragWorkId?: ID
   selectedIds?: Set<ID>
+  inSplitIds: ReadonlySet<ID>
   onToggleSelect?: (id: ID) => void
   onClearSelect?: () => void
 }
@@ -55,7 +56,10 @@ export function startDrag(event: DragEvent, id: string): void {
 }
 
 export function findTab(state: AppState, space: Space, id: ID): TabItem | undefined {
-  return spaceItems(state, space).find((tab) => tab.id === id)
+  const found = findItem(state, id)
+  if (!found) return undefined
+  const inSpace = found.loc.kind === 'favorite' ? found.loc.profileId === space.profileId : found.loc.spaceId === space.id
+  return inSpace ? found.item : undefined
 }
 
 function favoriteDropSide(event: DragEvent<HTMLElement>): 'before' | 'after' {
@@ -413,11 +417,23 @@ function FolderRow({
   )
 }
 
-export function CanvasRow({ node, ctx, index, onDrop }: { node: PinnedCanvas; ctx: Ctx; index: number; onDrop: OnDrop }) {
+export function InteractiveBoardRow({
+  node,
+  ctx,
+  index,
+  onDrop,
+  icon
+}: {
+  node: PinnedCanvas
+  ctx: Ctx
+  index: number
+  onDrop: OnDrop
+  icon?: ReactNode
+}) {
   const { hint, setHint, dragCanvasId } = ctx
   const canReorder = !!dragCanvasId && dragCanvasId !== node.id
   const pos = canReorder && hint && 'id' in hint && hint.id === node.id ? hint.pos : undefined
-  const cls = pos && DROP_CLASS[pos]
+  const cls = pos === 'before' ? 'drop-before' : pos === 'after' ? 'drop-after' : undefined
   const editing = ctx.edit?.kind === 'renameCanvas' && ctx.edit.id === node.id
   const active = ctx.space.activeItemId === node.id
   return (
@@ -444,8 +460,8 @@ export function CanvasRow({ node, ctx, index, onDrop }: { node: PinnedCanvas; ct
       onDoubleClick={() => ctx.setEdit({ kind: 'renameCanvas', id: node.id })}
       onContextMenu={openMenu({ type: 'canvasMenu', id: node.id })}
     >
-      <span className="favicon-wrap">
-        <Icon name="canvas" size={16} />
+      <span className="favicon-wrap" title="Interactive Board & Chat">
+        {icon ?? <Icon name="boardChat" size={16} />}
       </span>
       {editing ? (
         <RenameInput
@@ -479,10 +495,7 @@ function TabRow({ item, ctx, section, folderId, index, onDrop }: { item: TabItem
   const { state, space } = ctx
   const live = state.live[item.id]
   const active = space.activeItemId === item.id
-  const inSplit = space.splits.some((split) => {
-    const ids = paneIds(split.root)
-    return ids.includes(item.id) && ids.includes(space.activeItemId ?? '')
-  })
+  const inSplit = ctx.inSplitIds.has(item.id)
   const away = section === 'pinned' && isAwayFromSaved(item, live?.url)
   const { pos, onDragOver, cls } = useRowDrop(ctx, item.id, 'split')
   const editing = ctx.edit?.kind === 'rename' && ctx.edit.id === item.id

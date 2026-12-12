@@ -2,16 +2,16 @@ import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragE
 import type { DropTarget } from '../../shared/actions'
 import type { AgyInstanceActivity, ClusterActivitySnapshot } from '../../shared/cli-presets'
 import type { EditRequest } from '../../shared/ipc'
-import { MAX_PANES, planTidyToday, type SplitPreset } from '../../shared/split'
+import { MAX_PANES, paneIds, planTidyToday, type SplitPreset } from '../../shared/split'
 import { locationName, type HistorySyncStatus } from '../../shared/sync'
-import { spaceCanvases, spaceItems } from '../../shared/tree'
-import { SIDEBAR_WIDTH, type AppState, type ID, type FeatureBoard, type OverlayMode, type PinnedCanvas, type UpdateStatus } from '../../shared/types'
-import { activeSpace, activeTab, arc, cx, dispatch, displayHost, isMac, openMenu } from './api'
+import { spaceCanvases, walkPinned } from '../../shared/tree'
+import { SIDEBAR_WIDTH, type AppState, type ID, type FeatureBoard, type OverlayMode, type PinnedCanvas, type TabItem, type UpdateStatus } from '../../shared/types'
+import { activeSpace, activeTab, arc, cx, dispatch, displayHost, isMac, openMenu, useRafValue } from './api'
 import { AgentMiniChip, resolveAgentBrand } from './agent-brand'
 import { ExtensionBar } from './ExtensionBar'
 import { Icon } from './icons'
 import { MediaCards } from './media-cards'
-import { DRAG_TYPE, FavoriteTile, findTab, PinnedList, readDrag, RenameInput, SidebarList, startDrag, type Ctx, type DropHint } from './sidebar-tree'
+import { DRAG_TYPE, FavoriteTile, findTab, InteractiveBoardRow, PinnedList, readDrag, RenameInput, SidebarList, startDrag, type Ctx, type DropHint } from './sidebar-tree'
 import { useBlankWindowDrag } from './useBlankWindowDrag'
 
 const SWIPE_MIN_HORIZONTAL_RATIO = 1.5
@@ -19,8 +19,8 @@ const SWIPE_GESTURE_GAP_MS = 400
 const SWIPE_DISTANCE = 120
 const SWIPE_COOLDOWN_MS = 500
 const SPACE_DRAG_TYPE = 'application/x-yarc-space'
+const EMPTY_FAVORITES: TabItem[] = []
 const SIDEBAR_BLANK_DRAG_IGNORE =
-  'button, a, input, select, textarea, [role="button"], [draggable="true"], [contenteditable="true"], ' +
   '.row, .favorite, .space-name, .urlbar, .bottombar, .spaces, .sidebar-resize, ' +
   '.pinned-header-actions, .work-section-actions, .work-bulk-bar, .work-row-checkbox, ' +
   '.live-note, .favorites-drop, .empty-hint, .media-cards, .selection-action-bar, ' +
@@ -85,7 +85,25 @@ export function Sidebar({ state, floating }: { state: AppState; floating?: boole
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [selectedIds.length])
 
-  const visibleIds = useMemo(() => new Set(spaceItems(state, space).map((item) => item.id)), [state, space])
+  const rawFavorites = profile?.favorites
+  const visibleIds = useMemo(() => {
+    const ids = new Set<ID>()
+    if (rawFavorites) for (const item of rawFavorites) ids.add(item.id)
+    for (const node of walkPinned(space.pinned)) if (node.kind === 'tab') ids.add(node.id)
+    for (const item of space.today) ids.add(item.id)
+    return ids
+  }, [rawFavorites, space.pinned, space.today])
+  const inSplitIds = useMemo(() => {
+    const ids = new Set<ID>()
+    if (!space.activeItemId) return ids
+    for (const split of space.splits) {
+      const panes = paneIds(split.root)
+      if (panes.includes(space.activeItemId)) {
+        for (const id of panes) ids.add(id)
+      }
+    }
+    return ids
+  }, [space.splits, space.activeItemId])
   const validSelectedIds = useMemo(() => selectedIds.filter((id) => visibleIds.has(id)), [selectedIds, visibleIds])
   const selectedSet = useMemo(() => new Set(validSelectedIds), [validSelectedIds])
   const toggleSelect = (id: ID) =>
@@ -99,9 +117,9 @@ export function Sidebar({ state, floating }: { state: AppState; floating?: boole
   const dragTab = dragId ? findTab(state, space, dragId) : undefined
   const dragCanvasId = dragId && canvases.some((canvas) => canvas.id === dragId) ? dragId : undefined
   const dragWorkId = dragId && (state.workCanvases ?? []).some((c) => c.id === dragId) ? dragId : undefined
-  const ctx: Ctx = { state, space, edit, setEdit, hint, setHint, dragging, dragTab, dragCanvasId, dragWorkId, selectedIds: selectedSet, onToggleSelect: toggleSelect, onClearSelect: clearSelect }
+  const ctx: Ctx = { state, space, edit, setEdit, hint, setHint, dragging, dragTab, dragCanvasId, dragWorkId, selectedIds: selectedSet, inSplitIds, onToggleSelect: toggleSelect, onClearSelect: clearSelect }
   const { live, url } = activeTab(state, space)
-  const favorites = profile?.favorites ?? []
+  const favorites = rawFavorites ?? EMPTY_FAVORITES
   const hideInlineControls = !!state.settings.topToolbar
   const belowToolbar = !!state.settings.topToolbar && state.topToolbarRevealed === undefined
   const spaceIndex = Math.max(0, state.spaces.findIndex((item) => item.id === space.id))
@@ -164,6 +182,30 @@ export function Sidebar({ state, floating }: { state: AppState; floating?: boole
     const droppedUrl = readDroppedUrl(event.dataTransfer)
     if (droppedUrl) dispatch({ type: 'open', url: droppedUrl, where: 'tab' })
   }
+
+  const blankDropHandlers = (
+    section: 'favorites' | 'pinned' | 'today',
+    index: number,
+    options?: { stopPropagation?: boolean; guard?: (event: DragEvent) => boolean }
+  ) => ({
+    onDragOver: (event: DragEvent) => {
+      if (options?.guard && !options.guard(event)) return
+      if (!canDropIntoBlankZone(event.dataTransfer, dragging, dragCanvasId, dragWorkId)) return
+      event.preventDefault()
+      if (options?.stopPropagation) event.stopPropagation()
+      if (!(hint && 'section' in hint && hint.section === section)) setHint({ section })
+    },
+    onDragLeave: (event: DragEvent) => {
+      if (!event.currentTarget.contains(event.relatedTarget as Node | null) && hint && 'section' in hint && hint.section === section) {
+        setHint(undefined)
+      }
+    },
+    onDrop: (event: DragEvent) => {
+      if (options?.guard && !options.guard(event)) return
+      if (!canDropIntoBlankZone(event.dataTransfer, dragging, dragCanvasId, dragWorkId)) return
+      onDrop(event, { section, index })
+    }
+  })
 
   return (
     <div
@@ -271,15 +313,7 @@ export function Sidebar({ state, floating }: { state: AppState; floating?: boole
       ) : dragging && !dragWorkId && !dragCanvasId ? (
         <div
           className={cx('favorites-drop', hint && 'section' in hint && hint.section === 'favorites' && 'drop-into')}
-          onDragOver={(event) => {
-            if (!canDropIntoBlankZone(event.dataTransfer, dragging, dragCanvasId, dragWorkId)) return
-            event.preventDefault()
-            setHint({ section: 'favorites' })
-          }}
-          onDrop={(event) => {
-            if (!canDropIntoBlankZone(event.dataTransfer, dragging, dragCanvasId, dragWorkId)) return
-            onDrop(event, { section: 'favorites', index: 0 })
-          }}
+          {...blankDropHandlers('favorites', 0)}
         >
           Drop to add to Favorites
         </div>
@@ -288,26 +322,9 @@ export function Sidebar({ state, floating }: { state: AppState; floating?: boole
       <div
         ref={scrollRef}
         className="scroll"
-        onDragOver={(event) => {
-          const target = event.target as Element | null
-          if (event.defaultPrevented || target?.closest('.pinned-section, .work-section') || !canDropIntoBlankZone(event.dataTransfer, dragging, dragCanvasId, dragWorkId)) {
-            return
-          }
-          event.preventDefault()
-          if (!(hint && 'section' in hint && hint.section === 'today')) setHint({ section: 'today' })
-        }}
-        onDragLeave={(event) => {
-          if (!event.currentTarget.contains(event.relatedTarget as Node | null) && hint && 'section' in hint && hint.section === 'today') {
-            setHint(undefined)
-          }
-        }}
-        onDrop={(event) => {
-          const target = event.target as Element | null
-          if (event.defaultPrevented || target?.closest('.pinned-section, .work-section') || !canDropIntoBlankZone(event.dataTransfer, dragging, dragCanvasId, dragWorkId)) {
-            return
-          }
-          onDrop(event, { section: 'today', index: space.today.length })
-        }}
+        {...blankDropHandlers('today', space.today.length, {
+          guard: (event) => !event.defaultPrevented && !(event.target as Element | null)?.closest('.pinned-section, .work-section')
+        })}
       >
         <div
           key={space.id}
@@ -332,21 +349,7 @@ export function Sidebar({ state, floating }: { state: AppState; floating?: boole
 
           <div
             className={cx('pinned-header', hint && 'section' in hint && hint.section === 'pinned' && 'drop-into')}
-            onDragOver={(event) => {
-              if (!canDropIntoBlankZone(event.dataTransfer, dragging, dragCanvasId, dragWorkId)) return
-              event.preventDefault()
-              event.stopPropagation()
-              if (!(hint && 'section' in hint && hint.section === 'pinned')) setHint({ section: 'pinned' })
-            }}
-            onDragLeave={(event) => {
-              if (!event.currentTarget.contains(event.relatedTarget as Node | null) && hint && 'section' in hint && hint.section === 'pinned') {
-                setHint(undefined)
-              }
-            }}
-            onDrop={(event) => {
-              if (!canDropIntoBlankZone(event.dataTransfer, dragging, dragCanvasId, dragWorkId)) return
-              onDrop(event, { section: 'pinned', index: space.pinned.length })
-            }}
+            {...blankDropHandlers('pinned', space.pinned.length, { stopPropagation: true })}
           >
             <span className="pinned-header-label">Pinned</span>
             <div className="pinned-header-actions">
@@ -372,22 +375,7 @@ export function Sidebar({ state, floating }: { state: AppState; floating?: boole
 
           <div
             className="pinned-section"
-            onDragOver={(event) => {
-              if (!canDropIntoBlankZone(event.dataTransfer, dragging, dragCanvasId, dragWorkId)) return
-              event.preventDefault()
-              event.stopPropagation()
-              if (!(hint && 'section' in hint && hint.section === 'pinned')) setHint({ section: 'pinned' })
-            }}
-            onDragLeave={(event) => {
-              if (!event.currentTarget.contains(event.relatedTarget as Node | null) && hint && 'section' in hint && hint.section === 'pinned') {
-                setHint(undefined)
-              }
-            }}
-            onDrop={(event) => {
-              if (!dragCanvasId && !dragWorkId && canDropIntoBlankZone(event.dataTransfer, dragging, dragCanvasId, dragWorkId)) {
-                onDrop(event, { section: 'pinned', index: space.pinned.length })
-              }
-            }}
+            {...blankDropHandlers('pinned', space.pinned.length, { stopPropagation: true })}
           >
             {!hasPinnedItems && dragging && !dragCanvasId && !dragWorkId ? (
               <div className={cx('row empty-hint', hint && 'section' in hint && hint.section === 'pinned' && 'drop-into')}>Drop here to pin</div>
@@ -462,21 +450,7 @@ export function Sidebar({ state, floating }: { state: AppState; floating?: boole
           <div
             className={cx('today-drop-zone', hint && 'section' in hint && hint.section === 'today' && 'drop-into')}
             data-testid="sidebar-blank-drop-zone"
-            onDragOver={(event) => {
-              if (!canDropIntoBlankZone(event.dataTransfer, dragging, dragCanvasId, dragWorkId)) return
-              event.preventDefault()
-              event.stopPropagation()
-              if (!(hint && 'section' in hint && hint.section === 'today')) setHint({ section: 'today' })
-            }}
-            onDragLeave={(event) => {
-              if (!event.currentTarget.contains(event.relatedTarget as Node | null) && hint && 'section' in hint && hint.section === 'today') {
-                setHint(undefined)
-              }
-            }}
-            onDrop={(event) => {
-              if (!canDropIntoBlankZone(event.dataTransfer, dragging, dragCanvasId, dragWorkId)) return
-              onDrop(event, { section: 'today', index: space.today.length })
-            }}
+            {...blankDropHandlers('today', space.today.length, { stopPropagation: true })}
           >
             <SidebarList list={space.today} ctx={ctx} section="today" onDrop={onDrop} />
           </div>
@@ -562,18 +536,20 @@ const TITLE_TOKEN_CACHE_MAX = 256
 const titleTokenCache = new Map<string, CachedTitleTokens>()
 const brandAliasCache = new Map<string, string>()
 
+function setBoundedCache<V>(cache: Map<string, V>, key: string, value: V): V {
+  if (cache.size >= TITLE_TOKEN_CACHE_MAX) {
+    const oldestKey = cache.keys().next().value
+    if (oldestKey !== undefined) cache.delete(oldestKey)
+  }
+  cache.set(key, value)
+  return value
+}
+
 function cachedAgentAlias(alias: string, workerName?: string): string {
   const key = workerName ? `${alias}\0${workerName}` : alias
   const cached = brandAliasCache.get(key)
   if (cached !== undefined) return cached
-
-  const resolved = resolveAgentBrand(alias, workerName).alias
-  if (brandAliasCache.size >= TITLE_TOKEN_CACHE_MAX) {
-    const oldestKey = brandAliasCache.keys().next().value
-    if (oldestKey !== undefined) brandAliasCache.delete(oldestKey)
-  }
-  brandAliasCache.set(key, resolved)
-  return resolved
+  return setBoundedCache(brandAliasCache, key, resolveAgentBrand(alias, workerName).alias)
 }
 
 function titleTokens(title: string): CachedTitleTokens {
@@ -590,13 +566,7 @@ function titleTokens(title: string): CachedTitleTokens {
       list.push(word)
     }
   }
-  const entry: CachedTitleTokens = { set, list }
-  if (titleTokenCache.size >= TITLE_TOKEN_CACHE_MAX) {
-    const oldestKey = titleTokenCache.keys().next().value
-    if (oldestKey !== undefined) titleTokenCache.delete(oldestKey)
-  }
-  titleTokenCache.set(title, entry)
-  return entry
+  return setBoundedCache(titleTokenCache, title, { set, list })
 }
 
 export function getWorkAgentsByCanvas(
@@ -699,79 +669,6 @@ function useCollapsibleSection(storageKey: string, revealTrigger: string | undef
       if (collapsed) setAndPersist(false)
     }
   }
-}
-
-function InteractiveBoardRow({
-  node,
-  ctx,
-  index,
-  onDrop
-}: {
-  node: PinnedCanvas
-  ctx: Ctx
-  index: number
-  onDrop: (event: DragEvent, to: DropTarget) => void
-}) {
-  const { hint, setHint, dragCanvasId } = ctx
-  const canReorder = !!dragCanvasId && dragCanvasId !== node.id
-  const pos = canReorder && hint && 'id' in hint && hint.id === node.id ? hint.pos : undefined
-  const cls = pos === 'before' ? 'drop-before' : pos === 'after' ? 'drop-after' : undefined
-  const editing = ctx.edit?.kind === 'renameCanvas' && ctx.edit.id === node.id
-  const active = ctx.space.activeItemId === node.id
-
-  return (
-    <div
-      className={cx('row canvas', active && 'active', cls)}
-      draggable={!editing}
-      onDragStart={(event) => startDrag(event, node.id)}
-      onDragOver={(event) => {
-        if (!canReorder) return
-        event.preventDefault()
-        event.stopPropagation()
-        const rect = event.currentTarget.getBoundingClientRect()
-        const next = event.clientY - rect.top < rect.height / 2 ? 'before' : 'after'
-        if (pos !== next) setHint({ id: node.id, pos: next })
-      }}
-      onDrop={(event) => {
-        if (!canReorder) return
-        onDrop(event, { section: 'canvas', index: pos === 'after' ? index + 1 : index })
-      }}
-      onClick={(event) => {
-        if (event.detail > 1) return
-        dispatch({ type: 'activate', id: node.id })
-      }}
-      onDoubleClick={() => ctx.setEdit({ kind: 'renameCanvas', id: node.id })}
-      onContextMenu={openMenu({ type: 'canvasMenu', id: node.id })}
-    >
-      <span className="favicon-wrap" title="Interactive Board & Chat">
-        <Icon name="boardChat" size={16} />
-      </span>
-      {editing ? (
-        <RenameInput
-          initial={node.name}
-          onDone={(name) => {
-            ctx.setEdit(undefined)
-            if (name !== undefined) dispatch({ type: 'renameCanvas', id: node.id, name })
-          }}
-        />
-      ) : (
-        <span className="title">{node.name}</span>
-      )}
-      {!editing ? (
-        <button
-          type="button"
-          className="icon-btn close"
-          title="Delete Canvas"
-          onClick={(event) => {
-            event.stopPropagation()
-            dispatch({ type: 'deleteCanvas', id: node.id })
-          }}
-        >
-          <Icon name="x" size={14} />
-        </button>
-      ) : null}
-    </div>
-  )
 }
 
 function WorkSection({
@@ -939,7 +836,7 @@ function WorkSection({
             </div>
           ) : null}
           {boards.map((board, index) => (
-            <InteractiveBoardRow key={board.id} node={board} ctx={ctx} index={index} onDrop={onDrop} />
+            <InteractiveBoardRow key={board.id} node={board} ctx={ctx} index={index} onDrop={onDrop} icon={<Icon name="boardChat" size={16} />} />
           ))}
           {canvases.map((canvas) => {
             const running = runningIds.has(canvas.id)
@@ -1092,6 +989,11 @@ function WhatsNewPill({ boards }: { boards: FeatureBoard[] }) {
 
 function ResizeHandle({ width, right }: { width: number; right: boolean }) {
   const drag = useRef<{ startX: number; width: number } | undefined>(undefined)
+  const widthRef = useRef(width)
+  widthRef.current = width
+  const widthRaf = useRafValue<number>((next) => {
+    if (next !== widthRef.current) dispatch({ type: 'settings', patch: { sidebarWidth: next } })
+  })
   return (
     <div
       className="sidebar-resize"
@@ -1105,11 +1007,20 @@ function ResizeHandle({ width, right }: { width: number; right: boolean }) {
         if (!start) return
         const delta = right ? start.startX - event.screenX : event.screenX - start.startX
         const next = Math.round(Math.min(SIDEBAR_WIDTH.max, Math.max(SIDEBAR_WIDTH.min, start.width + delta)))
-        if (next !== width) dispatch({ type: 'settings', patch: { sidebarWidth: next } })
+        widthRaf.schedule(next)
       }}
-      onPointerUp={() => (drag.current = undefined)}
-      onPointerCancel={() => (drag.current = undefined)}
-      onLostPointerCapture={() => (drag.current = undefined)}
+      onPointerUp={() => {
+        drag.current = undefined
+        widthRaf.flush()
+      }}
+      onPointerCancel={() => {
+        drag.current = undefined
+        widthRaf.cancel()
+      }}
+      onLostPointerCapture={() => {
+        drag.current = undefined
+        widthRaf.cancel()
+      }}
     />
   )
 }

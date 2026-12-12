@@ -1,11 +1,12 @@
-import { useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import logo from '../../../../build/icon.svg'
 import { spotlight, type Spotlight } from '../../../shared/spotlights'
 import type { ReleaseNotes, UpdateStatus } from '../../../shared/types'
 import { cx, dispatch } from '../api'
 import './panels.css'
 import './intro.css'
-import { SpotlightPicture } from './spotlight-pictures'
+
+const SpotlightPicture = lazy(() => import('./spotlight-pictures').then((m) => ({ default: m.SpotlightPicture })))
 
 export function UpdateReady({ update, close }: { update: UpdateStatus; close: () => void }) {
   if (update.state !== 'ready') return null
@@ -20,21 +21,7 @@ export function UpdateReady({ update, close }: { update: UpdateStatus; close: ()
       </div>
       <div className="intro-body">
         {releases.some((r) => r.changes.length) ? (
-          releases.map((r) => (
-            <section key={r.version} className="release">
-              <h2>Version {r.version}</h2>
-              {r.changes.length ? (
-                <ul>
-                  {r.changes.map((change, i) => (
-                    <li key={i}>{change}</li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="muted">Small fixes and improvements.</p>
-              )}
-              <Thanks logins={r.thanks} />
-            </section>
-          ))
+          releases.map((r) => <ReleaseSection key={r.version} release={r} showHeading emptyFallback="Small fixes and improvements." />)
         ) : (
           <p className="muted">Fixes and improvements, including the latest Chromium security fixes.</p>
         )}
@@ -100,7 +87,9 @@ export function WhatsNew({ releases, spotlights, boards, close }: { releases: Re
 function SpotlightCard({ card, hasBoard }: { card: Spotlight; hasBoard: boolean }) {
   return (
     <>
-      <SpotlightPicture id={card.id} />
+      <Suspense fallback={null}>
+        <SpotlightPicture id={card.id} />
+      </Suspense>
       <div className="spotlight-text">
         <span className="eyebrow">New in YARC</span>
         <h1>{card.title}</h1>
@@ -134,6 +123,24 @@ function Thanks({ logins }: { logins: string[] }) {
   return <p className="muted">Thanks to {new Intl.ListFormat('en').format(names)} for contributing.</p>
 }
 
+function ReleaseSection({ release, showHeading, emptyFallback }: { release: ReleaseNotes; showHeading: boolean; emptyFallback?: string }) {
+  return (
+    <section className="release">
+      {showHeading ? <h2>Version {release.version}</h2> : null}
+      {release.changes.length || !emptyFallback ? (
+        <ul>
+          {release.changes.map((change, i) => (
+            <li key={i}>{change}</li>
+          ))}
+        </ul>
+      ) : (
+        <p className="muted">{emptyFallback}</p>
+      )}
+      <Thanks logins={release.thanks} />
+    </section>
+  )
+}
+
 function ReleaseList({ releases, title }: { releases: ReleaseNotes[]; title: string }) {
   return (
     <>
@@ -144,17 +151,7 @@ function ReleaseList({ releases, title }: { releases: ReleaseNotes[]; title: str
       </div>
       <div className="intro-body">
         {releases.length ? (
-          releases.map((r) => (
-            <section key={r.version} className="release">
-              {releases.length > 1 ? <h2>Version {r.version}</h2> : null}
-              <ul>
-                {r.changes.map((change, i) => (
-                  <li key={i}>{change}</li>
-                ))}
-              </ul>
-              <Thanks logins={r.thanks} />
-            </section>
-          ))
+          releases.map((r) => <ReleaseSection key={r.version} release={r} showHeading={releases.length > 1} />)
         ) : (
           <p className="muted">This build has no release notes. Releases from GitHub list their changes here.</p>
         )}

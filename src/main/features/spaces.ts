@@ -11,6 +11,8 @@ import { applyView } from './window-state'
 import { applySidebar, deletedProfileKeys, type SidebarMap } from '../sync/sidebar-map'
 import { foldLinkedSpaces } from '../sync/space-link'
 
+type SpaceThemePatch = Pick<Extract<Action, { type: 'updateSpace' }>, 'color' | 'color2' | 'appearance' | 'background' | 'chromeTheme' | 'seaPhase' | 'chromeStyle'>
+
 /** Spaces and the folders in them. */
 export class Spaces {
   private readonly browser: Browser
@@ -84,24 +86,44 @@ export class Spaces {
       name: action.name || 'New Space',
       emoji: action.emoji,
       color: normalizeHexColor(action.color) || SPACE_COLORS[this.browser.state.spaces.length % SPACE_COLORS.length],
-      color2: action.color2 ? normalizeHexColor(action.color2) : undefined,
-      appearance: action.appearance,
-      background: action.background || undefined,
-      chromeTheme: action.chromeTheme ? validateSpaceChromeTheme(action.chromeTheme) : undefined,
-      seaPhase: validateSeaPhase(action.seaPhase),
       profileId,
       pinned: [],
       today: [],
       splits: []
     }
-    const prevChromeStyle = this.browser.state.settings.chromeStyle
-    if (action.chromeStyle === 'charcoal' || action.chromeStyle === 'space') {
-      this.browser.state.settings.chromeStyle = action.chromeStyle
-    }
-    const chromeStyleChanged = this.browser.state.settings.chromeStyle !== prevChromeStyle
+    const chromeStyleChanged = this.applySpaceThemePatch(space, action)
     this.browser.state.spaces.push(space)
     this.switchSpace(space.id)
     if (chromeStyleChanged) this.relayoutOtherWindows()
+  }
+
+  private applySpaceThemePatch(space: Space, patch: SpaceThemePatch): boolean {
+    if (patch.color !== undefined) {
+      const color = normalizeHexColor(patch.color)
+      if (color) space.color = color
+    }
+    if (patch.color2 !== undefined) {
+      if (patch.color2 === '') space.color2 = undefined
+      else {
+        const color2 = normalizeHexColor(patch.color2)
+        if (color2) space.color2 = color2
+      }
+    }
+    if (patch.appearance !== undefined) {
+      if (patch.appearance === 'light' || patch.appearance === 'dark') space.appearance = patch.appearance
+      else if (patch.appearance === '') space.appearance = undefined
+    }
+    if (patch.background !== undefined) {
+      if (patch.background === 'sea') space.background = 'sea'
+      else if (patch.background === '') space.background = undefined
+    }
+    if (patch.chromeTheme !== undefined) space.chromeTheme = patch.chromeTheme === null ? undefined : validateSpaceChromeTheme(patch.chromeTheme)
+    if (patch.seaPhase !== undefined) space.seaPhase = patch.seaPhase === '' ? undefined : validateSeaPhase(patch.seaPhase)
+    const prevChromeStyle = this.browser.state.settings.chromeStyle
+    if (patch.chromeStyle === 'charcoal' || patch.chromeStyle === 'space') {
+      this.browser.state.settings.chromeStyle = patch.chromeStyle
+    }
+    return this.browser.state.settings.chromeStyle !== prevChromeStyle
   }
 
   private relayoutOtherWindows(): void {
@@ -251,36 +273,12 @@ export class Spaces {
     if (this.browser.colorPreview?.spaceId === space.id) this.browser.colorPreview = undefined
     if (action.name !== undefined) space.name = action.name
     if (action.emoji !== undefined) space.emoji = action.emoji || undefined
-    if (action.color !== undefined) {
-      const color = normalizeHexColor(action.color)
-      if (color) space.color = color
-    }
-    if (action.color2 !== undefined) {
-      if (action.color2 === '') space.color2 = undefined
-      else {
-        const color2 = normalizeHexColor(action.color2)
-        if (color2) space.color2 = color2
-      }
-    }
-    if (action.appearance !== undefined) {
-      if (action.appearance === 'light' || action.appearance === 'dark') space.appearance = action.appearance
-      else if (action.appearance === '') space.appearance = undefined
-    }
     if (action.agentAccess !== undefined) {
       space.agentAccess = action.agentAccess === 'read' || action.agentAccess === 'act' ? action.agentAccess : undefined
       if (space.agentAccess !== 'act') this.browser.workPool.closeSpace(space.id)
     }
-    if (action.background !== undefined) {
-      if (action.background === 'sea') space.background = 'sea'
-      else if (action.background === '') space.background = undefined
-    }
-    if (action.chromeTheme !== undefined) space.chromeTheme = action.chromeTheme === null ? undefined : validateSpaceChromeTheme(action.chromeTheme)
-    if (action.seaPhase !== undefined) space.seaPhase = action.seaPhase === '' ? undefined : validateSeaPhase(action.seaPhase)
-    const prevChromeStyle = this.browser.state.settings.chromeStyle
-    if (action.chromeStyle === 'charcoal' || action.chromeStyle === 'space') {
-      this.browser.state.settings.chromeStyle = action.chromeStyle
-    }
-    const chromeStyleChanged = this.browser.state.settings.chromeStyle !== prevChromeStyle
+    const chromeStyleChanged = this.applySpaceThemePatch(space, action)
+    let activatedActive = false
     if (action.profileId && action.profileId !== space.profileId && this.browser.store.profile(action.profileId)) {
       const prevProfileId = space.profileId
       this.browser.workPool.closeSpace(space.id)
@@ -302,19 +300,16 @@ export class Spaces {
       if (space.id === this.browser.space.id) {
         if (space.activeItemId) {
           this.browser.activate(space.activeItemId)
-          if (chromeStyleChanged) this.relayoutOtherWindows()
-          this.browser.bends.refresh()
-          return
+          activatedActive = true
+        } else {
+          this.browser.relayout()
+          this.browser.focusWhatIsShown()
+          activatedActive = true
         }
-        if (chromeStyleChanged) this.relayoutOtherWindows()
-        this.browser.relayout()
-        this.browser.focusWhatIsShown()
-        this.browser.bends.refresh()
-        return
       }
     }
     if (chromeStyleChanged) this.relayoutOtherWindows()
-    this.browser.relayout()
+    if (!activatedActive) this.browser.relayout()
     this.browser.bends.refresh()
   }
 }

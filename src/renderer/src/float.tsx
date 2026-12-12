@@ -7,25 +7,13 @@ import './float.css'
 
 /** So a double-click's presses don't move the player. */
 const DRAG_SLOP = 3
-const MIN_WIDTH_FOR_SKIP_BUTTONS = 280
 
 const send = (op: FloatOp) => void arc.float(op)
 
 const onButton = (e: { target: EventTarget }) => e.target instanceof Element && !!e.target.closest('button')
 
-function useWidth(): number {
-  const [width, setWidth] = useState(window.innerWidth)
-  useEffect(() => {
-    const on = () => setWidth(window.innerWidth)
-    window.addEventListener('resize', on)
-    return () => window.removeEventListener('resize', on)
-  }, [])
-  return width
-}
-
 function App() {
   const [s, setS] = useState<FloatState>()
-  const width = useWidth()
   const drag = useRef<{ x: number; y: number; moving: boolean }>(undefined)
 
   useEffect(() => {
@@ -98,21 +86,17 @@ function App() {
         </button>
       </div>
       <div className="float-middle">
-        {width >= MIN_WIDTH_FOR_SKIP_BUTTONS && (
-          <button className="float-btn float-skip" onClick={() => send({ kind: 'skip', seconds: -15 })} title="Back 15 Seconds">
-            <Icon name="skipBack" size={20} />
-            <span>15</span>
-          </button>
-        )}
+        <button className="float-btn float-skip" onClick={() => send({ kind: 'skip', seconds: -15 })} title="Back 15 Seconds">
+          <Icon name="skipBack" size={20} />
+          <span>15</span>
+        </button>
         <button className="float-btn float-play" onClick={() => send({ kind: 'toggle' })} title={playing ? 'Pause' : 'Play'}>
           <Icon name={playing ? 'pause' : 'play'} size={22} />
         </button>
-        {width >= MIN_WIDTH_FOR_SKIP_BUTTONS && (
-          <button className="float-btn float-skip" onClick={() => send({ kind: 'skip', seconds: 15 })} title="Ahead 15 Seconds">
-            <Icon name="skipAhead" size={20} />
-            <span>15</span>
-          </button>
-        )}
+        <button className="float-btn float-skip" onClick={() => send({ kind: 'skip', seconds: 15 })} title="Ahead 15 Seconds">
+          <Icon name="skipAhead" size={20} />
+          <span>15</span>
+        </button>
       </div>
     </div>
   )

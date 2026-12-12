@@ -24,7 +24,6 @@ interface WorkNodeShellProps {
   onUpdateNode?: (input: WorkNodeUpsertInput) => Promise<boolean>
   onDeleteNode: (nodeId: ID) => Promise<void>
   onSelectCluster?: (nodeId: ID) => void
-  onDeleteCluster?: (nodeId: ID) => void
   children: ReactNode
 }
 
@@ -42,10 +41,14 @@ interface AgentPopoverPosition {
 export interface WorkNodeClusterActions {
   connectedNodeIds: Set<ID>
   onSelectCluster: (nodeId: ID) => void
-  onDeleteCluster?: (nodeId: ID) => void
 }
 
 export const WorkNodeClusterContext = createContext<WorkNodeClusterActions | null>(null)
+
+function AgentPopoverViewportSync({ onChange }: { onChange: () => void }) {
+  useOnViewportChange({ onChange })
+  return null
+}
 
 export function workAgentKey(inst: AgyInstanceActivity): string {
   return `${inst.alias}:${inst.runId}:${inst.taskId ?? ''}`
@@ -80,7 +83,6 @@ export const WorkNodeShell = memo(function WorkNodeShell({
   onUpdateNode,
   onDeleteNode,
   onSelectCluster,
-  onDeleteCluster: _onDeleteCluster,
   children
 }: WorkNodeShellProps) {
   const clusterCtx = useContext(WorkNodeClusterContext)
@@ -152,7 +154,7 @@ export const WorkNodeShell = memo(function WorkNodeShell({
 
   useEffect(() => {
     updateNodeInternals(workNode.id)
-  }, [isEntering, updateNodeInternals, workNode.id])
+  }, [updateNodeInternals, workNode.id])
   const leadInstance = activeInstances?.[0]
   const leadBrand = leadInstance ? resolveAgentBrand(leadInstance.alias, leadInstance.workerName) : undefined
   const visibleInstances = activeInstances?.slice(0, 3)
@@ -190,10 +192,6 @@ export const WorkNodeShell = memo(function WorkNodeShell({
     const next = computePopoverPos(triggerRef.current)
     if (next) setPopoverPos(next)
   }, [openAgentKey, computePopoverPos])
-
-  useOnViewportChange({
-    onChange: repositionAgentPopover
-  })
 
   useLayoutEffect(() => {
     if (openAgentKey === null || !inspected) {
@@ -250,6 +248,7 @@ export const WorkNodeShell = memo(function WorkNodeShell({
       style={shellStyle}
     >
       <Handle type="target" position={Position.Left} className="work-handle" />
+      {openAgentKey !== null ? <AgentPopoverViewportSync onChange={repositionAgentPopover} /> : null}
       {activeInstances && activeInstances.length > 0 ? (
         <div className="work-node-agent-crown nodrag" data-testid="work-node-agent-crown" ref={crownRef}>
           {visibleInstances?.map((inst) => {

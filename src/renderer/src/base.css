@@ -181,67 +181,6 @@ input {
   outline-offset: -2px;
 }
 
-.theme-section {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 10px;
-  border-radius: var(--radius-lg);
-  background: var(--field);
-  border: 1px solid var(--panel-line);
-}
-
-.theme-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.theme-preview-bar {
-  height: 18px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--panel-line);
-}
-
-.theme-stop-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.theme-stop-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.theme-stop-row input[type='range'] {
-  flex: 1;
-  accent-color: var(--accent);
-}
-
-.theme-slider-row {
-  display: grid;
-  grid-template-columns: 88px 1fr 44px auto;
-  align-items: center;
-  gap: 8px;
-  font-size: var(--type-sm);
-  color: var(--text-2);
-}
-
-.theme-slider-row input[type='range'] {
-  width: 100%;
-  accent-color: var(--accent);
-}
-
-.theme-slider-val {
-  font-variant-numeric: tabular-nums;
-  text-align: right;
-  color: var(--text-3);
-  font-size: var(--type-xs);
-}
-
 /* The welcome's ending still fades (onboarding.css): without it the window jumps from the sea to the browser. */
 @media (prefers-reduced-motion: reduce) {
   *:not(.spinner, .progress.indeterminate > *, .onboarding.leaving),

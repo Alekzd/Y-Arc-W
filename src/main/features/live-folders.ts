@@ -25,13 +25,14 @@ export class LiveFolders {
 
   start(): void {
     this.timer = setTimeout(() => {
-      this.timer = setInterval(() => void this.refreshStale(REFRESH_EVERY), REFRESH_EVERY)
+      this.timer = setInterval(() => void this.refreshStale(REFRESH_EVERY), REFRESH_EVERY).unref()
       void this.refreshStale(0)
-    }, FIRST_REFRESH_AFTER)
+    }, FIRST_REFRESH_AFTER).unref()
   }
 
   stop(): void {
     clearTimeout(this.timer)
+    this.timer = undefined
   }
 
   opened(id: ID): void {
@@ -55,7 +56,10 @@ export class LiveFolders {
       this.checkedAt.set(id, Date.now())
     }
     const now = this.find(id)
-    if (!now) return
+    if (!now) {
+      this.checkedAt.delete(id)
+      return
+    }
     if (now.folder.live !== source) return void this.refresh(id)
     this.apply(now.folder, entries, error)
   }
@@ -70,6 +74,8 @@ export class LiveFolders {
 
   private async refreshStale(age: number): Promise<void> {
     const ids = this.browser.state.spaces.flatMap((s) => liveFoldersOf(s).map((f) => f.id))
+    const active = new Set(ids)
+    for (const id of this.checkedAt.keys()) if (!active.has(id)) this.checkedAt.delete(id)
     for (const id of ids) if (Date.now() - (this.checkedAt.get(id) ?? 0) >= age) await this.refresh(id)
   }
 

@@ -13,6 +13,7 @@ import { acceptHeader, FolderHashes, headerInfo, ID_NAME, isDeviceFile, ownerOf,
 const BEACON_GROUP = '239.255.89.65'
 const BEACON_PORT = 47391
 const BEACON_INTERVAL = 5_000
+const INTERFACE_REFRESH_INTERVAL = 60_000
 const HANDSHAKE_TIMEOUT = 10_000
 /** A first sync can send one big chunk; anything larger than this is not from YARC. */
 const MAX_FRAME = 64 * 1024 * 1024
@@ -71,11 +72,13 @@ interface Peer {
 export class NearbySync {
   private readonly instance = randomBytes(8).toString('hex')
   private readonly groups = new Map<string, Buffer>()
+  private readonly beacons = new Map<string, Buffer>()
   private readonly peers = new Map<string, Peer>()
   private server: Server | undefined
   private listener: UdpSocket | undefined
   private senders = new Map<string, UdpSocket>()
   private port = 0
+  private lastInterfaceRefresh = 0
   private beaconTimer: NodeJS.Timeout | undefined
   private manifestTimer: NodeJS.Timeout | undefined
   private receivedTimer: NodeJS.Timeout | undefined
@@ -151,13 +154,20 @@ export class NearbySync {
     if (this.stopped) return
     this.refreshInterfaces()
     for (const group of this.groups.keys()) {
-      const beacon: Beacon = { app: 'yarc-sync', version: 1, group, instance: this.instance, port: this.port }
-      const data = Buffer.from(JSON.stringify(beacon))
+      let data = this.beacons.get(group)
+      if (!data) {
+        const beacon: Beacon = { app: 'yarc-sync', version: 1, group, instance: this.instance, port: this.port }
+        data = Buffer.from(JSON.stringify(beacon))
+        this.beacons.set(group, data)
+      }
       for (const sender of this.senders.values()) sender.send(data, BEACON_PORT, BEACON_GROUP, () => {})
     }
   }
 
   private refreshInterfaces(): void {
+    const now = Date.now()
+    if (this.senders.size > 0 && now - this.lastInterfaceRefresh < INTERFACE_REFRESH_INTERVAL) return
+    this.lastInterfaceRefresh = now
     const addresses = Object.values(networkInterfaces())
       .flat()
       .filter((network) => network && network.family === 'IPv4' && !network.internal)

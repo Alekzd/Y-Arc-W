@@ -82,10 +82,11 @@ export function planTidyToday<T extends { id: ID; url: string }>(
 
 export function restoreTodayOrder<T extends { id: ID }>(today: readonly T[], previousOrder: readonly ID[]): T[] {
   const byId = new Map(today.map((item) => [item.id, item]))
+  const prevSet = new Set(previousOrder)
   const restored: T[] = []
   const seen = new Set<ID>()
   for (const item of today) {
-    if (!previousOrder.includes(item.id)) {
+    if (!prevSet.has(item.id)) {
       restored.push(item)
       seen.add(item.id)
     }
@@ -466,11 +467,19 @@ export function upgradeSplit(raw: { id: ID; root?: SplitGroup; itemIds?: ID[]; s
 export function splitRows(splits: Split[], list: { id: ID }[]): { rows: Map<ID, ID[]>; hidden: Set<ID> } {
   const rows = new Map<ID, ID[]>()
   const hidden = new Set<ID>()
-  const inList = new Set(list.map((x) => x.id))
+  const indexOf = new Map(list.map((x, i) => [x.id, i]))
   for (const sp of splits) {
-    const ids = paneIds(sp.root).filter((id) => inList.has(id))
+    const ids = paneIds(sp.root).filter((id) => indexOf.has(id))
     if (ids.length < 2) continue
-    const first = list.find((x) => ids.includes(x.id))!.id
+    let first = ids[0]
+    let firstIdx = indexOf.get(first)!
+    for (let i = 1; i < ids.length; i++) {
+      const idx = indexOf.get(ids[i])!
+      if (idx < firstIdx) {
+        firstIdx = idx
+        first = ids[i]
+      }
+    }
     rows.set(first, ids)
     for (const id of ids) if (id !== first) hidden.add(id)
   }

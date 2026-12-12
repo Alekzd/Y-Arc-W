@@ -34,13 +34,18 @@ interface ProfileExtensions {
   folder: string
   grants: ExtensionGrants
   rules: NetRules
+  updateTimeout?: NodeJS.Timeout
+  updateInterval?: NodeJS.Timeout
 }
 
 export class Extensions {
   private byProfile = new Map<ID, ProfileExtensions>()
   private selecting = false
+  private readonly browser: Browser
 
-  constructor(private browser: Browser) {}
+  constructor(browser: Browser) {
+    this.browser = browser
+  }
 
   /** <browser-action-list> in the UI needs crx:// there. */
   static prepareUiSession(): void {
@@ -163,6 +168,7 @@ export class Extensions {
         .getAllExtensions()
         .filter((extension) => extension.id !== unloadedId)
         .map((extension) => ({ id: extension.id, name: extension.name }))
+      this.syncUpdateTimers(rt.id)
       b.emitSoon()
     }
     rt.session.extensions.on('extension-loaded', () => refresh())
@@ -179,9 +185,40 @@ export class Extensions {
       console.error('[extensions] web store setup failed', err)
     }
     refresh()
-    const update = () => updateExtensions(rt.session).catch((err: unknown) => console.warn('[extensions] update failed', err))
-    setTimeout(update, 60_000).unref()
-    setInterval(update, UPDATE_EVERY).unref()
+  }
+
+  private clearProfileTimers(profile: ProfileExtensions): void {
+    if (profile.updateTimeout) {
+      clearTimeout(profile.updateTimeout)
+      profile.updateTimeout = undefined
+    }
+    if (profile.updateInterval) {
+      clearInterval(profile.updateInterval)
+      profile.updateInterval = undefined
+    }
+  }
+
+  private syncUpdateTimers(profileId: ID): void {
+    const profile = this.byProfile.get(profileId)
+    if (!profile) return
+    const count = this.browser.extensionList[profileId]?.length ?? 0
+    if (count === 0) return this.clearProfileTimers(profile)
+    if (profile.updateTimeout || profile.updateInterval) return
+    const update = () => updateExtensions(profile.session).catch((err: unknown) => console.warn('[extensions] update failed', err))
+    profile.updateTimeout = setTimeout(update, 60_000).unref()
+    profile.updateInterval = setInterval(update, UPDATE_EVERY).unref()
+  }
+
+  teardown(profileId: ID): void {
+    const profile = this.byProfile.get(profileId)
+    if (!profile) return
+    this.clearProfileTimers(profile)
+    this.byProfile.delete(profileId)
+  }
+
+  dispose(): void {
+    for (const profile of this.byProfile.values()) this.clearProfileTimers(profile)
+    this.byProfile.clear()
   }
 
   async remove(profileId: ID, extensionId: string): Promise<void> {

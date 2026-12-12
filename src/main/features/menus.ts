@@ -74,29 +74,41 @@ function compactModeSubmenu(browser: Browser): MenuItemConstructorOptions {
   }
 }
 
-/** A submenu of the space's canvases, and a new one, for what a page offers to put on a canvas. */
-function addToCanvasItem(browser: Browser, label: string, add: (canvasId: string) => void): MenuItemConstructorOptions {
-  const canvases = spaceCanvases(browser.space)
+function addToTargetItem(
+  label: string,
+  targets: { id: string; label: string }[],
+  newLabel: string,
+  add: (canvasId: string) => void
+): MenuItemConstructorOptions {
   return {
     label,
     submenu: [
-      ...canvases.map((canvas) => ({ label: canvas.name, click: () => add(canvas.id) })),
-      ...(canvases.length ? [{ type: 'separator' as const }] : []),
-      { label: 'New Canvas', click: () => add('new') }
+      ...targets.map((target) => ({ label: target.label, click: () => add(target.id) })),
+      ...(targets.length ? [{ type: 'separator' as const }] : []),
+      { label: newLabel, click: () => add('new') }
     ]
   }
+}
+
+/** A submenu of the space's canvases, and a new one, for what a page offers to put on a canvas. */
+function addToCanvasItem(browser: Browser, label: string, add: (canvasId: string) => void): MenuItemConstructorOptions {
+  return addToTargetItem(label, spaceCanvases(browser.space).map((c) => ({ id: c.id, label: c.name })), 'New Canvas', add)
 }
 
 /** A submenu of the space's Work Canvases, and a new one, to send web excerpts or pages to Work. */
 function addToWorkItem(browser: Browser, label: string, add: (canvasId: string) => void): MenuItemConstructorOptions {
   const workCanvases = browser.work.listCanvases(browser.space.profileId, browser.space.id)
+  return addToTargetItem(label, workCanvases.map((c) => ({ id: c.id, label: c.title })), 'New Work Canvas', add)
+}
+
+function moveToSpaceItem(browser: Browser, id: string, currentSpaceId: ID): MenuItemConstructorOptions | undefined {
+  const spaces = browser.store.state.spaces
+  if (spaces.length <= 1) return undefined
   return {
-    label,
-    submenu: [
-      ...workCanvases.map((canvas) => ({ label: canvas.title, click: () => add(canvas.id) })),
-      ...(workCanvases.length ? [{ type: 'separator' as const }] : []),
-      { label: 'New Work Canvas', click: () => add('new') }
-    ]
+    label: 'Move to Space',
+    submenu: spaces
+      .filter((s) => s.id !== currentSpaceId)
+      .map((s) => ({ label: `${s.emoji ?? ''} ${s.name}`.trim(), click: () => void browser.dispatch({ type: 'moveToSpace', id, spaceId: s.id }) }))
   }
 }
 
@@ -478,13 +490,9 @@ export function buildItemMenu(browser: Browser, id: string, selectedIds?: ID[]):
       ]
     })
   }
-  if (loc.kind !== 'favorite' && state.spaces.length > 1) {
-    items.push({
-      label: 'Move to Space',
-      submenu: state.spaces
-        .filter((s) => s.id !== loc.spaceId)
-        .map((s) => ({ label: `${s.emoji ?? ''} ${s.name}`.trim(), click: d({ type: 'moveToSpace', id, spaceId: s.id }) }))
-    })
+  if (loc.kind !== 'favorite') {
+    const move = moveToSpaceItem(browser, id, loc.spaceId)
+    if (move) items.push(move)
   }
   if (live) items.push({ label: live.wc.isAudioMuted() ? 'Unmute Tab' : 'Mute Tab', click: d({ type: 'mute', id }) })
   if (chromeInstalled()) items.push({ label: 'Open in Chrome', click: d({ type: 'openInChrome', id }) })
@@ -546,7 +554,6 @@ export async function confirmDeleteCanvas(browser: Browser, id: ID): Promise<voi
 export function buildCanvasMenu(browser: Browser, id: string): Menu | undefined {
   const hit = findCanvas(browser.store.state, id)
   if (!hit) return undefined
-  const state = browser.store.state
   const items: MenuItemConstructorOptions[] = [{ label: 'Rename…', click: () => requestEdit(browser, { kind: 'renameCanvas', id }) }]
   if (hit.canvas.temporary) {
     items.unshift({
@@ -557,12 +564,8 @@ export function buildCanvasMenu(browser: Browser, id: string): Menu | undefined 
       }
     })
   }
-  if (state.spaces.length > 1) {
-    items.push({
-      label: 'Move to Space',
-      submenu: state.spaces.filter((s) => s.id !== hit.space.id).map((s) => ({ label: `${s.emoji ?? ''} ${s.name}`.trim(), click: () => void browser.dispatch({ type: 'moveToSpace', id, spaceId: s.id }) }))
-    })
-  }
+  const move = moveToSpaceItem(browser, id, hit.space.id)
+  if (move) items.push(move)
   items.push(
     { type: 'separator' },
     {

@@ -101,7 +101,6 @@ export function TableNode({ data, selected }: NodeProps<TableFlowNode>) {
         }, 1600)
       }
     } catch {
-      // Clipboard write may fail if document lacks focus.
     }
   }
 

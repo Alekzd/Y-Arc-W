@@ -56,7 +56,7 @@ export function useBoardHistory(initial: () => BoardItem[]) {
   return { items, itemsRef, setItems, record, change, undo }
 }
 
-export function useSceneSave(currentScene: () => CanvasScene, files: Map<string, CanvasImage>, fileIdsOnDisk: string[]): void {
+export function useSceneSave(currentScene: () => CanvasScene, files: Map<string, CanvasImage>, fileIdsOnDisk: string[], deps: readonly unknown[]): void {
   const onDisk = useRef(new Set(fileIdsOnDisk))
   const lastSaved = useRef('')
   const save = () => {
@@ -77,9 +77,9 @@ export function useSceneSave(currentScene: () => CanvasScene, files: Map<string,
   const latestSave = useRef(save)
   latestSave.current = save
   useEffect(() => {
-    const timer = setTimeout(save, SAVE_DELAY)
+    const timer = setTimeout(() => latestSave.current(), SAVE_DELAY)
     return () => clearTimeout(timer)
-  })
+  }, deps)
   useEffect(() => {
     const flush = () => latestSave.current()
     addEventListener('pagehide', flush)

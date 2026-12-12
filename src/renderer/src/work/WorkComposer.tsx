@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentPropsWithoutRef, type CSSProperties } from 'react'
+import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentPropsWithoutRef, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import type { ApiProviderConfig, DirectApiKind } from '../../../shared/api-providers'
 import type { CliPreset, CliRunInfo } from '../../../shared/cli-presets'
 import {
@@ -14,7 +14,25 @@ import type { AppState, ID } from '../../../shared/types'
 import { AgentBrandIcon, resolveAgentBrand } from '../agent-brand'
 import { activeSpace, cx, dispatch, displayHost } from '../api'
 import { Icon } from '../icons'
-import { isApiProviderReady, isLoopbackBaseUrl, ProviderSetupModal, type ProviderSetupTab } from './ProviderSetupModal'
+import type { ProviderSetupTab } from './ProviderSetupModal'
+
+const LazyProviderSetupModal = lazy(() =>
+  import('./ProviderSetupModal').then((m) => ({ default: m.ProviderSetupModal }))
+)
+
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1'])
+
+function isLoopbackBaseUrl(raw: string): boolean {
+  const trimmed = raw.trim()
+  if (!trimmed) return false
+  const parsed = URL.parse(trimmed)
+  if (!parsed) return false
+  return LOOPBACK_HOSTS.has(parsed.hostname.toLowerCase().replace(/\.+$/, ''))
+}
+
+function isApiProviderReady(provider: ApiProviderConfig): boolean {
+  return provider.enabled && (provider.kind === 'ollama' || isLoopbackBaseUrl(provider.baseUrl) || Boolean(provider.hasApiKey))
+}
 
 interface WorkComposerProps {
   appState: AppState | undefined
@@ -78,8 +96,8 @@ export function AnchoredPopover({ className, ...props }: ComponentPropsWithoutRe
     popover.style.setProperty('--work-popover-max-height', `${maxHeight}px`)
   }, [])
 
-  useLayoutEffect(fitPopover)
   useLayoutEffect(() => {
+    fitPopover()
     const wrap = popoverRef.current?.parentElement
     if (!wrap) return
     const observer = new ResizeObserver(fitPopover)
@@ -347,6 +365,123 @@ function formatElapsed(ms: number): string {
   return `${mins}:${String(secs).padStart(2, '0')}`
 }
 
+const ElapsedTimer = memo(function ElapsedTimer({ startedAt }: { startedAt: number }) {
+  const [nowMs, setNowMs] = useState(() => Date.now())
+
+  useEffect(() => {
+    setNowMs(Date.now())
+    const timer = setInterval(() => setNowMs(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [startedAt])
+
+  return (
+    <span className="work-composer-elapsed" data-testid="work-composer-elapsed">
+      <span className="work-agy-dot is-working" aria-hidden="true" />
+      <span>{formatElapsed(nowMs - startedAt)}</span>
+    </span>
+  )
+})
+
+const RUN_KIND_LABEL: Record<ComposerMode, string> = {
+  t3: 'T3',
+  api: 'API',
+  cli: 'CLI'
+}
+
+function ProviderMenuPicker<T extends { id: string }>({
+  wrapRef,
+  open,
+  mode,
+  t3Available,
+  triggerTestId,
+  popoverTestId,
+  menuAriaLabel,
+  heading,
+  emptyText,
+  items,
+  selectedId,
+  onToggle,
+  onSelect,
+  onOpenSetup,
+  onModeChange,
+  renderTrigger,
+  renderItem,
+  extraActions
+}: {
+  wrapRef: RefObject<HTMLDivElement | null>
+  open: boolean
+  mode: Exclude<ComposerMode, 't3'>
+  t3Available: boolean
+  triggerTestId: string
+  popoverTestId?: string
+  menuAriaLabel: string
+  heading: string
+  emptyText: string
+  items: T[]
+  selectedId: string
+  onToggle: () => Promise<void> | void
+  onSelect: (id: string) => void
+  onOpenSetup: () => void
+  onModeChange: (nextMode: ComposerMode) => void
+  renderTrigger: () => ReactNode
+  renderItem: (item: T) => ReactNode
+  extraActions?: ReactNode
+}) {
+  return (
+    <div className="work-composer-menu-wrap" ref={wrapRef}>
+      <button
+        type="button"
+        className={cx('work-btn work-composer-select-btn', open && 'is-active')}
+        data-testid={triggerTestId}
+        aria-expanded={open}
+        aria-haspopup="menu"
+        onClick={() => void onToggle()}
+      >
+        {renderTrigger()}
+        <Icon name="up" size={11} />
+      </button>
+
+      {open ? (
+        <AnchoredPopover role="menu" aria-label={menuAriaLabel} data-testid={popoverTestId}>
+          <div className="work-composer-popover-heading" role="presentation">{heading}</div>
+          {items.length === 0 ? (
+            <div className="work-composer-popover-empty">{emptyText}</div>
+          ) : (
+            items.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                role="menuitemradio"
+                aria-checked={item.id === selectedId}
+                className={cx('work-composer-popover-item', item.id === selectedId && 'is-selected')}
+                onClick={() => {
+                  onSelect(item.id)
+                  wrapRef.current?.querySelector('button')?.focus()
+                }}
+              >
+                <span className="work-composer-popover-main">{renderItem(item)}</span>
+              </button>
+            ))
+          )}
+          <div className="work-composer-popover-sep" />
+          <button
+            type="button"
+            role="menuitem"
+            className="work-composer-popover-item is-action"
+            data-testid="work-popover-setup-providers"
+            onClick={onOpenSetup}
+          >
+            <span>Setup AI Providers</span>
+            <Icon name="settings" size={11} />
+          </button>
+          {extraActions}
+          <ComposerModeSwitch mode={mode} t3Available={t3Available} onChange={onModeChange} />
+        </AnchoredPopover>
+      ) : null}
+    </div>
+  )
+}
+
 export function PresetBrandBadge({ preset }: { preset: CliPreset }) {
   const brand = resolveAgentBrand(preset.instanceAlias ?? preset.id, `${preset.label} ${preset.command}`)
 
@@ -389,7 +524,6 @@ export const WorkComposer = memo(function WorkComposer({
   const [stopping, setStopping] = useState(false)
   const [errorText, setErrorText] = useState<string | null>(null)
   const [dismissedRunErrorId, setDismissedRunErrorId] = useState<string | null>(null)
-  const [nowMs, setNowMs] = useState(() => Date.now())
   const [isNarrowComposer, setIsNarrowComposer] = useState(() => window.innerWidth < 520)
 
   const composerRef = useRef<HTMLDivElement>(null)
@@ -412,24 +546,16 @@ export const WorkComposer = memo(function WorkComposer({
   const readyApiProviders = useMemo(() => apiProviders.filter(isApiProviderReady), [apiProviders])
 
   const effectiveMode: ComposerMode = useMemo(() => {
-    if (preferredMode === 't3') {
-      if (t3Available) return 't3'
-    } else if (preferredMode === 'api' || preferredMode === 'cli') {
-      return preferredMode
-    }
+    if (preferredMode === 'api' || preferredMode === 'cli') return preferredMode
     if (t3Available) return 't3'
-    if (readyApiProviders.length > 0 && presets.length === 0) return 'api'
-    if (presets.length > 0) return 'cli'
-    if (readyApiProviders.length > 0) return 'api'
-    return 'cli'
+    return presets.length === 0 && readyApiProviders.length > 0 ? 'api' : 'cli'
   }, [preferredMode, t3Available, readyApiProviders.length, presets.length])
 
   const t3Mode = effectiveMode === 't3'
   const apiMode = effectiveMode === 'api'
   const isRunning = runInfo?.status === 'running'
-  const runUsesT3 = Boolean(runInfo?.presetId.startsWith('t3:'))
-  const runUsesApi = Boolean(runInfo?.presetId.startsWith('api:'))
-  const t3RunActive = isRunning && runUsesT3
+  const runMode: ComposerMode = runInfo?.presetId.startsWith('t3:') ? 't3' : runInfo?.presetId.startsWith('api:') ? 'api' : 'cli'
+  const t3RunActive = isRunning && runMode === 't3'
   const resolvingMode = Boolean(canvasId && !isIncognito && t3Catalog === undefined)
   const hasAnyProvider = t3Available || presets.length > 0 || readyApiProviders.length > 0
   const showSetupOnboarding = !isIncognito && !resolvingMode && presetsLoaded && apiProvidersLoaded && !hasAnyProvider
@@ -461,7 +587,6 @@ export const WorkComposer = memo(function WorkComposer({
       setSelectedPresetId(resolved)
       return resolved
     } catch {
-      // IPC may still be initializing on first render.
       return null
     }
   }, [])
@@ -561,13 +686,6 @@ export const WorkComposer = memo(function WorkComposer({
       window.removeEventListener('keydown', onKeyDown)
     }
   }, [openMenu])
-
-  useEffect(() => {
-    if (!isRunning) return
-    setNowMs(Date.now())
-    const timer = setInterval(() => setNowMs(Date.now()), 1000)
-    return () => clearInterval(timer)
-  }, [isRunning])
 
   useEffect(() => {
     const el = composerRef.current
@@ -780,11 +898,7 @@ export const WorkComposer = memo(function WorkComposer({
       setErrorText(
         err instanceof Error
           ? err.message
-          : t3Mode
-            ? 'Failed to start T3 run'
-            : apiMode
-              ? 'Failed to start Direct API run'
-              : 'Failed to start CLI run'
+          : `Failed to start ${effectiveMode === 'api' ? 'Direct API' : RUN_KIND_LABEL[effectiveMode]} run`
       )
     } finally {
       setSubmitting(false)
@@ -800,15 +914,7 @@ export const WorkComposer = memo(function WorkComposer({
       await window.arc.workStopCli()
       onRunStopped()
     } catch (err) {
-      setErrorText(
-        err instanceof Error
-          ? err.message
-          : runUsesT3
-            ? 'Failed to stop T3 run'
-            : runUsesApi
-              ? 'Failed to stop API run'
-              : 'Failed to stop CLI run'
-      )
+      setErrorText(err instanceof Error ? err.message : `Failed to stop ${RUN_KIND_LABEL[runMode]} run`)
     } finally {
       setStopping(false)
     }
@@ -819,10 +925,9 @@ export const WorkComposer = memo(function WorkComposer({
     void window.arc.workOpenPresets()
   }
 
-  const elapsedMs = isRunning && runInfo ? nowMs - runInfo.startedAt : 0
   const settledRunError =
     runInfo?.status === 'error' && runInfo.runId !== dismissedRunErrorId
-      ? (runInfo.error ?? (runUsesT3 ? 'T3 run failed' : runUsesApi ? 'API run failed' : 'CLI run failed'))
+      ? (runInfo.error ?? `${RUN_KIND_LABEL[runMode]} run failed`)
       : null
   const displayedError = errorText ?? settledRunError
   const inputPlaceholder = isIncognito
@@ -1084,154 +1189,110 @@ export const WorkComposer = memo(function WorkComposer({
               </div>
             </>
           ) : apiMode ? (
-            <div className="work-composer-menu-wrap" ref={presetWrapRef}>
-              <button
-                type="button"
-                className={cx('work-btn work-composer-select-btn', openMenu === 'model' && 'is-active')}
-                data-testid="work-api-provider-picker"
-                aria-expanded={openMenu === 'model'}
-                aria-haspopup="menu"
-                onClick={async () => {
-                  const next = openMenu !== 'model'
-                  setOpenMenu(next ? 'model' : null)
-                  if (next) await loadApiProviders()
-                }}
-              >
-                {selectedApiProvider ? <ApiProviderBadge provider={selectedApiProvider} /> : null}
-                <span className="work-composer-select-label" title={selectedApiProvider ? `${selectedApiProvider.label} (${selectedApiProvider.model})` : undefined}>
-                  {selectedApiProvider ? selectedApiProvider.model : 'No API provider'}
-                </span>
-                {selectedApiProvider ? (
-                  <span className="work-t3-provider-tag">{selectedApiProvider.label}</span>
-                ) : null}
-                <Icon name="up" size={11} />
-              </button>
-
-              {openMenu === 'model' ? (
-                <AnchoredPopover role="menu" aria-label="Direct API Providers" data-testid="work-api-provider-popover">
-                  <div className="work-composer-popover-heading" role="presentation">Direct API providers</div>
-                  {enabledApiProviders.length === 0 ? (
-                    <div className="work-composer-popover-empty">No enabled API providers yet</div>
-                  ) : (
-                    enabledApiProviders.map((provider) => {
-                      const isLocal = provider.kind === 'ollama' || isLoopbackBaseUrl(provider.baseUrl)
-                      const statusLabel = isLocal ? '[LOCAL]' : provider.hasApiKey ? '[READY]' : '[NO KEY]'
-                      return (
-                        <button
-                          key={provider.id}
-                          type="button"
-                          role="menuitemradio"
-                          aria-checked={provider.id === selectedApiProviderId}
-                          className={cx('work-composer-popover-item', provider.id === selectedApiProviderId && 'is-selected')}
-                          onClick={() => {
-                            setSelectedApiProviderId(provider.id)
-                            setOpenMenu(null)
-                            presetWrapRef.current?.querySelector('button')?.focus()
-                          }}
-                        >
-                          <span className="work-composer-popover-main">
-                            <ApiProviderBadge provider={provider} />
-                            <span className="work-composer-tab-info">
-                              <span className="work-composer-popover-title">{provider.label}</span>
-                              <span className="work-composer-popover-sub">
-                                {provider.model} {statusLabel}
-                              </span>
-                            </span>
-                          </span>
-                        </button>
-                      )
-                    })
-                  )}
-                  <div className="work-composer-popover-sep" />
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="work-composer-popover-item is-action"
-                    data-testid="work-popover-setup-providers"
-                    onClick={() => openProviderSetup('api')}
+            <ProviderMenuPicker
+              wrapRef={presetWrapRef}
+              open={openMenu === 'model'}
+              mode="api"
+              t3Available={t3Available}
+              triggerTestId="work-api-provider-picker"
+              popoverTestId="work-api-provider-popover"
+              menuAriaLabel="Direct API Providers"
+              heading="Direct API providers"
+              emptyText="No enabled API providers yet"
+              items={enabledApiProviders}
+              selectedId={selectedApiProviderId}
+              onToggle={async () => {
+                const next = openMenu !== 'model'
+                setOpenMenu(next ? 'model' : null)
+                if (next) await loadApiProviders()
+              }}
+              onSelect={(id) => {
+                setSelectedApiProviderId(id)
+                setOpenMenu(null)
+              }}
+              onOpenSetup={() => openProviderSetup('api')}
+              onModeChange={handleModeChange}
+              renderTrigger={() => (
+                <>
+                  {selectedApiProvider ? <ApiProviderBadge provider={selectedApiProvider} /> : null}
+                  <span
+                    className="work-composer-select-label"
+                    title={selectedApiProvider ? `${selectedApiProvider.label} (${selectedApiProvider.model})` : undefined}
                   >
-                    <span>Setup AI Providers</span>
-                    <Icon name="settings" size={11} />
-                  </button>
-                  <ComposerModeSwitch mode="api" t3Available={t3Available} onChange={handleModeChange} />
-                </AnchoredPopover>
-              ) : null}
-            </div>
+                    {selectedApiProvider ? selectedApiProvider.model : 'No API provider'}
+                  </span>
+                  {selectedApiProvider ? <span className="work-t3-provider-tag">{selectedApiProvider.label}</span> : null}
+                </>
+              )}
+              renderItem={(provider) => {
+                const isLocal = provider.kind === 'ollama' || isLoopbackBaseUrl(provider.baseUrl)
+                const statusLabel = isLocal ? '[LOCAL]' : provider.hasApiKey ? '[READY]' : '[NO KEY]'
+                return (
+                  <>
+                    <ApiProviderBadge provider={provider} />
+                    <span className="work-composer-tab-info">
+                      <span className="work-composer-popover-title">{provider.label}</span>
+                      <span className="work-composer-popover-sub">
+                        {provider.model} {statusLabel}
+                      </span>
+                    </span>
+                  </>
+                )
+              }}
+            />
           ) : (
-            <div className="work-composer-menu-wrap" ref={presetWrapRef}>
-              <button
-                type="button"
-                className={cx('work-btn work-composer-select-btn', openMenu === 'model' && 'is-active')}
-                data-testid="work-composer-preset"
-                aria-expanded={openMenu === 'model'}
-                aria-haspopup="menu"
-                onClick={async () => {
-                  const next = openMenu !== 'model'
-                  setOpenMenu(next ? 'model' : null)
-                  if (next) await loadPresets()
-                }}
-              >
-                {selectedPreset ? <PresetBrandBadge preset={selectedPreset} /> : null}
-                {selectedPreset?.instanceAlias ? (
-                  <span className="work-agy-alias">{selectedPreset.instanceAlias}</span>
-                ) : null}
-                <span className="work-composer-select-label">
-                  {selectedPreset ? selectedPreset.label : 'No enabled presets'}
-                </span>
-                <Icon name="up" size={11} />
-              </button>
-
-              {openMenu === 'model' ? (
-                <AnchoredPopover role="menu" aria-label="CLI Presets">
-                  <div className="work-composer-popover-heading" role="presentation">CLI presets</div>
-                  {presets.length === 0 ? (
-                    <div className="work-composer-popover-empty">All presets are disabled</div>
-                  ) : (
-                    presets.map((preset) => (
-                      <button
-                        key={preset.id}
-                        type="button"
-                        role="menuitemradio"
-                        aria-checked={preset.id === selectedPresetId}
-                        className={cx('work-composer-popover-item', preset.id === selectedPresetId && 'is-selected')}
-                        onClick={() => {
-                          setSelectedPresetId(preset.id)
-                          setOpenMenu(null)
-                          presetWrapRef.current?.querySelector('button')?.focus()
-                        }}
-                      >
-                        <span className="work-composer-popover-main">
-                          <PresetBrandBadge preset={preset} />
-                          {preset.instanceAlias ? <span className="work-agy-alias">{preset.instanceAlias}</span> : null}
-                          <span className="work-composer-popover-title">{preset.label}</span>
-                        </span>
-                      </button>
-                    ))
-                  )}
-                  <div className="work-composer-popover-sep" />
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="work-composer-popover-item is-action"
-                    data-testid="work-popover-setup-providers"
-                    onClick={() => openProviderSetup('cli')}
-                  >
-                    <span>Setup AI Providers</span>
-                    <Icon name="settings" size={11} />
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="work-composer-popover-item is-action"
-                    onClick={handleOpenPresets}
-                  >
-                    <span>Edit cli-presets.json</span>
-                    <Icon name="external" size={11} />
-                  </button>
-                  <ComposerModeSwitch mode="cli" t3Available={t3Available} onChange={handleModeChange} />
-                </AnchoredPopover>
-              ) : null}
-            </div>
+            <ProviderMenuPicker
+              wrapRef={presetWrapRef}
+              open={openMenu === 'model'}
+              mode="cli"
+              t3Available={t3Available}
+              triggerTestId="work-composer-preset"
+              menuAriaLabel="CLI Presets"
+              heading="CLI presets"
+              emptyText="All presets are disabled"
+              items={presets}
+              selectedId={selectedPresetId}
+              onToggle={async () => {
+                const next = openMenu !== 'model'
+                setOpenMenu(next ? 'model' : null)
+                if (next) await loadPresets()
+              }}
+              onSelect={(id) => {
+                setSelectedPresetId(id)
+                setOpenMenu(null)
+              }}
+              onOpenSetup={() => openProviderSetup('cli')}
+              onModeChange={handleModeChange}
+              renderTrigger={() => (
+                <>
+                  {selectedPreset ? <PresetBrandBadge preset={selectedPreset} /> : null}
+                  {selectedPreset?.instanceAlias ? (
+                    <span className="work-agy-alias">{selectedPreset.instanceAlias}</span>
+                  ) : null}
+                  <span className="work-composer-select-label">
+                    {selectedPreset ? selectedPreset.label : 'No enabled presets'}
+                  </span>
+                </>
+              )}
+              renderItem={(preset) => (
+                <>
+                  <PresetBrandBadge preset={preset} />
+                  {preset.instanceAlias ? <span className="work-agy-alias">{preset.instanceAlias}</span> : null}
+                  <span className="work-composer-popover-title">{preset.label}</span>
+                </>
+              )}
+              extraActions={
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="work-composer-popover-item is-action"
+                  onClick={handleOpenPresets}
+                >
+                  <span>Edit cli-presets.json</span>
+                  <Icon name="external" size={11} />
+                </button>
+              }
+            />
           )}
 
           <div className="work-composer-menu-wrap" ref={tabsWrapRef}>
@@ -1291,12 +1352,9 @@ export const WorkComposer = memo(function WorkComposer({
         </div>
 
         <div className="work-composer-run-group">
-          {isRunning ? (
+          {isRunning && runInfo ? (
             <>
-              <span className="work-composer-elapsed" data-testid="work-composer-elapsed">
-                <span className="work-agy-dot is-working" aria-hidden="true" />
-                <span>{formatElapsed(elapsedMs)}</span>
-              </span>
+              <ElapsedTimer startedAt={runInfo.startedAt} />
               <button
                 type="button"
                 className="work-btn work-btn-stop"
@@ -1322,16 +1380,20 @@ export const WorkComposer = memo(function WorkComposer({
         </div>
       </div>
 
-      <ProviderSetupModal
-        open={setupOpen}
-        initialTab={setupTab}
-        incognito={isIncognito}
-        onClose={() => {
-          setSetupOpen(false)
-          handleProvidersUpdated()
-        }}
-        onChanged={handleProvidersUpdated}
-      />
+      {setupOpen ? (
+        <Suspense fallback={null}>
+          <LazyProviderSetupModal
+            open
+            initialTab={setupTab}
+            incognito={isIncognito}
+            onClose={() => {
+              setSetupOpen(false)
+              handleProvidersUpdated()
+            }}
+            onChanged={handleProvidersUpdated}
+          />
+        </Suspense>
+      ) : null}
     </div>
   )
 })

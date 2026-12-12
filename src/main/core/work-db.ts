@@ -192,16 +192,33 @@ export class WorkDb {
   private readonly stmtListSpaceCanvases: StatementSync
   private readonly stmtGetCanvas: StatementSync
   private readonly stmtHasCanvas: StatementSync
+  private readonly stmtInsertCanvas: StatementSync
+  private readonly stmtRenameCanvas: StatementSync
+  private readonly stmtMoveCanvasSpace: StatementSync
+  private readonly stmtDeleteCanvas: StatementSync
+  private readonly stmtGetT3Binding: StatementSync
+  private readonly stmtUpsertT3Binding: StatementSync
   private readonly stmtListNodes: StatementSync
   private readonly stmtListEdges: StatementSync
   private readonly stmtListMessages: StatementSync
+  private readonly stmtMessageOwner: StatementSync
   private readonly stmtUpsertMessage: StatementSync
+  private readonly stmtDeleteMessage: StatementSync
   private readonly stmtGetNode: StatementSync
   private readonly stmtNodeOwner: StatementSync
   private readonly stmtCountNodes: StatementSync
   private readonly stmtInsertNode: StatementSync
   private readonly stmtUpdateNode: StatementSync
   private readonly stmtMoveNode: StatementSync
+  private readonly stmtDeleteNode: StatementSync
+  private readonly stmtCheckEdgeNodes: StatementSync
+  private readonly stmtFindEdgeByEndpoints: StatementSync
+  private readonly stmtUpdateEdgeLabel: StatementSync
+  private readonly stmtCountEdges: StatementSync
+  private readonly stmtEdgeOwner: StatementSync
+  private readonly stmtInsertEdge: StatementSync
+  private readonly stmtGetEdge: StatementSync
+  private readonly stmtDeleteEdge: StatementSync
   private readonly stmtTouchCanvas: StatementSync
 
   constructor(dir: string | undefined, now: () => number = () => Date.now()) {
@@ -289,9 +306,30 @@ export class WorkDb {
     this.stmtListSpaceCanvases = this.db.prepare('SELECT * FROM work_canvases WHERE space_id = ? ORDER BY updated_at DESC, created_at DESC, id ASC')
     this.stmtGetCanvas = this.db.prepare('SELECT * FROM work_canvases WHERE id = ?')
     this.stmtHasCanvas = this.db.prepare('SELECT id FROM work_canvases WHERE id = ?')
+    this.stmtInsertCanvas = this.db.prepare(
+      `INSERT INTO work_canvases (id, space_id, profile_id, title, created_at, updated_at, revision)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
+       RETURNING *`
+    )
+    this.stmtRenameCanvas = this.db.prepare('UPDATE work_canvases SET title = ?, updated_at = ?, revision = revision + 1 WHERE id = ? RETURNING *')
+    this.stmtMoveCanvasSpace = this.db.prepare('UPDATE work_canvases SET space_id = ?, updated_at = ?, revision = revision + 1 WHERE id = ? RETURNING *')
+    this.stmtDeleteCanvas = this.db.prepare('DELETE FROM work_canvases WHERE id = ?')
+    this.stmtGetT3Binding = this.db.prepare('SELECT * FROM work_canvas_t3 WHERE canvas_id = ?')
+    this.stmtUpsertT3Binding = this.db.prepare(
+      `INSERT INTO work_canvas_t3 (canvas_id, project_id, thread_id, provider_instance_id, model, options_json, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(canvas_id) DO UPDATE SET
+         project_id = excluded.project_id,
+         thread_id = excluded.thread_id,
+         provider_instance_id = excluded.provider_instance_id,
+         model = excluded.model,
+         options_json = excluded.options_json,
+         updated_at = excluded.updated_at`
+    )
     this.stmtListNodes = this.db.prepare('SELECT * FROM work_nodes WHERE canvas_id = ? ORDER BY created_at ASC, id ASC')
     this.stmtListEdges = this.db.prepare('SELECT * FROM work_edges WHERE canvas_id = ? ORDER BY created_at ASC, id ASC')
     this.stmtListMessages = this.db.prepare('SELECT * FROM work_canvas_messages WHERE canvas_id = ? ORDER BY created_at ASC, id ASC')
+    this.stmtMessageOwner = this.db.prepare('SELECT canvas_id FROM work_canvas_messages WHERE id = ?')
     this.stmtUpsertMessage = this.db.prepare(
       `INSERT INTO work_canvas_messages (
          id, canvas_id, node_id, run_id, role, text, preset_label, instance_alias, status, thread_id, created_at, updated_at
@@ -310,6 +348,7 @@ export class WorkDb {
        WHERE work_canvas_messages.canvas_id = excluded.canvas_id
        RETURNING *`
     )
+    this.stmtDeleteMessage = this.db.prepare('DELETE FROM work_canvas_messages WHERE id = ? AND canvas_id = ?')
     this.stmtGetNode = this.db.prepare('SELECT * FROM work_nodes WHERE id = ? AND canvas_id = ?')
     this.stmtNodeOwner = this.db.prepare('SELECT canvas_id FROM work_nodes WHERE id = ?')
     this.stmtCountNodes = this.db.prepare('SELECT COUNT(*) AS count FROM work_nodes WHERE canvas_id = ?')
@@ -330,6 +369,24 @@ export class WorkDb {
        WHERE id = ? AND canvas_id = ?
        RETURNING *`
     )
+    this.stmtDeleteNode = this.db.prepare('DELETE FROM work_nodes WHERE id = ? AND canvas_id = ?')
+    this.stmtCheckEdgeNodes = this.db.prepare('SELECT id FROM work_nodes WHERE canvas_id = ? AND id IN (?, ?)')
+    this.stmtFindEdgeByEndpoints = this.db.prepare(
+      `SELECT * FROM work_edges
+       WHERE canvas_id = ? AND source_node_id = ? AND target_node_id = ?
+       ORDER BY created_at ASC, id ASC
+       LIMIT 1`
+    )
+    this.stmtUpdateEdgeLabel = this.db.prepare('UPDATE work_edges SET label = ? WHERE id = ? AND canvas_id = ? RETURNING *')
+    this.stmtCountEdges = this.db.prepare('SELECT COUNT(*) AS count FROM work_edges WHERE canvas_id = ?')
+    this.stmtEdgeOwner = this.db.prepare('SELECT canvas_id FROM work_edges WHERE id = ?')
+    this.stmtInsertEdge = this.db.prepare(
+      `INSERT INTO work_edges (id, canvas_id, source_node_id, target_node_id, label, created_at)
+       VALUES (?, ?, ?, ?, ?, ?)
+       RETURNING *`
+    )
+    this.stmtGetEdge = this.db.prepare('SELECT * FROM work_edges WHERE id = ? AND canvas_id = ?')
+    this.stmtDeleteEdge = this.db.prepare('DELETE FROM work_edges WHERE id = ? AND canvas_id = ?')
     this.stmtTouchCanvas = this.db.prepare('UPDATE work_canvases SET updated_at = ?, revision = revision + 1 WHERE id = ?')
 
     if (dir && process.platform !== 'win32') {
@@ -355,7 +412,7 @@ export class WorkDb {
   }
 
   getT3Binding(canvasId: ID): WorkCanvasT3Binding | null {
-    const row = this.db.prepare('SELECT * FROM work_canvas_t3 WHERE canvas_id = ?').get(canvasId) as T3BindingRow | undefined
+    const row = this.stmtGetT3Binding.get(canvasId) as T3BindingRow | undefined
     if (!row) return null
     return {
       canvasId: row.canvas_id,
@@ -387,27 +444,15 @@ export class WorkDb {
   }
 
   private writeT3Binding(binding: WorkCanvasT3Binding): void {
-    this.db
-      .prepare(
-        `INSERT INTO work_canvas_t3 (canvas_id, project_id, thread_id, provider_instance_id, model, options_json, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT(canvas_id) DO UPDATE SET
-           project_id = excluded.project_id,
-           thread_id = excluded.thread_id,
-           provider_instance_id = excluded.provider_instance_id,
-           model = excluded.model,
-           options_json = excluded.options_json,
-           updated_at = excluded.updated_at`
-      )
-      .run(
-        binding.canvasId,
-        binding.projectId ?? null,
-        binding.threadId ?? null,
-        binding.providerInstanceId ?? null,
-        binding.model ?? null,
-        binding.options === undefined ? null : JSON.stringify(binding.options),
-        binding.updatedAt
-      )
+    this.stmtUpsertT3Binding.run(
+      binding.canvasId,
+      binding.projectId ?? null,
+      binding.threadId ?? null,
+      binding.providerInstanceId ?? null,
+      binding.model ?? null,
+      binding.options === undefined ? null : JSON.stringify(binding.options),
+      binding.updatedAt
+    )
   }
 
   getCanvas(canvasId: ID): WorkCanvasSnapshot | undefined {
@@ -430,7 +475,7 @@ export class WorkDb {
 
   upsertMessage(msg: WorkCanvasMessage): WorkCanvasMessage {
     return this.transaction(() => {
-      const owner = this.db.prepare('SELECT canvas_id FROM work_canvas_messages WHERE id = ?').get(msg.id) as { canvas_id: string } | undefined
+      const owner = this.stmtMessageOwner.get(msg.id) as { canvas_id: string } | undefined
       if (owner && owner.canvas_id !== msg.canvasId) {
         throw new Error(`Message id belongs to another canvas (${owner.canvas_id})`)
       }
@@ -456,7 +501,7 @@ export class WorkDb {
   }
 
   deleteMessage(canvasId: ID, messageId: string): boolean {
-    const result = this.db.prepare('DELETE FROM work_canvas_messages WHERE id = ? AND canvas_id = ?').run(messageId, canvasId)
+    const result = this.stmtDeleteMessage.run(messageId, canvasId)
     return result.changes > 0
   }
 
@@ -477,28 +522,38 @@ export class WorkDb {
         threadId: m.threadId ?? threadId
       }))
       const incomingIds = new Set(normalized.map((m) => m.id))
+      const deletedIds = new Set<string>()
       let changed = false
 
-      const deleteStmt = this.db.prepare('DELETE FROM work_canvas_messages WHERE id = ? AND canvas_id = ?')
       for (const existing of existingAll) {
         if (existing.threadId === threadId && !incomingIds.has(existing.id)) {
-          deleteStmt.run(existing.id, canvasId)
+          this.stmtDeleteMessage.run(existing.id, canvasId)
+          deletedIds.add(existing.id)
           changed = true
         }
       }
 
+      const upsertedById = new Map<string, WorkCanvasMessage>()
       for (const msg of normalized) {
         const prev = existingById.get(msg.id)
         if (!prev || !messagesEqual(prev, msg)) {
-          this.upsertMessage(msg)
+          upsertedById.set(msg.id, this.upsertMessage(msg))
           changed = true
         }
       }
 
-      return {
-        changed,
-        messages: changed ? this.listMessages(canvasId) : existingAll
+      if (!changed) return { changed: false, messages: existingAll }
+
+      const next: WorkCanvasMessage[] = []
+      for (const existing of existingAll) {
+        if (deletedIds.has(existing.id)) continue
+        next.push(upsertedById.get(existing.id) ?? existing)
       }
+      for (const [id, msg] of upsertedById) {
+        if (!existingById.has(id)) next.push(msg)
+      }
+      next.sort((a, b) => a.createdAt - b.createdAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+      return { changed: true, messages: next }
     })
   }
 
@@ -510,36 +565,33 @@ export class WorkDb {
   createCanvas(spaceId: ID, profileId: ID, title: string, id?: ID): WorkCanvasMeta {
     const canvasId = id?.trim() || randomUUID()
     if (id) {
-      const existing = this.db.prepare('SELECT id FROM work_canvases WHERE id = ?').get(canvasId)
+      const existing = this.stmtHasCanvas.get(canvasId)
       if (existing) {
         throw new Error(`Canvas id already exists: ${canvasId}`)
       }
     }
     const cleanTitle = normalizeTitle(title)
     const ts = this.now()
-    this.db
-      .prepare(
-        `INSERT INTO work_canvases (id, space_id, profile_id, title, created_at, updated_at, revision)
-         VALUES (?, ?, ?, ?, ?, ?, 1)`
-      )
-      .run(canvasId, spaceId, profileId, cleanTitle, ts, ts)
-    const row = this.db.prepare('SELECT * FROM work_canvases WHERE id = ?').get(canvasId) as unknown as CanvasRow
+    const row = this.stmtInsertCanvas.get(canvasId, spaceId, profileId, cleanTitle, ts, ts, 1) as unknown as CanvasRow
     return toCanvasMeta(row)
   }
 
   importCanvasSnapshot(snapshot: WorkCanvasSnapshot, targetProfileId: ID, t3Binding?: WorkCanvasT3Binding | null): WorkCanvasMeta {
     return this.transaction(() => {
       const { canvas, nodes, edges } = snapshot
-      const existing = this.db.prepare('SELECT id FROM work_canvases WHERE id = ?').get(canvas.id)
+      const existing = this.stmtHasCanvas.get(canvas.id)
       if (existing) {
         throw new Error(`Canvas id already exists: ${canvas.id}`)
       }
-      this.db
-        .prepare(
-          `INSERT INTO work_canvases (id, space_id, profile_id, title, created_at, updated_at, revision)
-           VALUES (?, ?, ?, ?, ?, ?, ?)`
-        )
-        .run(canvas.id, canvas.spaceId, targetProfileId, canvas.title, canvas.createdAt, canvas.updatedAt, canvas.revision)
+      const row = this.stmtInsertCanvas.get(
+        canvas.id,
+        canvas.spaceId,
+        targetProfileId,
+        canvas.title,
+        canvas.createdAt,
+        canvas.updatedAt,
+        canvas.revision
+      ) as unknown as CanvasRow
 
       if (t3Binding) this.writeT3Binding({ ...t3Binding, canvasId: canvas.id })
 
@@ -596,34 +648,23 @@ export class WorkDb {
         }
       }
 
-      const row = this.db.prepare('SELECT * FROM work_canvases WHERE id = ?').get(canvas.id) as unknown as CanvasRow
       return toCanvasMeta(row)
     })
   }
 
   renameCanvas(canvasId: ID, title: string): WorkCanvasMeta | undefined {
     const cleanTitle = normalizeTitle(title)
-    const ts = this.now()
-    const result = this.db
-      .prepare('UPDATE work_canvases SET title = ?, updated_at = ?, revision = revision + 1 WHERE id = ?')
-      .run(cleanTitle, ts, canvasId)
-    if (result.changes === 0) return undefined
-    const row = this.db.prepare('SELECT * FROM work_canvases WHERE id = ?').get(canvasId) as unknown as CanvasRow
-    return toCanvasMeta(row)
+    const row = this.stmtRenameCanvas.get(cleanTitle, this.now(), canvasId) as CanvasRow | undefined
+    return row ? toCanvasMeta(row) : undefined
   }
 
   moveCanvasSpace(canvasId: ID, targetSpaceId: ID): WorkCanvasMeta | undefined {
-    const ts = this.now()
-    const result = this.db
-      .prepare('UPDATE work_canvases SET space_id = ?, updated_at = ?, revision = revision + 1 WHERE id = ?')
-      .run(targetSpaceId, ts, canvasId)
-    if (result.changes === 0) return undefined
-    const row = this.db.prepare('SELECT * FROM work_canvases WHERE id = ?').get(canvasId) as unknown as CanvasRow
-    return toCanvasMeta(row)
+    const row = this.stmtMoveCanvasSpace.get(targetSpaceId, this.now(), canvasId) as CanvasRow | undefined
+    return row ? toCanvasMeta(row) : undefined
   }
 
   deleteCanvas(canvasId: ID): boolean {
-    const result = this.db.prepare('DELETE FROM work_canvases WHERE id = ?').run(canvasId)
+    const result = this.stmtDeleteCanvas.run(canvasId)
     return result.changes > 0
   }
 
@@ -733,7 +774,7 @@ export class WorkDb {
 
   deleteNode(canvasId: ID, nodeId: ID): boolean {
     return this.transaction(() => {
-      const result = this.db.prepare('DELETE FROM work_nodes WHERE id = ? AND canvas_id = ?').run(nodeId, canvasId)
+      const result = this.stmtDeleteNode.run(nodeId, canvasId)
       if (result.changes === 0) return false
       this.touchCanvas(canvasId, this.now())
       return true
@@ -747,10 +788,9 @@ export class WorkDb {
       if (!this.stmtHasCanvas.get(canvasId)) {
         return { deletedNodeIds: [], deletedCount: 0 }
       }
-      const stmt = this.db.prepare('DELETE FROM work_nodes WHERE canvas_id = ? AND id = ?')
       const deletedNodeIds: ID[] = []
       for (const id of uniqueIds) {
-        const result = stmt.run(canvasId, id)
+        const result = this.stmtDeleteNode.run(id, canvasId)
         if (result.changes > 0) deletedNodeIds.push(id)
       }
       if (deletedNodeIds.length > 0) {
@@ -775,16 +815,14 @@ export class WorkDb {
 
   connectNodes(canvasId: ID, input: WorkEdgeCreateInput): WorkEdge {
     return this.transaction(() => {
-      const canvasExists = this.db.prepare('SELECT id FROM work_canvases WHERE id = ?').get(canvasId)
+      const canvasExists = this.stmtHasCanvas.get(canvasId)
       if (!canvasExists) throw new Error(`Canvas not found: ${canvasId}`)
 
       if (input.sourceNodeId === input.targetNodeId) {
         throw new Error('Self-loop edges are not allowed')
       }
 
-      const nodes = this.db
-        .prepare('SELECT id FROM work_nodes WHERE canvas_id = ? AND id IN (?, ?)')
-        .all(canvasId, input.sourceNodeId, input.targetNodeId) as { id: string }[]
+      const nodes = this.stmtCheckEdgeNodes.all(canvasId, input.sourceNodeId, input.targetNodeId) as { id: string }[]
       const found = new Set(nodes.map((n) => n.id))
       if (!found.has(input.sourceNodeId)) {
         throw new Error(`Source node ${input.sourceNodeId} does not belong to canvas ${canvasId}`)
@@ -794,34 +832,25 @@ export class WorkDb {
       }
 
       const label = truncateUtf16Safe((input.label ?? '').trim(), WORK_MAX_EDGE_LABEL_CHARS)
-      const existing = this.db
-        .prepare(
-          `SELECT * FROM work_edges
-           WHERE canvas_id = ? AND source_node_id = ? AND target_node_id = ?
-           ORDER BY created_at ASC, id ASC
-           LIMIT 1`
-        )
-        .get(canvasId, input.sourceNodeId, input.targetNodeId) as EdgeRow | undefined
+      const existing = this.stmtFindEdgeByEndpoints.get(canvasId, input.sourceNodeId, input.targetNodeId) as EdgeRow | undefined
       if (existing) {
         if (label && label !== existing.label) {
           const ts = this.now()
-          const updated = this.db
-            .prepare('UPDATE work_edges SET label = ? WHERE id = ? AND canvas_id = ? RETURNING *')
-            .get(label, existing.id, canvasId) as unknown as EdgeRow
+          const updated = this.stmtUpdateEdgeLabel.get(label, existing.id, canvasId) as unknown as EdgeRow
           this.touchCanvas(canvasId, ts)
           return toEdge(updated)
         }
         return toEdge(existing)
       }
 
-      const countRow = this.db.prepare('SELECT COUNT(*) AS count FROM work_edges WHERE canvas_id = ?').get(canvasId) as { count: number }
+      const countRow = this.stmtCountEdges.get(canvasId) as { count: number }
       if (countRow.count >= WORK_MAX_EDGES_PER_CANVAS) {
         throw new Error(`Canvas ${canvasId} has reached the maximum of ${WORK_MAX_EDGES_PER_CANVAS} edges`)
       }
 
       const edgeId = input.id?.trim() || randomUUID()
       if (input.id) {
-        const owner = this.db.prepare('SELECT canvas_id FROM work_edges WHERE id = ?').get(edgeId) as { canvas_id: string } | undefined
+        const owner = this.stmtEdgeOwner.get(edgeId) as { canvas_id: string } | undefined
         if (owner) {
           if (owner.canvas_id !== canvasId) {
             throw new Error(`Edge id belongs to another canvas (${owner.canvas_id})`)
@@ -830,37 +859,24 @@ export class WorkDb {
         }
       }
       const ts = this.now()
-      this.db
-        .prepare(
-          `INSERT INTO work_edges (id, canvas_id, source_node_id, target_node_id, label, created_at)
-           VALUES (?, ?, ?, ?, ?, ?)`
-        )
-        .run(edgeId, canvasId, input.sourceNodeId, input.targetNodeId, label, ts)
+      const row = this.stmtInsertEdge.get(edgeId, canvasId, input.sourceNodeId, input.targetNodeId, label, ts) as unknown as EdgeRow
       this.touchCanvas(canvasId, ts)
-
-      const row = this.db.prepare('SELECT * FROM work_edges WHERE id = ? AND canvas_id = ?').get(edgeId, canvasId) as unknown as EdgeRow
       return toEdge(row)
     })
   }
 
   getEdge(canvasId: ID, edgeId: ID): WorkEdge | undefined {
-    const row = this.db
-      .prepare('SELECT * FROM work_edges WHERE id = ? AND canvas_id = ?')
-      .get(edgeId, canvasId) as EdgeRow | undefined
+    const row = this.stmtGetEdge.get(edgeId, canvasId) as EdgeRow | undefined
     return row ? toEdge(row) : undefined
   }
 
   updateEdgeLabel(canvasId: ID, edgeId: ID, rawLabel: string): WorkEdge | undefined {
     return this.transaction(() => {
-      const existing = this.db
-        .prepare('SELECT * FROM work_edges WHERE id = ? AND canvas_id = ?')
-        .get(edgeId, canvasId) as EdgeRow | undefined
+      const existing = this.stmtGetEdge.get(edgeId, canvasId) as EdgeRow | undefined
       if (!existing) return undefined
       const label = truncateUtf16Safe((rawLabel ?? '').trim(), WORK_MAX_EDGE_LABEL_CHARS)
       if (existing.label === label) return toEdge(existing)
-      const row = this.db
-        .prepare('UPDATE work_edges SET label = ? WHERE id = ? AND canvas_id = ? RETURNING *')
-        .get(label, edgeId, canvasId) as unknown as EdgeRow | undefined
+      const row = this.stmtUpdateEdgeLabel.get(label, edgeId, canvasId) as unknown as EdgeRow | undefined
       if (!row) return undefined
       this.touchCanvas(canvasId, this.now())
       return toEdge(row)
@@ -869,7 +885,7 @@ export class WorkDb {
 
   deleteEdge(canvasId: ID, edgeId: ID): boolean {
     return this.transaction(() => {
-      const result = this.db.prepare('DELETE FROM work_edges WHERE id = ? AND canvas_id = ?').run(edgeId, canvasId)
+      const result = this.stmtDeleteEdge.run(edgeId, canvasId)
       if (result.changes === 0) return false
       this.touchCanvas(canvasId, this.now())
       return true
@@ -883,16 +899,33 @@ export class WorkDb {
 
       const positions = autoLayoutNodes(snapshot.nodes, snapshot.edges)
       const ts = this.now()
-      const updateNode = this.db.prepare(
-        `UPDATE work_nodes
-         SET pos_x = ?, pos_y = ?, width = ?, height = ?, updated_at = ?, revision = revision + 1
-         WHERE id = ? AND canvas_id = ?`
-      )
+      const byId = new Map(snapshot.nodes.map((n) => [n.id, n]))
       for (const [nodeId, pos] of positions) {
-        updateNode.run(pos.x, pos.y, pos.width ?? null, pos.height ?? null, ts, nodeId, canvasId)
+        const row = this.stmtMoveNode.get(
+          pos.x,
+          pos.y,
+          pos.width ?? null,
+          pos.height ?? null,
+          ts,
+          nodeId,
+          canvasId
+        ) as unknown as NodeRow | undefined
+        const node = byId.get(nodeId)
+        if (row && node) {
+          node.position = {
+            x: row.pos_x,
+            y: row.pos_y,
+            ...(row.width !== null ? { width: row.width } : {}),
+            ...(row.height !== null ? { height: row.height } : {})
+          }
+          node.updatedAt = row.updated_at
+          node.revision = row.revision
+        }
       }
       this.touchCanvas(canvasId, ts)
-      return this.getCanvas(canvasId)
+      snapshot.canvas.updatedAt = ts
+      snapshot.canvas.revision += 1
+      return snapshot
     })
   }
 

@@ -26,12 +26,20 @@ directories:
 files:
   - out/**
   - package.json
-  - "!**/node_modules/**/*.{map,d.ts,d.mts,d.cts,tsbuildinfo}"
+  - "!**/node_modules/@types/**"
+  - "!**/node_modules/**/*.{md,markdown,ts,tsx,mts,cts,proto,map,tsbuildinfo}"
+  - "!**/node_modules/koffi/{lib,vendor,doc,cnoke.cjs}"
+  - "!**/node_modules/koffi/src/**/*.{c,cc,h,hh,S,txt,py,cmake}"
+  - "!**/node_modules/electron-chrome-extensions/dist/esm/**"
+  - "!**/node_modules/electron-chrome-extensions/dist/cjs/browser-action.js"
+  - "!**/node_modules/electron-chrome-web-store/dist/esm/**"
+  - "!**/node_modules/@ghostery/adblocker-extended-selectors/dist/{esm,adblocker.umd.min.js}"
+  - "!**/node_modules/pbf/dist/pbf-dev.js"
 asar: true
 asarUnpack:
-  - "**/node_modules/koffi/**"
+  - "**/node_modules/@koromix/koffi-*/**/*.node"
 npmRebuild: false # koffi ships prebuilt N-API binaries; nothing native to rebuild (no build tools needed)
-compression: normal
+compression: maximum
 
 # Turns on cookie encryption (Electron's EnableCookieEncryption fuse) on Windows and Linux, not
 # macOS: docs/electron-notes.md section 8. Existing plain-text cookies stay readable and are
@@ -63,8 +71,8 @@ nsis:
   oneClick: true # no wizard: double-click, it installs and launches
   perMachine: false # per-user: %LOCALAPPDATA%\Programs\YARC Work, no UAC prompt
   allowElevation: false # never ask for admin
-  buildUniversalInstaller: true # single universal installer embedding x64 + arm64 payloads
-  artifactName: YARC-Work-Setup-${version}.${ext}
+  buildUniversalInstaller: false # per-arch installers halve download size (x64 and arm64 built separately)
+  artifactName: YARC-Work-Setup-${version}-${arch}.${ext}
   shortcutName: YARC Work
   createDesktopShortcut: true
   createStartMenuShortcut: true
