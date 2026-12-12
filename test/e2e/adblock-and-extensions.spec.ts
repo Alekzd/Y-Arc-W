@@ -352,7 +352,12 @@ const insideWindow = ({ popup, window }: { popup: Bounds; window: Bounds }) => p
 /** Hides the sidebar on `side` and slides it out, as the pointer at the window's edge does. */
 async function revealHiddenSidebar(side: 'left' | 'right'): Promise<Page> {
   // The revealed sidebar slides away once the real pointer, which a test can't move, is elsewhere: keep it out.
-  await app.evaluate(() => ((globalThis as any).arcBrowser.watchSidebarReveal = () => {}))
+  await app.evaluate(() => {
+    const browser = (globalThis as any).arcBrowser
+    browser.syncPointerWatch = () => {}
+    browser.cur.pointerWatching = false
+    browser.cur.main.watchPointer(undefined)
+  })
   await dispatch({ type: 'settings', patch: { sidebarVisible: false, sidebarRight: side === 'right' } })
   await dispatch({ type: 'sidebarReveal', show: true })
   return overlay()

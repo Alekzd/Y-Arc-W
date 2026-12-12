@@ -825,6 +825,19 @@ const RELAYOUT_KEYS = ['sidebarRight', 'sidebarWidth', 'devtoolsWidth', 'topTool
 function changeSettings(browser: Browser, patch: Extract<Action, { type: 'settings' }>['patch']): void {
   if (!patch || typeof patch !== 'object') return
   Object.assign(browser.state.settings, validSettingsPatch(browser.state.settings, patch, isMac))
+  if (patch.sidebarVisible !== undefined) {
+    const policy = normalizeCompactModePolicy(browser.state.settings.compactModePolicy)
+    const nextCompact = !browser.state.settings.sidebarVisible && (policy !== 'top' || !!browser.state.settings.topToolbar)
+    browser.cur.compactActive = nextCompact
+    applyCompactPolicy(browser.state.settings, nextCompact)
+    setViewCompact(browser.cur.view, nextCompact)
+    browser.cur.view.sidebarVisible = browser.state.settings.sidebarVisible
+    if (browser.state.settings.sidebarVisible) {
+      browser.cur.sidebarReveal = false
+      if (browser.window.overlayMode.kind === 'sidebar') browser.setOverlay({ kind: 'none' }, false)
+    }
+    browser.syncPointerWatch()
+  }
   if (patch.compactModePolicy !== undefined || patch.topToolbar !== undefined) {
     browser.syncCompactModeAcrossWindows()
   }
