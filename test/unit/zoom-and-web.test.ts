@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { MouseNavDedupe } from '../../src/main/core/nav-dedupe.ts'
 import { ZOOM_STEPS, normalizeZoomFactor, stepZoomFactor, zoomFactorToPercent, zoomOrigin } from '../../src/shared/zoom.ts'
 
 test('ZOOM_STEPS is strictly ascending from 25% to 500% and includes 100%', () => {
@@ -59,4 +60,32 @@ test('zoomOrigin extracts http/https origins and ignores non-web schemes', () =>
   assert.equal(zoomOrigin('view-source:https://example.com'), undefined)
   assert.equal(zoomOrigin(''), undefined)
   assert.equal(zoomOrigin(undefined), undefined)
+})
+
+test('MouseNavDedupe blocks delayed cross-source duplicate even after >500ms SPA stall while allowing intentional rapid clicks', () => {
+  const dedupe = new MouseNavDedupe()
+  const p0 = 'https://shop.example/search?keyword=a'
+  const p1 = 'https://shop.example/search?keyword=b'
+  const p2 = 'https://shop.example/item/123'
+
+  // 1. app-command fires first on product page, moves to p1, then mouse-nav arrives 700ms later with stale fromUrl=p2
+  assert.equal(dedupe.accept({ source: 'app-command', dir: 'back', currentUrl: p2, now: 1000 }), true)
+  assert.equal(dedupe.accept({ source: 'mouse-nav', dir: 'back', fromUrl: p2, currentUrl: p1, now: 1700 }), false)
+
+  // 2. mouse-nav arrives first on p1, then app-command arrives 150ms later -> blocked
+  const d2 = new MouseNavDedupe()
+  assert.equal(d2.accept({ source: 'mouse-nav', dir: 'back', fromUrl: p1, currentUrl: p1, now: 2000 }), true)
+  assert.equal(d2.accept({ source: 'app-command', dir: 'back', currentUrl: p0, now: 2150 }), false)
+
+  // 3. iframe click (no fromUrl) after app-command within 500ms -> blocked
+  const d3 = new MouseNavDedupe()
+  assert.equal(d3.accept({ source: 'app-command', dir: 'back', currentUrl: p2, now: 3000 }), true)
+  assert.equal(d3.accept({ source: 'mouse-nav', dir: 'back', currentUrl: p1, now: 3250 }), false)
+
+  // 4. Intentional double click of same source after 200ms -> allowed; hardware bounce <80ms -> blocked
+  const d4 = new MouseNavDedupe()
+  assert.equal(d4.accept({ source: 'app-command', dir: 'back', currentUrl: p2, now: 4000 }), true)
+  assert.equal(d4.accept({ source: 'app-command', dir: 'back', currentUrl: p1, now: 4040 }), false)
+  assert.equal(d4.accept({ source: 'app-command', dir: 'back', currentUrl: p1, now: 4200 }), true)
+  assert.equal(d4.accept({ source: 'app-command', dir: 'forward', currentUrl: p0, now: 4230 }), true)
 })

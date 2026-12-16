@@ -23,6 +23,7 @@ import { exitPageFullscreen } from '../core/page-scripts'
 import type { PermissionQueue } from '../core/permission-queue'
 import type { ProfileRuntime } from '../core/profiles'
 import { PromptView } from '../core/prompt-view'
+import { MouseNavDedupe } from '../core/nav-dedupe'
 import { isPinchZoomActive } from '../core/swipe-nav'
 import { LiveTab, type OpenDisposition, type TabHost } from '../core/tab'
 import { uiWindow } from '../core/ui-view'
@@ -41,7 +42,7 @@ export class LittleWindow implements TabHost {
   /** Reopened with another profile, or an incognito window's. */
   private discarded = false
   private lastActive = Date.now()
-  private lastNavAt = 0
+  private readonly navDedupe = new MouseNavDedupe()
   private pendingZoomTimer: ReturnType<typeof setTimeout> | undefined
   private lastWheelAckAt = 0
   private lastFallbackWheelZoom: { dir: 'in' | 'out'; at: number } | undefined
@@ -97,10 +98,10 @@ export class LittleWindow implements TabHost {
     })
     this.win.on('app-command', (_e, command) => {
       if (command === 'browser-backward' || command === 'browser-forward') {
-        const now = Date.now()
-        if (now - this.lastNavAt < 120) return
-        this.lastNavAt = now
-        this.op(command === 'browser-backward' ? 'back' : 'forward')
+        const dir = command === 'browser-backward' ? 'back' : 'forward'
+        const currentUrl = this.tab && !this.tab.destroyed ? this.tab.wc.getURL() : undefined
+        if (!this.navDedupe.accept({ source: 'app-command', dir, currentUrl })) return
+        this.op(dir)
       }
       if (command === 'browser-refresh') this.op('reload')
       if (command === 'browser-stop') this.tab?.wc.stop()
@@ -362,11 +363,9 @@ export class LittleWindow implements TabHost {
     return true
   }
 
-  navigateIfWc(wc: WebContents, dir: 'back' | 'forward'): boolean {
+  navigateIfWc(wc: WebContents, dir: 'back' | 'forward', fromUrl?: string): boolean {
     if (!this.tab || this.tab.destroyed || this.tab.wc !== wc) return false
-    const now = Date.now()
-    if (now - this.lastNavAt < 120) return true
-    this.lastNavAt = now
+    if (!this.navDedupe.accept({ source: 'mouse-nav', dir, fromUrl, currentUrl: wc.getURL() })) return true
     this.op(dir)
     return true
   }

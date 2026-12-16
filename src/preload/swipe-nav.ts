@@ -101,9 +101,10 @@ function onCtrlWheel(e: WheelEvent): void {
 function onMouseSideButton(e: MouseEvent): void {
   if (!e.isTrusted || e.defaultPrevented || (e.button !== 3 && e.button !== 4)) return
   const direction: 'back' | 'forward' = e.button === 3 ? 'back' : 'forward'
+  const fromUrl = location.href
   window.setTimeout(() => {
-    if (e.defaultPrevented) return
-    ipcRenderer.send(PAGE_IPC.mouseNav, direction)
+    if (e.defaultPrevented || location.href !== fromUrl) return
+    ipcRenderer.send(PAGE_IPC.mouseNav, { dir: direction, fromUrl: window === window.top ? fromUrl : undefined })
   }, 0)
 }
 

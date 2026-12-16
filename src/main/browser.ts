@@ -74,6 +74,7 @@ import { AgentBarView } from './core/agent-bar-view'
 import { PromptView } from './core/prompt-view'
 import { SharePicker } from './core/share-picker'
 import { abortSwipe, isPinchZoomActive, setSwipeStage } from './core/swipe-nav'
+import { MouseNavDedupe } from './core/nav-dedupe'
 import { onMouseNav, onPageKey, onWheelZoom } from './core/page-ipc'
 import { hasBendZoom, setFallbackZoom } from './core/page-bends'
 import { incognitoState, newId, Store } from './core/store'
@@ -141,6 +142,7 @@ class WindowSession {
   fullscreen = false
   pointerWatching = false
   pointerHandler: ((pointer: Point) => void) | undefined
+  readonly navDedupe = new MouseNavDedupe()
   layout: AppState['layout'] = { content: { x: 0, y: 0, width: 0, height: 0 }, views: [] }
 
   constructor(
@@ -187,7 +189,6 @@ export class Browser implements TabHost {
   private readonly lastWheelAckAt = new WeakMap<WebContents, number>()
   private readonly lastFallbackWheelZoom = new WeakMap<WebContents, { dir: 'in' | 'out'; at: number }>()
   private readonly pendingPageKeys = new WeakMap<WebContents, { key: KeyInput; timer: ReturnType<typeof setTimeout>; run: () => void }>()
-  private readonly lastNavAt = new WeakMap<WebContents, number>()
   private readonly beforeUnloadWaiters = new WeakMap<LiveTab, Array<(closed: boolean) => void>>()
   private readonly workCanvasCache = new Map<string, ReturnType<WorkService['listCanvases']>>()
   readonly toasts = new Toasts()
@@ -514,13 +515,13 @@ export class Browser implements TabHost {
           }
         }
       })
-      onMouseNav((wc, dir) => {
+      onMouseNav((wc, dir, fromUrl) => {
         for (const browser of Browser.all) {
           const tab = browser.findTabByWc(wc)
           if (tab) {
-            if (!browser.markNavHandled(wc)) return
             const win = browser.winOf(tab)
             if (!win?.open) return
+            if (!win.navDedupe.accept({ source: 'mouse-nav', dir, fromUrl, currentUrl: wc.isDestroyed() ? undefined : wc.getURL() })) return
             browser.inWin(win, () => {
               const kind = browser.window.overlayMode.kind
               if (!browser.pageInFront() && kind !== 'peek' && kind !== 'sidebar') return
@@ -529,7 +530,7 @@ export class Browser implements TabHost {
             return
           }
           for (const little of browser.openLittles()) {
-            if (little.navigateIfWc(wc, dir)) return
+            if (little.navigateIfWc(wc, dir, fromUrl)) return
           }
         }
       })
@@ -709,7 +710,8 @@ export class Browser implements TabHost {
         const step = command === 'browser-backward' ? 'back' : 'forward'
         this.inWin(window, () => {
           const target = this.activeTab()
-          if (target && !this.markNavHandled(target.wc)) return
+          const currentUrl = target && !target.destroyed ? target.wc.getURL() : undefined
+          if (!window.navDedupe.accept({ source: 'app-command', dir: step, currentUrl })) return
           stepHistory(step)
         })
       } else if (command === 'browser-refresh') {
@@ -1342,14 +1344,6 @@ export class Browser implements TabHost {
     const target = previousTab ?? this.activeTab()
     if (target && !target.destroyed) target.wc.stopFindInPage('clearSelection')
     this.setOverlay({ kind: 'none' }, false)
-  }
-
-  markNavHandled(wc: WebContents | undefined): boolean {
-    if (!wc || wc.isDestroyed()) return false
-    const now = Date.now()
-    if (now - (this.lastNavAt.get(wc) ?? 0) < 120) return false
-    this.lastNavAt.set(wc, now)
-    return true
   }
 
   private settleBeforeUnload(tab: LiveTab, closed: boolean): void {

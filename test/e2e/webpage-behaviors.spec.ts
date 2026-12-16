@@ -417,3 +417,41 @@ test('Stalled renderer (>200ms wheel or keydown handler) never double-zooms or d
     expect((await state()).live[id]?.muted).toBe(true)
   }
 })
+
+test('Single mouse back click on a stalled SPA (app-command + mouseup button 3) steps back once, never twice', async () => {
+  const id = await openTab('/spa-first')
+  await inActiveTab(`
+    document.body.insertAdjacentHTML('beforeend', '<button id="go2">Go 2</button><button id="go3">Go 3</button>');
+    document.getElementById('go2').addEventListener('click', () => history.pushState({ step: 2 }, '', '/spa-second'));
+    document.getElementById('go3').addEventListener('click', () => history.pushState({ step: 3 }, '', '/spa-product'));
+    window.addEventListener('popstate', () => {
+      const end = performance.now() + 250;
+      while (performance.now() < end) {}
+    });
+  `)
+  const clickEl = async (selector: string) => {
+    const pt = await inActiveTab<{ x: number; y: number }>(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) } })()`)
+    await app.evaluate((_electron, at) => {
+      const wc = (globalThis as any).arcBrowser.activeTab().wc
+      for (const type of ['mouseDown', 'mouseUp']) wc.sendInputEvent({ type, ...at, button: 'left', clickCount: 1 })
+    }, pt)
+  }
+  await clickEl('#go2')
+  await expect.poll(async () => (await state()).live[id]?.url).toBe(`${base}/spa-second`)
+  await clickEl('#go3')
+  await expect.poll(async () => (await state()).live[id]?.url).toBe(`${base}/spa-product`)
+
+  // Simulate one Windows XButton1 click producing both app-command and a delayed mouse-nav IPC (after the 250ms SPA stall)
+  await app.evaluate(({ ipcMain }, staleUrl) => {
+    const browser = (globalThis as any).arcBrowser
+    const wc = browser.activeTab().wc
+    browser.window.win.emit('app-command', {}, 'browser-backward')
+    setTimeout(() => {
+      if (!wc.isDestroyed()) ipcMain.emit('yarc:mouse-nav', { sender: wc, senderFrame: wc.mainFrame }, { dir: 'back', fromUrl: staleUrl })
+    }, 300)
+  }, `${base}/spa-product`)
+
+  await expect.poll(async () => (await state()).live[id]?.url).toBe(`${base}/spa-second`)
+  await inActiveTab('new Promise((r) => setTimeout(r, 400))')
+  expect((await state()).live[id]?.url).toBe(`${base}/spa-second`)
+})

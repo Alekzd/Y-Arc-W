@@ -36,11 +36,18 @@ export function onWheelZoom(handler: (wc: WebContents, dir: 'in' | 'out', preven
   })
 }
 
-export function onMouseNav(handler: (wc: WebContents, dir: 'back' | 'forward') => void): void {
-  onPage(PAGE_IPC.mouseNav, (event, dir: unknown) => {
+export function onMouseNav(handler: (wc: WebContents, dir: 'back' | 'forward', fromUrl?: string) => void): void {
+  onPage(PAGE_IPC.mouseNav, (event, payload: unknown) => {
     if (!isValidPageSender(event)) return
+    if (payload === 'back' || payload === 'forward') {
+      handler(event.sender, payload)
+      return
+    }
+    if (!payload || typeof payload !== 'object') return
+    const { dir, fromUrl } = payload as Record<string, unknown>
     if (dir !== 'back' && dir !== 'forward') return
-    handler(event.sender, dir)
+    const cleanUrl = typeof fromUrl === 'string' && fromUrl.length > 0 && fromUrl.length <= 8192 ? fromUrl : undefined
+    handler(event.sender, dir, cleanUrl)
   })
 }
 
