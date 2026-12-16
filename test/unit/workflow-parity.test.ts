@@ -104,10 +104,14 @@ describe('link-routes Peek resolution', () => {
 })
 
 describe('custom site search validation and matching', () => {
-  test('accepts valid http(s) templates with %s and rejects dangerous or malformed URLs', () => {
+  test('accepts valid http(s) templates with %s or direct website URLs and rejects dangerous or malformed URLs', () => {
     assert.deepEqual(validateCustomSiteSearch({ keyword: ' GH ', name: ' GitHub ', urlTemplate: 'https://github.com/search?q=%s' }), {
       ok: true,
       value: { keyword: 'gh', name: 'GitHub', urlTemplate: 'https://github.com/search?q=%s' }
+    })
+    assert.deepEqual(validateCustomSiteSearch({ keyword: ' IG ', name: ' Instagram ', urlTemplate: 'https://www.instagram.com/' }), {
+      ok: true,
+      value: { keyword: 'ig', name: 'Instagram', urlTemplate: 'https://www.instagram.com/' }
     })
 
     for (const bad of [
@@ -115,14 +119,17 @@ describe('custom site search validation and matching', () => {
       'JAVASCRIPT:alert(1)//%s',
       'data:text/html,%s',
       'file:///etc/passwd?%s',
-      'https://github.com/search',
       'https://github.com/search?q=%s\n',
       'https://?q=%s',
+      'https://',
+      'not-a-url',
       'ftp://example.com/%s',
+      'ftp://example.com/',
       'https://%s.evil.com/',
       'https://%s@evil.com/s',
       'https://user:%s@evil.com/s',
       'https://user:pass@example.com/search?q=%s',
+      'https://user:pass@example.com/',
       'https://evil.com:%s/search'
     ]) {
       const res = validateCustomSiteSearch({ keyword: 'bad', name: 'Bad', urlTemplate: bad })
@@ -144,16 +151,28 @@ describe('custom site search validation and matching', () => {
     )
   })
 
-  test('merges custom site searches with built-in sites and matches keywords', () => {
-    const custom = [{ keyword: 'mdn', name: 'MDN Web Docs', urlTemplate: 'https://developer.mozilla.org/en-US/search?q=%s' }]
+  test('merges custom site searches with built-in sites and matches both %s search and direct URL shortcuts', () => {
+    const custom = [
+      { keyword: 'mdn', name: 'MDN Web Docs', urlTemplate: 'https://developer.mozilla.org/en-US/search?q=%s' },
+      { keyword: 'ig', name: 'Instagram', urlTemplate: 'https://www.instagram.com/' }
+    ]
     const matched = matchSiteSearch('mdn', custom)
     assert.equal(matched?.name, 'MDN Web Docs')
     assert.equal(siteSearchUrl(matched!, 'grid layout'), 'https://developer.mozilla.org/en-US/search?q=grid%20layout')
     assert.equal(siteSearchOrigin(matched!), 'https://developer.mozilla.org')
+    assert.equal(matchSiteSearch('ig', custom), undefined)
+    assert.equal(matchSiteSearch('go', [{ keyword: 'go', name: 'Go Page', urlTemplate: 'https://example.com/' }]), undefined)
     assert.equal(matchSiteSearch('youtube', custom)?.name, 'YouTube')
 
-    const direct = matchCustomSiteQuery('mdn array map', custom)
-    assert.equal(direct?.url, 'https://developer.mozilla.org/en-US/search?q=array%20map')
+    const siteSearch = matchCustomSiteQuery('mdn array map', custom)
+    assert.equal(siteSearch?.url, 'https://developer.mozilla.org/en-US/search?q=array%20map')
+    assert.equal(siteSearch?.direct, undefined)
+    assert.equal(matchCustomSiteQuery('mdn', custom), undefined)
+
+    const direct = matchCustomSiteQuery('ig', custom)
+    assert.equal(direct?.url, 'https://www.instagram.com/')
+    assert.equal(direct?.direct, true)
+    assert.equal(matchCustomSiteQuery('ig reels', custom), undefined)
   })
 })
 

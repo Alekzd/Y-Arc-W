@@ -151,6 +151,21 @@ test('a finished download can be dragged out of the Downloads panel as its file'
     .toEqual({ file, icon: true })
 })
 
+test('a target=_blank download link finishes downloading without leaving a blank tab open', async () => {
+  const folder = await downloadsGoToNewFolder()
+  const openerHtml = `<!doctype html><title>Opener</title><a id="dl" href="${base}/report.txt" target="_blank">Download</a>`
+  const openerId = await openTab(`data:text/html,${encodeURIComponent(openerHtml)}`)
+  const page = await pageWithUrl('data:text/html')
+
+  await page.locator('#dl').click()
+
+  await expect.poll(async () => (await state()).downloads[0]?.state).toBe('completed')
+  expect((await state()).downloads[0]?.path).toBe(join(folder, 'report.txt'))
+  await expect.poll(async () => (await space()).today.map((t) => t.id)).toEqual([openerId])
+  await expect.poll(activeTabId).toBe(openerId)
+  expect((await state()).archive).toHaveLength(0)
+})
+
 test('a page is not offered the sign-in prompt YARC cannot show, so sign-in buttons open their popup instead', async () => {
   await openTab('/sign-in')
   expect(await inActiveTab('typeof IdentityCredential')).toBe('undefined')

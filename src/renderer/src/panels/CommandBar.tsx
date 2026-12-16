@@ -8,8 +8,9 @@ import { Favicon, Icon, type IconName } from '../icons'
 import './command-bar.css'
 
 const MAX_RESULTS = 5
+const MAX_COMMAND_RESULTS = 20
 
-const PLACEHOLDER = { tab: 'Search or Enter URL…', split: 'Open in split view…', current: 'Edit URL or search…' }
+const PLACEHOLDER = { tab: 'Search, Enter URL, or @command…', split: 'Open in split view…', current: 'Edit URL, search, or @command…' }
 
 const completionText = (url: string) => url.replace(/^https?:\/\/(www\.)?/i, '').replace(/\/$/, '')
 
@@ -60,11 +61,14 @@ export function CommandBar({ state, mode, close }: { state: AppState; mode: Extr
     }
   }, [query, site])
 
+  const commandMode = !site && query.trimStart().startsWith('@')
+
   const results = useMemo(() => {
     if (site) {
       const words = query.trim()
       return words ? [{ kind: 'suggestion', id: 'site', title: words, subtitle: `Search ${site.site.name}`, url: siteSearchUrl(site.site, words) } satisfies SearchResult] : []
     }
+    if (commandMode) return local.slice(0, MAX_COMMAND_RESULTS)
     const seen = new Set(local.map((result) => result.title.toLowerCase()))
     const extra: SearchResult[] =
       suggestions.query === query
@@ -74,16 +78,18 @@ export function CommandBar({ state, mode, close }: { state: AppState; mode: Extr
         : []
     const suggested = local.filter((result) => result.section).length
     return [...local, ...extra].slice(0, MAX_RESULTS + suggested)
-  }, [local, suggestions, site, query])
+  }, [local, suggestions, site, query, commandMode])
 
-  const tabSite = site ? undefined : matchSiteSearch(query, state.settings.customSiteSearches)
+  const tabSite = site || commandMode ? undefined : matchSiteSearch(query, state.settings.customSiteSearches)
 
   useEffect(() => {
     const top = results[0]
-    if (composing.current || site || !typing.current || !query || !top?.url || !/^https?:/i.test(top.url)) return setSuffix('')
+    if (composing.current || site || commandMode || !typing.current || !query || !top?.url || top.id.startsWith('site-shortcut:') || !/^https?:/i.test(top.url)) {
+      return setSuffix('')
+    }
     const shown = completionText(top.url)
     setSuffix(shown.toLowerCase().startsWith(query.toLowerCase()) ? shown.slice(query.length) : '')
-  }, [results, query, site])
+  }, [results, query, site, commandMode])
 
   useLayoutEffect(() => {
     if (suffix && !composing.current) input.current?.setSelectionRange(query.length, query.length + suffix.length)
@@ -108,6 +114,7 @@ export function CommandBar({ state, mode, close }: { state: AppState; mode: Extr
     const where = opts.newTab ? 'tab' : opts.split ? 'split' : target
     const splitAt = where === 'split' && target === 'split' ? mode.splitAt : undefined
     if (!result) {
+      if (commandMode) return
       const url = site ? siteSearchOrigin(site.site) : query.trim() ? query : ''
       if (url) dispatch({ type: 'open', url, where, splitAt })
       return
@@ -147,7 +154,7 @@ export function CommandBar({ state, mode, close }: { state: AppState; mode: Extr
       onMouseDown={(event) => event.stopPropagation()}
     >
       <div className="field">
-        <Icon name="search" size={18} />
+        <Icon name={commandMode ? 'command' : 'search'} size={18} />
         {site ? (
           <span className="site-chip">
             <Favicon url={siteSearchOrigin(site.site)} favicon={site.site.favicon} />

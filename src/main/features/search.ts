@@ -6,7 +6,7 @@ import { matchCustomSiteQuery } from '../../shared/site-search'
 import { SEARCH_ENGINES, toUrl } from '../../shared/url'
 import type { Browser } from '../browser'
 import { searchSuggestions } from '../net/outbound'
-import { arrange, historyCandidates, type Candidate } from './search-rank'
+import { arrange, historyCandidates, rank, type Candidate } from './search-rank'
 
 export function search(browser: Browser, raw: string): SearchResult[] {
   const query = raw.trim()
@@ -37,36 +37,50 @@ export function search(browser: Browser, raw: string): SearchResult[] {
     return [...getStarted(browser), ...[...tabs].sort((a, b) => weight(b) - weight(a)).slice(0, 8).map((t) => t.result)]
   }
 
+  if (query.startsWith('@')) {
+    const cmdQuery = query.slice(1).trim()
+    const commands: Candidate[] = []
+    for (const b of BINDINGS) {
+      if (!b.palette) continue
+      if (b.title) commands.push({ source: 'command', alias: b.alias, result: { kind: 'command', id: `cmd:${b.id}`, title: b.title, target: b.id } })
+    }
+    for (const space of state.spaces) {
+      const title = `Switch to ${space.emoji ?? ''} ${space.name}`.replace(/\s+/g, ' ')
+      commands.push({ source: 'command', result: { kind: 'command', id: `space:${space.id}`, title, target: `space:${space.id}` } })
+    }
+    if (!cmdQuery) return commands.map((c) => c.result)
+    return rank(commands, cmdQuery).map((c) => c.result)
+  }
+
   const url = toUrl(query)
   const customHit = !url ? matchCustomSiteQuery(query, state.settings.customSiteSearches) : undefined
   const typed: SearchResult = url
     ? { kind: 'url', id: `url:${url}`, title: url, subtitle: 'Open URL', url }
-    : customHit
+    : customHit?.direct
       ? {
-          kind: 'suggestion',
-          id: `site-search:${customHit.site.keyword}`,
-          title: customHit.query,
-          subtitle: `Search ${customHit.site.name}`,
+          kind: 'url',
+          id: `site-shortcut:${customHit.site.keyword}`,
+          title: customHit.site.name,
+          subtitle: `Open shortcut · ${customHit.url}`,
           url: customHit.url,
           favicon: customHit.site.favicon
         }
-      : {
-          kind: 'suggestion',
-          id: `search:${query}`,
-          title: query,
-          subtitle: `Search ${SEARCH_ENGINES[state.settings.searchEngine].name}`,
-          url: query
-        }
-
-  const commands: Candidate[] = []
-  for (const b of BINDINGS) {
-    if (!b.palette) continue
-    if (b.title) commands.push({ source: 'command', alias: b.alias, result: { kind: 'command', id: `cmd:${b.id}`, title: b.title, target: b.id } })
-  }
-  for (const space of state.spaces) {
-    const title = `Switch to ${space.emoji ?? ''} ${space.name}`.replace(/\s+/g, ' ')
-    commands.push({ source: 'command', result: { kind: 'command', id: `space:${space.id}`, title, target: `space:${space.id}` } })
-  }
+      : customHit
+        ? {
+            kind: 'suggestion',
+            id: `site-search:${customHit.site.keyword}`,
+            title: customHit.query,
+            subtitle: `Search ${customHit.site.name}`,
+            url: customHit.url,
+            favicon: customHit.site.favicon
+          }
+        : {
+            kind: 'suggestion',
+            id: `search:${query}`,
+            title: query,
+            subtitle: `Search ${SEARCH_ENGINES[state.settings.searchEngine].name}`,
+            url: query
+          }
 
   const canvases: Candidate[] = spaceCanvases(active).map((canvas) => ({
     source: 'canvas',
@@ -90,12 +104,12 @@ export function search(browser: Browser, raw: string): SearchResult[] {
 
   const openUrls = new Set([typed.url, ...tabs.map((t) => t.result.url)])
   const elsewhere = [...history, ...archive].filter((c) => !c.result.url || !openUrls.has(c.result.url))
-  return arrange(query, typed, [...commands, ...tabs, ...canvases, ...workCanvases, ...elsewhere])
+  return arrange(query, typed, [...tabs, ...canvases, ...workCanvases, ...elsewhere])
 }
 
 export async function suggest(browser: Browser, query: string): Promise<string[]> {
   const q = query.trim()
-  if (!q || toUrl(q) || matchCustomSiteQuery(q, browser.store.state.settings.customSiteSearches)) return []
+  if (!q || q.startsWith('@') || toUrl(q) || matchCustomSiteQuery(q, browser.store.state.settings.customSiteSearches)) return []
   // Incognito asks through its own in-memory session, never the default one.
   return searchSuggestions(browser.store.state.settings.searchEngine, q, browser.incognito ? browser.profiles.get(browser.space.profileId).session : undefined)
 }

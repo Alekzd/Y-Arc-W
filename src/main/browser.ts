@@ -258,6 +258,7 @@ export class Browser implements TabHost {
     changed: () => this.emitSoon(),
     progressed: () => this.emitSlowly(),
     finished: (path, unasked) => this.reviewDownloadedBend(path, unasked),
+    onDownloadStarted: (wc) => this.discardBlankDownloadTab(wc),
     windowFor: (wc) => BrowserWindow.fromWebContents(wc) ?? this.cur?.main.win
   })
   extensionList: Record<ID, ExtensionInfo[]> = {}
@@ -2618,6 +2619,7 @@ export class Browser implements TabHost {
     } else {
       tab = new LiveTab(this, item.id, opener.profileId, opener.session, url)
     }
+    tab.adoptedFrom = opener.itemId
     this.live.set(item.id, tab)
     this.tabByWc.set(tab.wc, tab)
     this.extensions.addTab(tab, this.window.win)
@@ -2625,10 +2627,25 @@ export class Browser implements TabHost {
     if (disposition === 'background-tab') this.changed()
     else {
       setImmediate(() => {
-        if (targetWindow.open && !tab.destroyed) this.inWin(targetWindow, () => this.activate(item.id))
+        if (targetWindow.open && !tab.destroyed && !tab.closingForDownload) this.inWin(targetWindow, () => this.activate(item.id))
       })
     }
     return tab.wc
+  }
+
+  private discardBlankDownloadTab(wc: WebContents): void {
+    const tab = this.tabByWc.get(wc)
+    if (!tab || tab.destroyed || tab.closingForDownload || tab.committedNavigation || tab.wc.navigationHistory.canGoBack()) return
+    const found = findItem(this.state, tab.itemId)
+    if (!found || found.loc.kind !== 'today') return
+    tab.closingForDownload = true
+    const win = this.winOf(tab)
+    const returnToId = tab.adoptedFrom
+    setImmediate(() => {
+      if (tab.destroyed) return
+      if (win?.open) this.inWin(win, () => this.tabs.discardBlankTodayTab(tab.itemId, returnToId))
+      else this.tabs.discardBlankTodayTab(tab.itemId, returnToId)
+    })
   }
 
   showContextMenu(tab: LiveTab, params: ContextMenuParams): void {

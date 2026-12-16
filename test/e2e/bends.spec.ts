@@ -283,12 +283,13 @@ test('a zap that finds nothing says so, and Pick Again replaces it', async () =>
   expect((await calm()).zaps).toHaveLength(1)
 })
 
-test('the command bar finds the Bend commands, also by the word boost', async () => {
+test('the command bar finds the Bend commands behind @, also by the word boost, without polluting normal search', async () => {
   const bar = await openCommandBar()
   const results = (query: string) => bar.evaluate(async (typed) => ((await (window as any).arc.search(typed)) as { title: string }[]).map((result) => result.title), query)
 
-  expect(await results('boost')).toEqual(expect.arrayContaining(['Bend This Site', 'All Bends', 'Zap Something', 'Reload Without Bends']))
-  expect(await results('bend this')).toContain('Bend This Site')
+  expect(await results('boost')).not.toContain('Bend This Site')
+  expect(await results('@boost')).toEqual(expect.arrayContaining(['Bend This Site', 'All Bends', 'Zap Something', 'Reload Without Bends']))
+  expect(await results('@bend this')).toContain('Bend This Site')
 })
 
 test('a script written into a Bend stays off until it is switched on, then runs on the next load and writes to its console', async () => {

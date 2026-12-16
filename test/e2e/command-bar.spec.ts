@@ -207,3 +207,50 @@ test('the command bar sits centred on the window at 35% of its height with the s
   await expect(shortBar.locator('.command .result').first()).toBeVisible()
   await expect.poll(() => barOnWindow(shortBar)).toMatchObject({ size: { width: 760, height: 360 }, laidOut: true, insideWindow: true })
 })
+
+test('commands only appear when prefixed with @, leaving plain search free of tool commands', async () => {
+  const bar = await openCommandBar()
+  const input = bar.locator('.command input')
+
+  await input.fill('ma')
+  await expect(bar.locator('.result').first()).toContainText('Search Google')
+  const plainTitles = await bar.locator('.result .t').allTextContents()
+  expect(plainTitles).not.toContain('Extensions Manager')
+  expect(plainTitles).not.toContain('Make YARC the Default Browser')
+
+  await input.fill('@ext')
+  await expect(bar.locator('.result').first()).toContainText('Extensions Manager')
+  const cmdKinds = await bar.evaluate(async () => ((await (window as any).arc.search('@ext')) as { kind: string }[]).map((r) => r.kind))
+  expect(cmdKinds.every((k) => k === 'command')).toBe(true)
+
+  await input.fill('@')
+  await expect(bar.locator('.result').first()).toBeVisible()
+  expect(await bar.locator('.result').count()).toBeGreaterThan(5)
+})
+
+test('custom shortcuts support both direct website URLs and %s search templates', async () => {
+  await dispatch({
+    type: 'settings',
+    patch: {
+      customSiteSearches: [
+        { keyword: 'go', name: 'Local Page', urlTemplate: `${base}/shortcut-target` },
+        { keyword: 'find', name: 'Local Search', urlTemplate: `${base}/search?q=%s` }
+      ]
+    }
+  })
+  const bar = await openCommandBar()
+  const input = bar.locator('.command input')
+
+  await input.fill('go')
+  await expect(bar.locator('.result').first()).toContainText('Local Page')
+  await expect(bar.locator('.command .tab-hint')).toHaveCount(0)
+  await input.press('Enter')
+  await expect.poll(async () => (await space()).today[0]?.url).toBe(`${base}/shortcut-target`)
+
+  const bar2 = await openCommandBar()
+  const input2 = bar2.locator('.command input')
+  await input2.fill('find hello world')
+  await expect(bar2.locator('.result').first()).toContainText('Search Local Search')
+  await input2.press('Enter')
+  await expect.poll(async () => (await space()).today[0]?.url).toBe(`${base}/search?q=hello%20world`)
+})

@@ -92,6 +92,9 @@ export class LiveTab {
   fullscreen = false
   crashed = false
   playing = false
+  committedNavigation = false
+  adoptedFrom?: ID
+  closingForDownload = false
   private lastClick = 0
   private lastShiftInputAt = 0
   private isUserActivated: () => boolean = () => false
@@ -110,6 +113,8 @@ export class LiveTab {
   ) {
     this.view = adopt ?? createTabView(session)
     this.wc = this.view.webContents
+    const initialUrl = this.wc.getURL()
+    if (initialUrl && initialUrl !== 'about:blank') this.committedNavigation = true
     this.view.setBorderRadius(8)
     this.wire()
     if (url) void this.load(url)
@@ -265,6 +270,7 @@ export class LiveTab {
       void wc.setVisualZoomLevelLimits(1, 5).catch(() => {})
     })
     wc.on('did-navigate', (_e, url) => {
+      if (url && url !== 'about:blank') this.committedNavigation = true
       void wc.setVisualZoomLevelLimits(1, 5).catch(() => {})
       this.host.onTabChanged(this, { url, navigated: true })
     })

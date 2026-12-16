@@ -67,6 +67,10 @@ export function cleanSiteKeyword(keyword: string): string {
   return keyword.trim().toLowerCase()
 }
 
+export function hasQueryPlaceholder(urlTemplate: string): boolean {
+  return urlTemplate.includes('%s')
+}
+
 export function validateCustomSiteSearch(
   entry: unknown,
   existingKeywords?: ReadonlySet<string>
@@ -92,26 +96,36 @@ export function validateCustomSiteSearch(
   }
   const urlTemplate = raw.urlTemplate.trim()
   if (!urlTemplate || /\s/.test(urlTemplate)) {
-    return { ok: false, error: 'URL template cannot be empty or contain spaces' }
-  }
-  if (!urlTemplate.includes('%s')) {
-    return { ok: false, error: 'URL template must contain %s' }
+    return { ok: false, error: 'URL cannot be empty or contain spaces' }
   }
   if (!/^https?:\/\//i.test(urlTemplate)) {
-    return { ok: false, error: 'URL template must start with http:// or https://' }
+    return { ok: false, error: 'URL must start with http:// or https://' }
   }
-  const parsedA = URL.parse(urlTemplate.replaceAll('%s', 'alpha'))
-  const parsedB = URL.parse(urlTemplate.replaceAll('%s', 'beta'))
-  if (
-    !parsedA ||
-    !parsedB ||
-    (parsedA.protocol !== 'http:' && parsedA.protocol !== 'https:') ||
-    !parsedA.hostname ||
-    parsedA.username ||
-    parsedA.password ||
-    parsedA.origin !== parsedB.origin
-  ) {
-    return { ok: false, error: 'URL template must be a valid http(s) URL with %s outside the origin and no credentials' }
+  if (hasQueryPlaceholder(urlTemplate)) {
+    const parsedA = URL.parse(urlTemplate.replaceAll('%s', 'alpha'))
+    const parsedB = URL.parse(urlTemplate.replaceAll('%s', 'beta'))
+    if (
+      !parsedA ||
+      !parsedB ||
+      (parsedA.protocol !== 'http:' && parsedA.protocol !== 'https:') ||
+      !parsedA.hostname ||
+      parsedA.username ||
+      parsedA.password ||
+      parsedA.origin !== parsedB.origin
+    ) {
+      return { ok: false, error: 'URL template must be a valid http(s) URL with %s outside the origin and no credentials' }
+    }
+  } else {
+    const parsed = URL.parse(urlTemplate)
+    if (
+      !parsed ||
+      (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') ||
+      !parsed.hostname ||
+      parsed.username ||
+      parsed.password
+    ) {
+      return { ok: false, error: 'URL must be a valid http(s) address with no credentials' }
+    }
   }
   return { ok: true, value: { keyword, name, urlTemplate } }
 }
@@ -164,26 +178,37 @@ export function matchSiteSearch(input: string, custom?: readonly CustomSiteSearc
     .replace(/^www\./, '')
     .replace(/\/$/, '')
   if (!text) return undefined
-  const sites = custom?.length ? allSiteSearches(custom) : SITE_SEARCHES
+  if (custom?.some((c) => cleanSiteKeyword(c.keyword) === text && !hasQueryPlaceholder(c.urlTemplate))) return undefined
+  const sites = (custom?.length ? allSiteSearches(custom) : SITE_SEARCHES).filter((s) => hasQueryPlaceholder(s.url))
   const exact = sites.find((s) => s.keyword === text || s.name.toLowerCase() === text)
   if (exact || text.length < 2) return exact
   return sites.find((s) => s.keyword.startsWith(text)) ?? sites.find((s) => s.name.toLowerCase().startsWith(text))
 }
 
-/** Matches `<custom-keyword> <query>` directly when typed in the Command Bar. */
+/** Matches `<custom-keyword> <query>` (for `%s` templates) or exact `<custom-keyword>` (for direct URL shortcuts). */
 export function matchCustomSiteQuery(
   input: string,
   custom: readonly CustomSiteSearch[] = []
-): { site: SiteSearch; query: string; url: string } | undefined {
+): { site: SiteSearch; query: string; url: string; direct?: boolean } | undefined {
   if (!custom.length) return undefined
-  const match = /^(\S+)\s+([\s\S]+)$/.exec(input.trim())
+  const trimmed = input.trim()
+  if (!trimmed) return undefined
+  if (!/\s/.test(trimmed)) {
+    const key = cleanSiteKeyword(trimmed)
+    const entry = custom.find((c) => cleanSiteKeyword(c.keyword) === key)
+    const res = entry ? validateCustomSiteSearch(entry) : undefined
+    if (!res?.ok || hasQueryPlaceholder(res.value.urlTemplate)) return undefined
+    const site = toSiteSearch(res.value)
+    return { site, query: '', url: res.value.urlTemplate, direct: true }
+  }
+  const match = /^(\S+)\s+([\s\S]+)$/.exec(trimmed)
   if (!match) return undefined
   const key = cleanSiteKeyword(match[1])
   const terms = match[2].trim()
   if (!key || !terms) return undefined
   const entry = custom.find((c) => cleanSiteKeyword(c.keyword) === key)
   const res = entry ? validateCustomSiteSearch(entry) : undefined
-  if (!res?.ok) return undefined
+  if (!res?.ok || !hasQueryPlaceholder(res.value.urlTemplate)) return undefined
   const site = toSiteSearch(res.value)
   return { site, query: terms, url: siteSearchUrl(site, terms) }
 }

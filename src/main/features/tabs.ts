@@ -134,7 +134,17 @@ export class Tabs {
     if (fresh && fresh.loc.kind === 'pinned') this.removeTabItem(fresh, true)
   }
 
-  private removeTabItem(found: FoundItem, removeFromList: boolean): void {
+  discardBlankTodayTab(id: ID, returnToId?: ID): boolean {
+    const found = findItem(this.browser.state, id)
+    if (!found || found.loc.kind !== 'today') return false
+    if (returnToId && returnToId !== id && findItem(this.browser.state, returnToId)) {
+      this.used(returnToId)
+    }
+    this.removeTabItem(found, true, { archive: false })
+    return true
+  }
+
+  private removeTabItem(found: FoundItem, removeFromList: boolean, opts: { archive?: boolean } = {}): void {
     const { item, loc } = found
     const spaces = this.spacesForFound(found)
     if (spaces.length === 0) return
@@ -145,7 +155,7 @@ export class Tabs {
     this.mru = this.mru.filter((recent) => recent !== item.id)
     if (removeFromList) {
       loc.list.splice(loc.index, 1)
-      this.archiveClosed(item, spaces[0].id)
+      if (opts.archive !== false) this.archiveClosed(item, spaces[0].id)
     } else if (item.savedUrl) item.url = item.savedUrl
     this.finishDetach(affected, { layoutDirty: true })
   }

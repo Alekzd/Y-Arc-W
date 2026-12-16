@@ -8,7 +8,7 @@ import { cleanMatch, matchingRoute } from '../../../shared/link-routes'
 import { permissionLabel, siteName, type SitePermissionRow } from '../../../shared/permissions'
 import { THEMES } from '../../../shared/settings'
 import { COMPACT_MODE_POLICIES, normalizeCompactModePolicy } from '../../../shared/sidebar-geometry'
-import { SITE_SEARCHES, validateCustomSiteSearch } from '../../../shared/site-search'
+import { hasQueryPlaceholder, SITE_SEARCHES, validateCustomSiteSearch } from '../../../shared/site-search'
 import type { Action } from '../../../shared/actions'
 import { SIDEBAR_WIDTH, type AppState, type CompactModePolicy, type ExtensionInfo, type Profile, type SearchEngine, type SettingsSection as Section } from '../../../shared/types'
 import { hostOf, SEARCH_ENGINES, toUrl } from '../../../shared/url'
@@ -525,9 +525,9 @@ const SITE_SEARCH_FIELDS: readonly {
   spellCheck?: boolean
   submitOnEnter?: boolean
 }[] = [
-  { key: 'keyword', label: 'Site search keyword', placeholder: 'gh', flex: '0 0 90px', spellCheck: false },
-  { key: 'name', label: 'Site search name', placeholder: 'GitHub', flex: '0 0 130px' },
-  { key: 'urlTemplate', label: 'Site search URL template', placeholder: 'https://github.com/search?q=%s', flex: '1 1 200px', spellCheck: false, submitOnEnter: true }
+  { key: 'keyword', label: 'Shortcut keyword', placeholder: 'gh', flex: '0 0 90px', spellCheck: false },
+  { key: 'name', label: 'Shortcut name', placeholder: 'GitHub', flex: '0 0 130px' },
+  { key: 'urlTemplate', label: 'Shortcut URL or search template', placeholder: 'https://site.com/ or https://site.com/search?q=%s', flex: '1 1 200px', spellCheck: false, submitOnEnter: true }
 ]
 
 function CustomSiteSearchesGroup({ state }: { state: AppState }) {
@@ -545,10 +545,17 @@ function CustomSiteSearchesGroup({ state }: { state: AppState }) {
   }
 
   return (
-    <Group title="Custom site search shortcuts">
-      {custom.length === 0 && <div className="set-empty">No custom shortcuts yet. Type a keyword + Tab in the Command Bar.</div>}
+    <Group title="Website & site search shortcuts">
+      <p className="set-note" style={{ margin: '12px 16px 4px' }}>
+        Include <code>%s</code> where your search query goes to search inside a site (e.g. <code>https://github.com/search?q=%s</code> — type <code>gh</code> + Tab or <code>gh query</code>). Omit <code>%s</code> to open a site directly by keyword (e.g. <code>ig</code> → <code>https://www.instagram.com/</code>).
+      </p>
+      {custom.length === 0 && <div className="set-empty">No custom shortcuts yet.</div>}
       {custom.map((entry, index) => (
-        <Row key={entry.keyword} title={`${entry.keyword} — ${entry.name}`} hint={entry.urlTemplate}>
+        <Row
+          key={entry.keyword}
+          title={`${entry.keyword} — ${entry.name}`}
+          hint={`${hasQueryPlaceholder(entry.urlTemplate) ? 'Search' : 'Open'} · ${entry.urlTemplate}`}
+        >
           <button
             className="icon-btn"
             title={`Remove ${entry.keyword}`}

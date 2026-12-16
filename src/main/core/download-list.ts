@@ -12,6 +12,7 @@ export interface DownloadHost {
   changed(): void
   progressed(): void
   finished?(path: string, unasked: boolean): void
+  onDownloadStarted?(wc: WebContents): void
   windowFor?(wc: WebContents): BaseWindow | undefined
 }
 
@@ -141,11 +142,13 @@ export class DownloadList {
         // Electron requires setSaveDialogOptions (or setSavePath) synchronously inside will-download.
         item.setSaveDialogOptions({ defaultPath })
         this.host.changed()
+        if (wc && !wc.isDestroyed()) this.host.onDownloadStarted?.(wc)
         return
       }
       item.setSavePath(defaultPath)
       syncSavePath()
       this.host.changed()
+      if (wc && !wc.isDestroyed()) this.host.onDownloadStarted?.(wc)
     })
   }
 
