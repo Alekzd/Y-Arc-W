@@ -142,7 +142,7 @@ function App() {
         return (
           <>
             <div className="scrim" onMouseDown={close} />
-            <Settings key={freshOnEachOpen} state={state} section={mode.section} close={close} />
+            <Settings key={freshOnEachOpen} state={state} section={mode.section} extensionId={mode.extensionId} close={close} />
           </>
         )
       case 'library':

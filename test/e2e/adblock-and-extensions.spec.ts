@@ -574,3 +574,76 @@ test('Options in Settings opens an extension’s options page in a tab, beside i
   await expect((await pageWithUrl(`chrome-extension://${id}/options.html`)).locator('body')).toHaveText('its options')
   await expect.poll(overlayKind).toBe('none')
 })
+
+test('MV3 chrome.userScripts registers, runs eval in USER_SCRIPT world with messaging, routes chrome://extensions/?id=, and respects the Settings toggle', async () => {
+  const id = await installExtension({
+    'manifest.json': {
+      manifest_version: 3,
+      name: 'PreMiD-like UserScripts Ext',
+      version: '1.0',
+      permissions: ['userScripts', 'tabs'],
+      host_permissions: ['<all_urls>'],
+      background: { service_worker: 'bg.js' }
+    },
+    'bg.js': `
+      chrome.runtime.onUserScriptConnect.addListener((port) => {
+        if (port.name !== 'userScriptBridge' || !port.sender?.tab?.id) return;
+        port.postMessage({ code: "const v = String((0, eval)('40 + 2')); const apply = () => document.documentElement.setAttribute('data-us-eval', v); document.documentElement ? apply() : document.addEventListener('DOMContentLoaded', apply, { once: true });" });
+      });
+      (async () => {
+        await chrome.userScripts.configureWorld({
+          messaging: true,
+          csp: "script-src 'self' 'unsafe-eval' 'unsafe-inline'; object-src 'self'"
+        });
+        await chrome.userScripts.register([{
+          id: 'executer',
+          matches: ['<all_urls>'],
+          runAt: 'document_start',
+          world: 'USER_SCRIPT',
+          js: [{ file: 'bridge.js' }]
+        }]);
+      })();
+    `,
+    'bridge.js': `
+      const port = chrome.runtime.connect({ name: 'userScriptBridge' });
+      port.onMessage.addListener((msg) => {
+        if (msg && msg.code) (0, eval)(msg.code);
+      });
+    `
+  })
+
+  // Wait for service worker to finish registering its userScript
+  await expect
+    .poll(() =>
+      app.evaluate((_electron, [extId, testUrl]) => {
+        const browser = (globalThis as any).arcBrowser
+        const profileId = browser.space.profileId
+        const prof = browser.extensions.byProfile.get(profileId)
+        return Boolean(prof?.userScripts?.scriptsForFrame(testUrl, true).some((s: any) => s.extId === extId && s.scriptId === 'executer'))
+      }, [id, `${base}/us-page-1`] as const)
+    )
+    .toBe(true)
+
+  // Open a web page and verify USER_SCRIPT world executed bridge.js, connected to SW, and ran eval()
+  await openTab('/us-page-1')
+  const page1 = await pageWithUrl(`${base}/us-page-1`)
+  await expect.poll(() => page1.evaluate(() => document.documentElement.getAttribute('data-us-eval'))).toBe('42')
+
+  // Opening chrome://extensions/?id=<id> routes directly to YARC Settings -> Extensions and highlights the extension
+  await dispatch({ type: 'open', url: `chrome://extensions/?id=${id}`, where: 'tab' })
+  await expect.poll(overlayKind).toBe('settings')
+  const settings = await overlay()
+  const row = settings.locator('.set-ext.highlighted', { hasText: 'PreMiD-like UserScripts Ext' })
+  await expect(row).toBeVisible()
+  const toggle = row.getByTestId('ext-user-scripts-toggle')
+  await expect(toggle).toHaveText('User Scripts: On')
+
+  // Turning off User Scripts stops injection on newly opened tabs
+  await toggle.click()
+  await expect(toggle).toHaveText('User Scripts: Off')
+  await dispatch({ type: 'overlay', mode: { kind: 'none' } })
+  await openTab('/us-page-2')
+  const page2 = await pageWithUrl(`${base}/us-page-2`)
+  await expect(page2.locator('h1')).toBeVisible()
+  expect(await page2.evaluate(() => document.documentElement.getAttribute('data-us-eval'))).toBeNull()
+})

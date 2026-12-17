@@ -1279,6 +1279,10 @@ export class Browser implements TabHost {
     this.changed()
   }
 
+  setExtensionUserScripts(profileId: ID, extensionId: string, allowed: boolean): void {
+    this.extensions.setUserScriptsAllowed(profileId, extensionId, allowed)
+  }
+
   relayout(): void {
     this.layout()
     this.changed()

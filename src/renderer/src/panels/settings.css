@@ -623,7 +623,12 @@
 
 .settings .set-ext {
   min-height: 46px;
-  gap: 12px;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.settings .set-ext.highlighted {
+  background: color-mix(in oklab, var(--accent) 14%, transparent);
 }
 
 .settings .set-ext .set-row-title,

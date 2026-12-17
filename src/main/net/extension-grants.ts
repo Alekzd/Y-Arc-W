@@ -5,6 +5,13 @@ import { readFileSync } from 'node:fs'
 export interface Grant {
   origins: string[]
   permissions: string[]
+  userScripts?: boolean
+}
+
+export function extensionRequestsUserScripts(extension: Extension): boolean {
+  const perms = extension.manifest.permissions
+  const opt = extension.manifest.optional_permissions
+  return (Array.isArray(perms) && perms.includes('userScripts')) || (Array.isArray(opt) && opt.includes('userScripts'))
 }
 
 /** Optional permissions extensions were given at runtime (chrome.permissions.request), per profile. electron-chrome-extensions forgets them at every load. */
@@ -25,11 +32,27 @@ export class ExtensionGrants {
     return this.all[extensionId]
   }
 
+  isUserScriptsAllowed(extension: Extension): boolean {
+    if (!extensionRequestsUserScripts(extension)) return false
+    const stored = this.all[extension.id]?.userScripts
+    if (typeof stored === 'boolean') return stored
+    const perms = extension.manifest.permissions
+    return Array.isArray(perms) && perms.includes('userScripts')
+  }
+
+  setUserScriptsAllowed(extensionId: string, allowed: boolean): void {
+    const had = this.all[extensionId] ?? { origins: [], permissions: [] }
+    this.all[extensionId] = { ...had, userScripts: allowed }
+    this.save()
+  }
+
   add(extension: Extension, request: { origins?: string[]; permissions?: string[] }): void {
     const had = this.all[extension.id] ?? { origins: [], permissions: [] }
+    const userScripts = request.permissions?.includes('userScripts') ? true : had.userScripts
     this.all[extension.id] = {
       origins: [...new Set([...had.origins, ...(request.origins ?? [])])],
-      permissions: [...new Set([...had.permissions, ...(request.permissions ?? [])])]
+      permissions: [...new Set([...had.permissions, ...(request.permissions ?? [])])],
+      ...(typeof userScripts === 'boolean' ? { userScripts } : {})
     }
     this.save()
   }

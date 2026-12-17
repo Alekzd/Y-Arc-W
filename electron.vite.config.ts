@@ -24,7 +24,7 @@ export default defineConfig({
       isolatedEntries: true,
       minify: true,
       externalizeDeps: { exclude: ['electron-chrome-extensions'] },
-      rollupOptions: { input: { ui: resolve('src/preload/ui.ts'), 'adblock-scriptlets': resolve('src/preload/adblock-scriptlets.ts'), 'extension-browser': resolve('src/preload/extension-browser.ts'), 'extension-dnr': resolve('src/preload/extension-dnr.ts'), 'swipe-nav': resolve('src/preload/swipe-nav.ts'), bends: resolve('src/preload/bends.ts') } }
+      rollupOptions: { input: { ui: resolve('src/preload/ui.ts'), 'adblock-scriptlets': resolve('src/preload/adblock-scriptlets.ts'), 'extension-browser': resolve('src/preload/extension-browser.ts'), 'extension-dnr': resolve('src/preload/extension-dnr.ts'), 'extension-user-scripts': resolve('src/preload/extension-user-scripts.ts'), 'swipe-nav': resolve('src/preload/swipe-nav.ts'), bends: resolve('src/preload/bends.ts') } }
     }
   },
   renderer: {

@@ -62,6 +62,12 @@ export class Tabs {
   }
 
   open(input: string, where: 'tab' | 'current' | 'split' | 'background' | 'little' = 'tab', splitAt?: SplitAt): void {
+    const trimmed = input.trim()
+    if (/^chrome:\/\/extensions(?:\/|\?|$)/i.test(trimmed)) {
+      const extensionId = URL.parse(trimmed)?.searchParams.get('id') || undefined
+      this.browser.setOverlay({ kind: 'settings', section: 'extensions', extensionId })
+      return
+    }
     const url = resolveInput(input, this.browser.state.settings.searchEngine)
     if (where === 'little') return void this.browser.openLittle(url)
     if (where === 'current') {

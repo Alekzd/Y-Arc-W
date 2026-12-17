@@ -322,6 +322,8 @@ export interface ExtensionInfo {
   name: string
   icon?: string
   optionsUrl?: string
+  requestsUserScripts?: boolean
+  userScriptsAllowed?: boolean
 }
 
 export interface AppState extends PersistedState {
@@ -439,7 +441,7 @@ export type OverlayMode =
   | { kind: 'share-picker'; id: string; site: string; sources: ShareSource[]; systemAudio: boolean }
   /** A short message over the top of the page that doesn't take the keyboard. */
   | { kind: 'notice'; text: string }
-  | { kind: 'settings'; section?: SettingsSection }
+  | { kind: 'settings'; section?: SettingsSection; extensionId?: string }
   | { kind: 'library'; tab?: 'archive' | 'history' | 'downloads' | 'spaces' | 'bends' }
   | { kind: 'bends'; anchor: Rect }
   | { kind: 'bend-editor'; bendId: ID; tab: BendEditorTab; picking?: boolean; repick?: string; height?: number }

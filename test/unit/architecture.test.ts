@@ -92,10 +92,13 @@ test('IPC channels are named in shared/ipc.ts, not where they are used', () => {
   assert.deepEqual(sources('src').filter((file) => literal.test(codeOf(file))), [])
 })
 
-test('script reaches a page from YARC’s fixed scripts, ad blocking’s scriptlets and a Bend’s own script, nowhere else', () => {
+test('script reaches a page from YARC’s fixed scripts, ad blocking’s scriptlets, Bends and user-approved extension userScripts, nowhere else', () => {
   const runsScript = /\bexecuteJavaScript(InIsolatedWorld)?\s*\(/
   const runners = sources('src').filter((file) => runsScript.test(codeOf(file)))
-  assert.deepEqual(runners.sort(), [`${MAIN}/core/page-scripts.ts`, 'src/preload/adblock-scriptlets.ts', 'src/preload/bends.ts'])
+  assert.deepEqual(
+    runners.sort(),
+    [`${MAIN}/core/page-scripts.ts`, 'src/preload/adblock-scriptlets.ts', 'src/preload/bends.ts', 'src/preload/extension-user-scripts.ts']
+  )
 })
 
 test('a Bend’s script, the one script YARC did not write, runs in an isolated world of its own and never in the page’s', () => {

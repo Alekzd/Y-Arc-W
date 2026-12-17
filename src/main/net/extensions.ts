@@ -7,7 +7,8 @@ import { clampPopupPosition, isPointInAnchorRect, placeExtensionPopup, resolvePo
 import type { ID } from '../../shared/types'
 import type { Browser } from '../browser'
 import { NetRules } from './declarative-net-request'
-import { ExtensionGrants, type Grant } from './extension-grants'
+import { ExtensionGrants, extensionRequestsUserScripts, type Grant } from './extension-grants'
+import { UserScripts } from './user-scripts'
 import { listenBeforeSendHeaders, type ProfileRuntime } from '../core/profiles'
 import type { LiveTab } from '../core/tab'
 
@@ -34,6 +35,8 @@ interface ProfileExtensions {
   folder: string
   grants: ExtensionGrants
   rules: NetRules
+  userScripts: UserScripts
+  refresh: (unloadedId?: string) => void
   updateTimeout?: NodeJS.Timeout
   updateInterval?: NodeJS.Timeout
 }
@@ -68,13 +71,25 @@ export class Extensions {
       (wanted) => listenBeforeSendHeaders(rt.session, wanted ? (details, headers) => rules.requestHeaders(details, headers) : undefined),
       (id) => grants.get(id)?.origins ?? []
     )
+    const userScripts = new UserScripts(rt.session, join(b.profiles.dir(rt.id), 'User Scripts'), grants, (wc) => b.activeTab()?.wc === wc)
     // Before the library's preload, which freezes `chrome`.
     const dnrPreload = join(__dirname, '../preload/extension-dnr.js')
     rt.session.registerPreloadScript({ id: 'yarc-dnr', type: 'frame', filePath: dnrPreload })
     rt.session.registerPreloadScript({ id: 'yarc-dnr-sw', type: 'service-worker', filePath: dnrPreload })
+    const userScriptsPreload = join(__dirname, '../preload/extension-user-scripts.js')
+    rt.session.registerPreloadScript({ id: 'yarc-user-scripts', type: 'frame', filePath: userScriptsPreload })
+    rt.session.registerPreloadScript({ id: 'yarc-user-scripts-sw', type: 'service-worker', filePath: userScriptsPreload })
     const ext = new ElectronChromeExtensions({
       session: rt.session,
       createTab: async (details) => {
+        const requested = typeof details.url === 'string' ? details.url.trim() : ''
+        if (/^chrome:\/\/extensions(?:\/|\?|$)/i.test(requested)) {
+          const focusId = URL.parse(requested)?.searchParams.get('id') || undefined
+          b.setOverlay({ kind: 'settings', section: 'extensions', extensionId: focusId })
+          const active = b.activeTab()
+          if (active && !active.destroyed) return [active.wc, b.window.win]
+          throw new Error('Opened YARC Extensions Settings')
+        }
         const item = b.tabs.newTab(details.url || 'about:blank', { activate: details.active !== false })
         const tab = b.liveFor(item)
         return [tab.wc, b.window.win]
@@ -99,6 +114,10 @@ export class Extensions {
       // As the library does without this hook, every request is granted; here it's also remembered.
       requestPermissions: async (extension, request) => {
         grants.add(extension, request)
+        if (request.permissions?.includes('userScripts')) {
+          userScripts.setAllowed(extension.id, true)
+          this.byProfile.get(rt.id)?.refresh()
+        }
         return true
       }
     })
@@ -157,20 +176,28 @@ export class Extensions {
       const origin = fromOverlay ? (b.sidebarOrigin(clickedWindow.win) ?? { x: 0, y: 0 }) : { x: 0, y: 0 }
       menu.popup({ window: clickedWindow.win, x: Math.floor(anchorRect.x + origin.x), y: Math.floor(anchorRect.y + anchorRect.height + origin.y) })
     })
-    this.byProfile.set(rt.id, { library: ext, session: rt.session, folder, grants, rules })
-    // After the library's preload (registered above), so `chrome` already has its APIs to copy.
-    const filePath = join(__dirname, '../preload/extension-browser.js')
-    rt.session.registerPreloadScript({ id: 'yarc-browser-namespace', type: 'frame', filePath })
-    rt.session.registerPreloadScript({ id: 'yarc-browser-namespace-sw', type: 'service-worker', filePath })
-
     const refresh = (unloadedId?: string) => {
       b.extensionList[rt.id] = rt.session.extensions
         .getAllExtensions()
         .filter((extension) => extension.id !== unloadedId)
-        .map((extension) => ({ id: extension.id, name: extension.name, optionsUrl: optionsUrl(extension) }))
+        .map((extension) => {
+          const requestsUserScripts = extensionRequestsUserScripts(extension)
+          return {
+            id: extension.id,
+            name: extension.name,
+            optionsUrl: optionsUrl(extension),
+            ...(requestsUserScripts ? { requestsUserScripts: true, userScriptsAllowed: grants.isUserScriptsAllowed(extension) } : {})
+          }
+        })
       this.syncUpdateTimers(rt.id)
       b.emitSoon()
     }
+    this.byProfile.set(rt.id, { library: ext, session: rt.session, folder, grants, rules, userScripts, refresh })
+    // After the library's own listener, which resets an extension's grants to its manifest.
+    // And after the library's preload (registered above), so `chrome` already has its APIs to copy.
+    const filePath = join(__dirname, '../preload/extension-browser.js')
+    rt.session.registerPreloadScript({ id: 'yarc-browser-namespace', type: 'frame', filePath })
+    rt.session.registerPreloadScript({ id: 'yarc-browser-namespace-sw', type: 'service-worker', filePath })
     rt.session.extensions.on('extension-loaded', () => refresh())
     // Electron still lists an extension while it emits extension-unloaded for it.
     rt.session.extensions.on('extension-unloaded', (_event, unloaded) => refresh(unloaded.id))
@@ -221,6 +248,13 @@ export class Extensions {
     this.byProfile.clear()
   }
 
+  setUserScriptsAllowed(profileId: ID, extensionId: string, allowed: boolean): void {
+    const profile = this.byProfile.get(profileId)
+    if (!profile) return
+    profile.userScripts.setAllowed(extensionId, allowed)
+    profile.refresh()
+  }
+
   async remove(profileId: ID, extensionId: string): Promise<void> {
     const profile = this.byProfile.get(profileId)
     if (!profile) return
@@ -228,6 +262,7 @@ export class Extensions {
     this.browser.setExtensionPin(profileId, extensionId, false)
     profile.grants.forget(extensionId)
     await profile.rules.forget(extensionId)
+    await profile.userScripts.forget(extensionId)
     await profile.session.clearStorageData({ origin: `chrome-extension://${extensionId}` })
   }
 

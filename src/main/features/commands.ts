@@ -740,6 +740,8 @@ export async function dispatch(browser: Browser, action: Action): Promise<void> 
       return
     case 'extensionPin':
       return browser.setExtensionPin(action.profileId, action.extensionId, action.pinned)
+    case 'extensionUserScripts':
+      return browser.setExtensionUserScripts(action.profileId, action.extensionId, action.allowed)
     case 'adblockPopover': {
       if (!tab) return
       // Any other overlay closes Peek, which would take the popover's page with it.

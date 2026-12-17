@@ -54,7 +54,17 @@ const LITTLE_CLOSE_OPTIONS: HoursOption[] = [
   { hours: 0, label: 'Never' }
 ]
 
-export function Settings({ state, section: initial = 'general', close }: { state: AppState; section?: Section; close: () => void }) {
+export function Settings({
+  state,
+  section: initial = 'general',
+  extensionId,
+  close
+}: {
+  state: AppState
+  section?: Section
+  extensionId?: string
+  close: () => void
+}) {
   const [section, setSection] = useState<Section>(initial)
   useEffect(() => {
     setSection(initial)
@@ -101,7 +111,7 @@ export function Settings({ state, section: initial = 'general', close }: { state
           {section === 'sync' && <SyncSettings state={state} />}
           {section === 'sites' && <SitePermissions state={state} />}
           {section === 'import' && <Import />}
-          {section === 'extensions' && <Extensions state={state} />}
+          {section === 'extensions' && <Extensions state={state} focusExtensionId={extensionId} />}
           {section === 'shortcuts' && <ShortcutSettings shortcuts={state.settings.shortcuts} />}
           {section === 'agents' && <AgentSettings state={state} />}
           {section === 'about' && <About />}
@@ -1042,7 +1052,7 @@ function Import() {
 
 const nameAndId = (extension: ExtensionInfo) => `${extension.name}\n${extension.id}`
 
-function Extensions({ state }: { state: AppState }) {
+function Extensions({ state, focusExtensionId }: { state: AppState; focusExtensionId?: string }) {
   const space = activeSpace(state)
   const profile = state.profiles.find((profile) => profile.id === space.profileId)
   const list = state.extensions[space.profileId] ?? []
@@ -1069,11 +1079,31 @@ function Extensions({ state }: { state: AppState }) {
         {list.length === 0 && <div className="set-empty">No extensions installed in this profile yet.</div>}
         {list.map((extension) => {
           const pinned = pins.includes(extension.id)
+          const highlighted = !!focusExtensionId && focusExtensionId === extension.id
           return (
-            <div key={extension.id} className="set-row set-ext">
+            <div key={extension.id} className={cx('set-row set-ext', highlighted && 'highlighted')}>
               {extension.icon ? <img className="set-ext-icon" src={extension.icon} alt="" /> : <span className="set-ext-icon"><Icon name="puzzle" /></span>}
               <span className="set-row-title" title={nameAndId(extension)}>{extension.name}</span>
               <span className="set-ext-id" title={nameAndId(extension)}>{extension.id}</span>
+              {extension.requestsUserScripts && (
+                <button
+                  type="button"
+                  data-testid="ext-user-scripts-toggle"
+                  className={cx('btn', extension.userScriptsAllowed && 'primary')}
+                  aria-pressed={!!extension.userScriptsAllowed}
+                  title="Allow this extension to register and run User Scripts"
+                  onClick={() =>
+                    dispatch({
+                      type: 'extensionUserScripts',
+                      profileId: space.profileId,
+                      extensionId: extension.id,
+                      allowed: !extension.userScriptsAllowed
+                    })
+                  }
+                >
+                  {extension.userScriptsAllowed ? 'User Scripts: On' : 'User Scripts: Off'}
+                </button>
+              )}
               {extension.optionsUrl && (
                 <button className="btn" onClick={() => dispatch({ type: 'extensionOptions', profileId: space.profileId, id: extension.id })}>
                   Options
