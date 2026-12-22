@@ -4,6 +4,7 @@ import { hasBookmarkUrl } from '../../shared/bookmarks'
 import { paneIds } from '../../shared/split'
 import { spaceCanvases } from '../../shared/tree'
 import type { AppState } from '../../shared/types'
+import { isDownloadsUrl } from '../../shared/url'
 import { zoomFactorToPercent } from '../../shared/zoom'
 import { activeSpace, activeTab, cx, dispatch, displayHost, isMac, shortcutLabel } from './api'
 import { ExtensionBar } from './ExtensionBar'
@@ -84,6 +85,7 @@ export function TopToolbar({ state, floating }: { state: AppState; floating?: bo
     ? getWorkAgentsByCanvas(state.workCanvases ?? [], activeWork.id, state.clusterActivity).get(activeWork.id)
     : undefined
   const zoomPct = live ? zoomFactorToPercent(live.zoom) : 100
+  const downloading = state.downloads.some((download) => download.state === 'progressing')
   const alignNavToContent = s.sidebarVisible && !s.sidebarRight
   const toggleShortcut = shortcutLabel('toggleSidebar') || (isMac ? 'Cmd+S' : 'Ctrl+S')
   const leadStyle = alignNavToContent ? ({ '--toolbar-lead-width': `${Math.max(44, s.sidebarWidth - 6)}px` } as CSSProperties) : undefined
@@ -180,7 +182,7 @@ export function TopToolbar({ state, floating }: { state: AppState; floating?: bo
             onClick={() => dispatch({ type: 'command', id: 'editUrl', keepOverlay: !!floating })}
           >
             <span className="top-url-icon">
-              <Icon name={!urlParts && activeWork ? 'work' : !urlParts && activeCanvas ? 'canvas' : !url ? 'link' : url.startsWith('https:') ? 'lock' : 'globe'} size={13} />
+              <Icon name={isDownloadsUrl(url) ? 'download' : !urlParts && activeWork ? 'work' : !urlParts && activeCanvas ? 'canvas' : !url ? 'link' : url.startsWith('https:') ? 'lock' : 'globe'} size={13} />
             </span>
 
             {urlParts ? (
@@ -321,6 +323,16 @@ export function TopToolbar({ state, floating }: { state: AppState; floating?: bo
         <span className="extension-bar">
           <ExtensionBar state={state} profileId={space.profileId} tab={live?.wcId} alignment="bottom left" />
         </span>
+        <button
+          type="button"
+          className={cx('icon-btn top-toolbar-downloads', downloading && 'downloading')}
+          title={`Downloads (${shortcutLabel('downloads') || (isMac ? '⌘⇧J' : 'Ctrl+J')})`}
+          aria-label="Downloads"
+          onClick={() => dispatch({ type: 'openDownloads' })}
+        >
+          <Icon name="download" size={16} />
+          {downloading ? <span className="download-progress-dot" /> : null}
+        </button>
         {!isMac ? (
           <button
             className="icon-btn"

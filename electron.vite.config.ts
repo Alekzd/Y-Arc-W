@@ -42,7 +42,8 @@ export default defineConfig({
           canvas: resolve('src/renderer/canvas.html'),
           work: resolve('src/renderer/work.html'),
           'agent-bar': resolve('src/renderer/agent-bar.html'),
-          practice: resolve('src/renderer/practice.html')
+          practice: resolve('src/renderer/practice.html'),
+          downloads: resolve('src/renderer/downloads.html')
         }
       }
     }

@@ -36,7 +36,7 @@ const COMMAND_ACTIONS: Partial<Record<CommandId, Action>> = {
   splitAdd: { type: 'overlay', mode: { kind: 'command', target: 'split' } },
   find: { type: 'overlay', mode: { kind: 'find' } },
   history: { type: 'overlay', mode: { kind: 'library', tab: 'history' } },
-  downloads: { type: 'overlay', mode: { kind: 'library', tab: 'downloads' } },
+  downloads: { type: 'openDownloads' },
   library: { type: 'overlay', mode: { kind: 'library', tab: 'archive' } },
   settings: { type: 'overlay', mode: { kind: 'settings' } },
   shortcutsSettings: { type: 'overlay', mode: { kind: 'settings', section: 'shortcuts' } },
@@ -664,6 +664,9 @@ export async function dispatch(browser: Browser, action: Action): Promise<void> 
     case 'stopFind':
       tab?.wc.stopFindInPage('keepSelection')
       return browser.setOverlay({ kind: 'none' })
+    case 'openDownloads':
+      browser.tabs.openDownloads()
+      return
     case 'downloadOpen':
       return browser.downloads.open(action.id, action.reveal, browser.window.win)
     case 'downloadOp':

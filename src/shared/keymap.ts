@@ -355,6 +355,9 @@ export function commandForInput(input: KeyInput, mac: boolean, shortcuts: Shortc
 }
 
 const PAGE_OVERRIDEABLE_BY_CMD: Partial<Record<CommandId, readonly string[]>> = {
+  find: ['Ctrl+F', 'Cmd+F'],
+  findNext: ['Ctrl+G', 'Cmd+G', 'F3'],
+  findPrev: ['Ctrl+Shift+G', 'Cmd+Shift+G', 'Shift+F3'],
   editUrl: ['Ctrl+K', 'Ctrl+E', 'F6'],
   muteTab: ['Ctrl+M'],
   print: ['Ctrl+P', 'Cmd+P'],

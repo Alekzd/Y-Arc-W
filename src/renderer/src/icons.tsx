@@ -1,5 +1,6 @@
 // 24x24 grid, stroke = currentColor.
 import { useState, type ReactNode } from 'react'
+import { isDownloadsUrl } from '../../shared/url'
 import { displayHost, faviconFor } from './api'
 
 const paths: Record<string, ReactNode> = {
@@ -143,7 +144,7 @@ const paths: Record<string, ReactNode> = {
       <path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18" />
     </>
   ),
-  download: <path d="M12 4v11m0 0l-4-4m4 4l4-4M5 20h14" />,
+  download: <path d="M12 3v11m0 0l-4-4m4 4l4-4M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />,
   archive: (
     <>
       <rect x="3" y="4" width="18" height="5" rx="1.5" />
@@ -334,6 +335,13 @@ export function Icon({ name, size = 16, stroke = 1.8 }: { name: IconName; size?:
 }
 
 export function Favicon({ url, favicon, className = 'fav-img' }: { url: string; favicon?: string; className?: string }) {
+  if (isDownloadsUrl(url)) {
+    return (
+      <span className={className === 'fav-img' ? 'letter' : `${className} letter`} aria-hidden="true">
+        <Icon name="download" size={13} />
+      </span>
+    )
+  }
   const src = faviconFor(favicon)
   const [failed, setFailed] = useState<string>()
   if (src && failed !== src) {

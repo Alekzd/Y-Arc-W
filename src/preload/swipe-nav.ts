@@ -58,11 +58,11 @@ window.addEventListener('mouseup', onMouseSideButton, { capture: true })
 window.addEventListener('click', onAltClick, { capture: true })
 window.addEventListener('keydown', onPageKeyDown, { capture: true })
 
-const PAGE_OVERRIDEABLE_CODES = new Set(['KeyK', 'KeyE', 'KeyM', 'KeyO', 'KeyP', 'KeyU', 'KeyS'])
+const PAGE_OVERRIDEABLE_CODES = new Set(['KeyF', 'KeyG', 'KeyK', 'KeyE', 'KeyM', 'KeyO', 'KeyP', 'KeyU', 'KeyS'])
 
 function onPageKeyDown(e: KeyboardEvent): void {
   if (!e.isTrusted || e.isComposing) return
-  if (e.code !== 'F6' && !((e.ctrlKey || e.metaKey) && PAGE_OVERRIDEABLE_CODES.has(e.code))) return
+  if (e.code !== 'F6' && e.code !== 'F3' && !((e.ctrlKey || e.metaKey) && PAGE_OVERRIDEABLE_CODES.has(e.code))) return
   const payload = {
     type: 'keyDown' as const,
     key: e.key,

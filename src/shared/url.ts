@@ -12,7 +12,13 @@ export function searchUrl(query: string, engine: SearchEngine): string {
   return SEARCH_ENGINES[engine].url.replace('%s', encodeURIComponent(query))
 }
 
-const SCHEME = /^(https?|file|about|chrome|chrome-extension|view-source|data|blob|mailto):/i
+export const DOWNLOADS_URL = 'yarc://downloads'
+
+export function isDownloadsUrl(url: string | undefined): boolean {
+  return !!url && /^(?:chrome|yarc):\/\/downloads(?:\/|\?|$)/i.test(url.trim())
+}
+
+const SCHEME = /^(https?|file|about|chrome|chrome-extension|yarc|view-source|data|blob|mailto):/i
 const LOCAL = /^(localhost|\d{1,3}(\.\d{1,3}){3}|\[[0-9a-f:]+\])(:\d+)?(\/.*)?$/i
 const DOMAIN = /^([a-z0-9-]+\.)+[a-z][a-z0-9-]{1,62}(:\d+)?([/?#].*)?$/i
 

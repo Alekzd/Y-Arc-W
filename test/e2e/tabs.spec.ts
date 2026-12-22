@@ -28,13 +28,13 @@ import {
 
 useApp()
 
-test('a link that opens in a new window opens as a new tab at the top of Today', async () => {
+test('a link that opens in a new window opens as a new tab below existing Today tabs', async () => {
   await openTab('/one')
 
   await (await pageWithUrl('/one')).locator('#blank').click()
 
-  await expect.poll(async () => (await space()).today[0]?.url).toBe(`${base}/child-of-one`)
-  await expect.poll(async () => (await space()).activeItemId).toBe((await space()).today[0].id)
+  await expect.poll(async () => (await space()).today.map((t) => t.url)).toEqual([`${base}/one`, `${base}/child-of-one`])
+  await expect.poll(async () => (await space()).activeItemId).toBe((await space()).today[1].id)
 })
 
 test('a pinned tab remembers its address, and closing it goes back there', async () => {

@@ -455,3 +455,44 @@ test('Single mouse back click on a stalled SPA (app-command + mouseup button 3) 
   await inActiveTab('new Promise((r) => setTimeout(r, 400))')
   expect((await state()).live[id]?.url).toBe(`${base}/spa-second`)
 })
+
+test('Ctrl/Cmd+F respects page preventDefault() (Excel Online / Sheets) and opens FindBar on normal pages', async () => {
+  const mod = process.platform === 'darwin' ? 'meta' : 'control'
+  await openTab('/excel-find')
+  await inActiveTab(`
+    window.__excelFind = 0;
+    window.addEventListener('keydown', (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.code === 'KeyF') {
+        e.preventDefault();
+        window.__excelFind++;
+      }
+    });
+  `)
+  await pressInActiveTab('F', [mod])
+  await expect.poll(() => inActiveTab<number>('window.__excelFind')).toBe(1)
+  await inActiveTab('new Promise((r) => setTimeout(r, 200))')
+  expect(await overlayKind()).toBe('none')
+
+  // On a regular page without preventDefault(), Ctrl/Cmd+F opens YARC FindBar
+  await openTab('/normal-find')
+  await pressInActiveTab('F', [mod])
+  await expect.poll(overlayKind).toBe('find')
+  await dispatch({ type: 'stopFind' })
+})
+
+test('Dedicated TopToolbar Downloads button opens a standalone Downloads tab and bottom-left Archive/Library button is removed', async () => {
+  const ui = await sidebar()
+  await expect(ui.locator('.bottombar button[title="Library"]')).toHaveCount(0)
+  const dlBtn = ui.locator('.top-toolbar-downloads')
+  await expect(dlBtn).toBeVisible()
+
+  await dlBtn.click()
+  await expect.poll(async () => (await space()).today.some((t) => t.url === 'yarc://downloads')).toBe(true)
+  const dlTab = (await space()).today.find((t) => t.url === 'yarc://downloads')!
+  await expect.poll(async () => (await space()).activeItemId).toBe(dlTab.id)
+  expect(await overlayKind()).toBe('none')
+
+  // Clicking again reuses the existing Downloads tab instead of duplicating it
+  await dlBtn.click()
+  await expect.poll(async () => (await space()).today.filter((t) => t.url === 'yarc://downloads').length).toBe(1)
+})

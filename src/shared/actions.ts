@@ -110,6 +110,7 @@ export type Action =
   | { type: 'openInChrome'; id?: ID }
   | { type: 'find'; query: string; forward?: boolean; findNext?: boolean; matchCase?: boolean; reset?: boolean }
   | { type: 'stopFind' }
+  | { type: 'openDownloads' }
   | { type: 'downloadOpen'; id: ID; reveal?: boolean }
   | { type: 'downloadOp'; id: ID; op: 'pause' | 'resume' | 'cancel' }
   | { type: 'downloadsClear' }

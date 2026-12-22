@@ -14,7 +14,8 @@ import {
   type Result,
   type Session,
   type View,
-  type WebContents
+  type WebContents,
+  type WebContentsView
 } from 'electron'
 import { existsSync, readFileSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
@@ -46,7 +47,7 @@ import type {
 import { layoutPanes, PANE_BAR, paneIds, SPLIT_GAP, splitOf } from '../shared/split'
 import { afterEvent, startTour, type TourEvent, type TourProgress } from '../shared/tour'
 import { matchingRoute, resolvePeekRoute } from '../shared/link-routes'
-import { addressAfterNavigation, hostOf } from '../shared/url'
+import { addressAfterNavigation, hostOf, isDownloadsUrl } from '../shared/url'
 import { stepZoomFactor, zoomFactorToPercent, zoomOrigin } from '../shared/zoom'
 import type { ImportSummary } from '../shared/onboarding'
 import { AdBlock } from './net/adblock'
@@ -81,6 +82,7 @@ import { incognitoState, newId, Store } from './core/store'
 import { HistorySync } from './sync'
 import { adoptedTabView, createTabView, LiveTab, type OpenDisposition, type TabHost } from './core/tab'
 import { unguard } from './core/page-control'
+import { uiView } from './core/ui-view'
 import { WorkPool } from './core/work-pool'
 import { becomeDefaultBrowser, defaultBrowserState } from './core/default-browser'
 import { registerIpc } from './ipc'
@@ -195,6 +197,8 @@ export class Browser implements TabHost {
   readonly canvases = new Canvases(this)
   readonly work: WorkService
   readonly workPages = new WorkPages(this)
+  private downloadsView?: WebContentsView
+  private downloadsReady = false
   readonly workPool = new WorkPool<Session, WebContents>({
     createView: (session) => {
       const view = createTabView(session)
@@ -958,6 +962,9 @@ export class Browser implements TabHost {
     this.mirror.watch(new Set())
     this.workCanvasCache.clear()
     this.workPages.destroyAll()
+    if (this.downloadsView && !this.downloadsView.webContents.isDestroyed()) this.downloadsView.webContents.close()
+    this.downloadsView = undefined
+    this.downloadsReady = false
     this.workPool.closeAll()
     this.work.closeAll()
     this.ownBends?.dispose()
@@ -1204,6 +1211,9 @@ export class Browser implements TabHost {
       window.main.ui.send(IPC.state, snap)
       this.workPages.broadcastStateForWindow((view) => window.main.isShown(view), snap)
       this.canvases.broadcastStateForWindow((view) => window.main.isShown(view), snap)
+      if (this.downloadsView && !this.downloadsView.webContents.isDestroyed() && this.downloadsReady && window.main.isShown(this.downloadsView)) {
+        this.downloadsView.webContents.send(IPC.state, snap)
+      }
       const { content } = window.layout
       window.main.agentBar?.show((this.main ?? this).agent?.barState(), content)
       const themeKey = `${snap.activeSpaceId}|${snap.settings.theme}|${snap.settings.chromeStyle ?? ''}|${resolved.appearance}|${resolved.backdrop}|${resolved.fallbackColor}|${resolved.gradientCss}|${resolved.grainOpacity}|${resolved.glassOpacity}|${resolved.lightness}|${resolved.contrast}|${resolved.cssVars['--sg-c0']}|${resolved.cssVars['--sg-c2']}`
@@ -1437,6 +1447,13 @@ export class Browser implements TabHost {
     space.activeItemId = id
     found.item.lastActive = Date.now()
     this.tabs.used(id)
+    if (isDownloadsUrl(found.item.url)) {
+      const view = this.ensureDownloadsView()
+      this.layout()
+      if (focus && !this.panelInFront() && !view.webContents.isDestroyed()) view.webContents.focus()
+      this.changed()
+      return
+    }
     const tab = this.liveFor(found.item)
     tab.loadIfEmpty()
     this.extensions.selectTab(tab)
@@ -1445,10 +1462,34 @@ export class Browser implements TabHost {
     this.changed()
   }
 
+  private ensureDownloadsView(): WebContentsView {
+    if (this.downloadsView && !this.downloadsView.webContents.isDestroyed()) return this.downloadsView
+    const view = uiView('downloads')
+    view.setBorderRadius(8)
+    this.downloadsView = view
+    this.downloadsReady = false
+    const wc = view.webContents
+    wc.on('before-input-event', (event, input) => {
+      this.handleInput(event, input, false, wc)
+    })
+    wc.on('dom-ready', () => {
+      this.downloadsReady = true
+      this.emit()
+    })
+    return view
+  }
+
   focusWhatIsShown(): void {
     if (!this.cur?.open) return
     const tab = this.activeTab()
     if (tab) return tab.wc.focus()
+    const activeId = this.space.activeItemId
+    const activeItem = activeId ? findItem(this.state, activeId)?.item : undefined
+    if (activeItem && isDownloadsUrl(activeItem.url)) {
+      const view = this.ensureDownloadsView()
+      if (!view.webContents.isDestroyed()) view.webContents.focus()
+      return
+    }
     const canvasId = this.space.activeItemId
     if (canvasId && findCanvas(this.state, canvasId)) return this.canvases.page(canvasId).wc.focus()
     if (canvasId && this.work.getCanvasMeta(this.space.profileId, canvasId)) {
@@ -1607,6 +1648,21 @@ export class Browser implements TabHost {
     devtools: NonNullable<AppState['layout']['devtools']>,
     loadIfEmpty = false
   ): Rectangle {
+    if (isDownloadsUrl(item.url)) {
+      const view = this.ensureDownloadsView()
+      view.setBorderRadius(8)
+      if (withBar) {
+        const { x, y, width, height } = paneRect
+        const bar = { x, y, width, height: PANE_BAR }
+        const rect = { x, y: y + PANE_BAR, width, height: Math.max(0, height - PANE_BAR) }
+        slots.push({ view, rect })
+        views.push({ id: item.id, rect, bar })
+      } else {
+        slots.push({ view, rect: paneRect })
+        views.push({ id: item.id, rect: paneRect })
+      }
+      return paneRect
+    }
     const tab = this.liveFor(item)
     if (loadIfEmpty) tab.loadIfEmpty()
     tab.view.setBorderRadius(8)
@@ -1734,6 +1790,10 @@ export class Browser implements TabHost {
   private paneView(id: ID): { view: View; wc: WebContents } | undefined {
     const tab = this.live.get(id)
     if (tab && !tab.destroyed) return { view: tab.view, wc: tab.wc }
+    const foundItem = findItem(this.state, id)?.item
+    if (foundItem && isDownloadsUrl(foundItem.url) && this.downloadsView && !this.downloadsView.webContents.isDestroyed()) {
+      return { view: this.downloadsView, wc: this.downloadsView.webContents }
+    }
     const work = this.workPages.existingPage(id)
     if (work && !work.wc.isDestroyed()) return { view: work.view, wc: work.wc }
     if (findCanvas(this.state, id)) {
@@ -2610,7 +2670,7 @@ export class Browser implements TabHost {
         ? this.space
         : this.state.spaces.find((s) => s.profileId === opener.profileId) ?? this.space)
     const item: TabItem = { id: newId(), url, title: url, lastActive: Date.now() }
-    space.today.unshift(item)
+    space.today.push(item)
     let tab: LiveTab
     if (options) {
       tab = new LiveTab(this, item.id, opener.profileId, opener.session, undefined, adoptedTabView(options))

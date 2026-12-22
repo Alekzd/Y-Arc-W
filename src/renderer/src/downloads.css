@@ -1,0 +1,284 @@
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  background: var(--panel);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: var(--type-md);
+}
+
+.dl-page {
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.dl-header {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  background: var(--panel);
+  border-bottom: 1px solid var(--panel-line);
+}
+
+.dl-header-inner {
+  max-width: 780px;
+  margin: 0 auto;
+  padding: 12px 24px;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.dl-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--text);
+  flex: none;
+}
+
+.dl-brand h1 {
+  margin: 0;
+  font-size: var(--type-2xl);
+  font-weight: 600;
+}
+
+.dl-search {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--urlfield);
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+  padding: 7px 14px;
+  color: var(--text);
+}
+
+.dl-search:focus-within {
+  border-color: var(--accent);
+}
+
+.dl-search input {
+  flex: 1;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-size: var(--type-md);
+  outline: none;
+}
+
+.dl-header-actions {
+  flex: none;
+}
+
+.dl-main {
+  flex: 1;
+  width: 100%;
+  max-width: 780px;
+  margin: 0 auto;
+  padding: 24px;
+}
+
+.dl-empty {
+  margin-top: 80px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  opacity: 0.72;
+  gap: 8px;
+}
+
+.dl-empty h2 {
+  margin: 8px 0 0;
+  font-size: var(--type-2xl);
+  font-weight: 500;
+  color: var(--text);
+}
+
+.dl-empty p {
+  margin: 0;
+  font-size: var(--type-md);
+}
+
+.dl-day {
+  margin-bottom: 24px;
+}
+
+.dl-day-title {
+  margin: 0 0 10px 4px;
+  font-size: var(--type-md);
+  font-weight: 600;
+  opacity: 0.65;
+}
+
+.dl-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.dl-card {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 16px;
+  background: var(--field);
+  border: 1px solid var(--panel-line);
+  border-radius: var(--radius-lg);
+}
+
+.dl-card.muted .dl-filename {
+  text-decoration: line-through;
+  opacity: 0.6;
+}
+
+.dl-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-md);
+  background: var(--urlfield);
+  color: var(--accent);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+
+.dl-icon.failed {
+  color: var(--danger);
+}
+
+.dl-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.dl-name-row {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.dl-filename {
+  font-size: var(--type-lg);
+  font-weight: 500;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dl-filename.link {
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  text-align: left;
+}
+
+.dl-filename.link:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+.dl-time {
+  font-size: var(--type-xs);
+  opacity: 0.6;
+  flex: none;
+}
+
+.dl-url {
+  font-size: var(--type-sm);
+  opacity: 0.65;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dl-status {
+  font-size: var(--type-sm);
+  opacity: 0.7;
+}
+
+.dl-progress-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.dl-progress {
+  flex: 1;
+  max-width: 240px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--line);
+  overflow: hidden;
+  position: relative;
+}
+
+.dl-progress > span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transition: width 120ms linear;
+}
+
+.dl-progress.indeterminate > span {
+  width: 40%;
+  animation: dl-indet 1.2s ease-in-out infinite;
+}
+
+@keyframes dl-indet {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(350%);
+  }
+}
+
+.dl-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+.dl-btn {
+  padding: 6px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--panel-line);
+  background: transparent;
+  color: var(--text);
+  font-size: var(--type-sm);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.dl-btn:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+.dl-btn.primary {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.dl-btn:disabled {
+  opacity: var(--disabled-opacity);
+  cursor: default;
+}

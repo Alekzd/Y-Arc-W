@@ -406,6 +406,25 @@ body.sea-space .top-toolbar-overlay-layer:not(.sidebar-hidden) .floating-top-chr
   flex-shrink: 0;
 }
 
+.top-toolbar-downloads {
+  position: relative;
+}
+
+.top-toolbar-downloads.downloading {
+  color: var(--accent);
+}
+
+.top-toolbar-downloads .download-progress-dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 1.5px var(--urlfield);
+}
+
 .top-toolbar-caption-spacer {
   flex: none;
   height: 100%;

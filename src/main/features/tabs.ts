@@ -4,7 +4,7 @@ import { effectiveArchiveHours } from '../../shared/settings.ts'
 import { MAX_PANES, paneIds, planTidyToday, removeFromSplits, restoreTodayOrder, splitOf } from '../../shared/split.ts'
 import { containsNode, findCanvas, findFolder, findInPinned, findItem, profileOfItem, reorderSpaceCanvas, spaceItems, stripKind, walkPinned, type FoundItem } from '../../shared/tree.ts'
 import type { ID, PinnedCanvas, PinnedFolder, PinnedNode, PinnedTab, Space, SplitAt, TabItem } from '../../shared/types'
-import { hostOf, resolveInput } from '../../shared/url.ts'
+import { DOWNLOADS_URL, hostOf, isDownloadsUrl, resolveInput } from '../../shared/url.ts'
 import type { Browser } from '../browser'
 import { MAX_ARCHIVE, newId } from '../core/store.ts'
 import type { LiveTab } from '../core/tab'
@@ -46,19 +46,29 @@ export class Tabs {
 
   takeInAsTodayTab(tab: LiveTab, space: Space): ID {
     const item: TabItem = { id: newId(), url: tab.wc.getURL(), title: tab.wc.getTitle(), favicon: tab.favicon, lastActive: Date.now() }
-    space.today.unshift(item)
+    space.today.push(item)
     tab.itemId = item.id
     this.browser.live.set(item.id, tab)
     return item.id
   }
 
-  newTab(url: string, opts: { activate?: boolean; spaceId?: ID } = {}): TabItem {
+  newTab(url: string, opts: { activate?: boolean; spaceId?: ID; title?: string } = {}): TabItem {
     const space = (opts.spaceId && this.browser.store.space(opts.spaceId)) || this.browser.space
-    const item: TabItem = { id: newId(), url, title: url, lastActive: Date.now() }
-    space.today.unshift(item)
+    const item: TabItem = { id: newId(), url, title: opts.title ?? url, lastActive: Date.now() }
+    space.today.push(item)
     if (opts.activate !== false) this.browser.activate(item.id)
     else this.browser.changed()
     return item
+  }
+
+  openDownloads(): TabItem {
+    const space = this.browser.space
+    const existing = spaceItems(this.browser.state, space).find((item) => isDownloadsUrl(item.url))
+    if (existing) {
+      this.browser.activate(existing.id)
+      return existing
+    }
+    return this.newTab(DOWNLOADS_URL, { title: 'Downloads' })
   }
 
   open(input: string, where: 'tab' | 'current' | 'split' | 'background' | 'little' = 'tab', splitAt?: SplitAt): void {
@@ -66,6 +76,10 @@ export class Tabs {
     if (/^chrome:\/\/extensions(?:\/|\?|$)/i.test(trimmed)) {
       const extensionId = URL.parse(trimmed)?.searchParams.get('id') || undefined
       this.browser.setOverlay({ kind: 'settings', section: 'extensions', extensionId })
+      return
+    }
+    if (isDownloadsUrl(trimmed)) {
+      this.openDownloads()
       return
     }
     const url = resolveInput(input, this.browser.state.settings.searchEngine)
@@ -349,7 +363,7 @@ export class Tabs {
     } else {
       const unpinned = stripKind(item)
       delete unpinned.savedUrl
-      space.today.unshift(unpinned)
+      space.today.push(unpinned)
       this.browser.toast('Unpinned tab')
     }
     if (splitOf(space.splits, id)) this.browser.relayout()
@@ -493,7 +507,7 @@ export class Tabs {
     found.loc.list.splice(found.loc.index, 1)
     const item = stripKind(found.item)
     if (found.loc.kind === 'pinned') target.pinned.push({ ...item, kind: 'tab' })
-    else target.today.unshift(item)
+    else target.today.push(item)
     if (from.profileId !== target.profileId) this.browser.dropLive(id)
     this.finishDetach([detached], { layoutDirty: true })
   }

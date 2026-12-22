@@ -3,7 +3,7 @@ import { BrowserWindow, WebContentsView, type BrowserWindowConstructorOptions, t
 import { join } from 'node:path'
 import { guardUi, uiOrigin, uiPageUrl } from './ui-origin'
 
-export type RendererPage = 'index' | 'overlay' | 'little' | 'prompt' | 'float' | 'canvas' | 'work' | 'agent-bar'
+export type RendererPage = 'index' | 'overlay' | 'little' | 'prompt' | 'float' | 'canvas' | 'work' | 'agent-bar' | 'downloads'
 
 function uiWebPreferences() {
   return {

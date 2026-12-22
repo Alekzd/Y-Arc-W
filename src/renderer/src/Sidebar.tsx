@@ -1168,12 +1168,8 @@ function BottomBar({ ctx }: { ctx: Ctx }) {
   const [draggingSpaceId, setDraggingSpaceId] = useState<ID>()
   const [spaceDrop, setSpaceDrop] = useState<{ id: ID; pos: 'before' | 'after' }>()
   const spacesWheelRef = useRef({ delta: 0, at: 0, cooldownUntil: 0, lockedUntilGap: false })
-  const downloading = state.downloads.some((download) => download.state === 'progressing')
   return (
     <div className="bottombar">
-      <button className="icon-btn" title="Library" onClick={() => dispatch({ type: 'overlay', mode: { kind: 'library', tab: downloading ? 'downloads' : 'archive' } })}>
-        <Icon name={downloading ? 'download' : 'archive'} />
-      </button>
       <div
         className="spaces"
         onWheel={(event) => {

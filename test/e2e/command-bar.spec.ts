@@ -32,8 +32,8 @@ test('Ctrl/Cmd+T on a web page opens the command bar', async () => {
   await expect.poll(overlayKind).toBe('command')
   await input.fill(`${base}/two`)
   await input.press('Enter')
-  await expect.poll(async () => (await space()).today.map((tab) => tab.url)).toEqual([`${base}/two`, `${base}/one`])
-  expect((await space()).today[1].id).toBe(one)
+  await expect.poll(async () => (await space()).today.map((tab) => tab.url)).toEqual([`${base}/one`, `${base}/two`])
+  expect((await space()).today[0].id).toBe(one)
 })
 
 test('the command bar finds an open tab and switches to it', async () => {
@@ -252,5 +252,5 @@ test('custom shortcuts support both direct website URLs and %s search templates'
   await input2.fill('find hello world')
   await expect(bar2.locator('.result').first()).toContainText('Search Local Search')
   await input2.press('Enter')
-  await expect.poll(async () => (await space()).today[0]?.url).toBe(`${base}/search?q=hello%20world`)
+  await expect.poll(async () => (await space()).today.at(-1)?.url).toBe(`${base}/search?q=hello%20world`)
 })
