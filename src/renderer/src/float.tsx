@@ -1,3 +1,4 @@
+import { isYouTubeUrl } from '../../shared/url'
 import { useEffect, useRef, useState, type MouseEvent, type PointerEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { FloatOp, FloatState } from '../../shared/ipc'
@@ -81,7 +82,7 @@ function App() {
         <button className="float-btn" onClick={() => send({ kind: 'minimize' })} title="Keep Playing in the Sidebar">
           <Icon name="minus" size={15} stroke={2.2} />
         </button>
-        <button className="float-btn" onClick={() => send({ kind: 'close' })} title="Close (pauses the video)">
+        <button className="float-btn" onClick={() => send({ kind: 'close' })} title={s && isYouTubeUrl(s.url) ? "Close Picture in Picture" : "Close (pauses the video)"}>
           <Icon name="x" size={14} stroke={2.2} />
         </button>
       </div>

@@ -1889,6 +1889,7 @@ export class Browser implements TabHost {
   /** A page can be in one window only: one another window shows moves here, and that window shows a still of it. */
   private show(slots: ViewSlot[]): void {
     // A view has one parent: the floating video goes back into its page first.
+    if (this.media.detachedVideoView) slots = slots.filter((slot) => slot.view !== this.media.detachedVideoView)
     this.media.takeBackFloating(slots.map((slot) => slot.view))
     for (const other of this.wins) {
       if (other === this.cur || !other.open) continue

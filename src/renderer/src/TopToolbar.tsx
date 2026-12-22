@@ -4,7 +4,7 @@ import { hasBookmarkUrl } from '../../shared/bookmarks'
 import { paneIds } from '../../shared/split'
 import { spaceCanvases } from '../../shared/tree'
 import type { AppState } from '../../shared/types'
-import { isDownloadsUrl } from '../../shared/url'
+import { isDownloadsUrl, isYouTubeUrl } from '../../shared/url'
 import { zoomFactorToPercent } from '../../shared/zoom'
 import { activeSpace, activeTab, cx, dispatch, displayHost, isMac, shortcutLabel } from './api'
 import { ExtensionBar } from './ExtensionBar'
@@ -238,6 +238,18 @@ export function TopToolbar({ state, floating }: { state: AppState; floating?: bo
                 Split
               </button>
             ) : null}
+
+            {live && !state.peek && space.activeItemId && isYouTubeUrl(url) && (
+              <button
+                type="button"
+                className="icon-btn"
+                title="Picture in Picture"
+                aria-pressed={state.media.floating === space.activeItemId}
+                onClick={() => dispatch({ type: 'media', id: space.activeItemId!, op: 'float' })}
+              >
+                <Icon name="pip" size={15} />
+              </button>
+            )}
 
             {live && zoomPct !== 100 ? (
               <button

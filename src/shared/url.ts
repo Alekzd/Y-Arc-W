@@ -12,6 +12,11 @@ export function searchUrl(query: string, engine: SearchEngine): string {
   return SEARCH_ENGINES[engine].url.replace('%s', encodeURIComponent(query))
 }
 
+export function isYouTubeUrl(url: string): boolean {
+  const parsed = URL.parse(url)
+  return !!parsed && /^https?:$/.test(parsed.protocol) && /(^|\.)(youtube\.com|youtu\.be)$/.test(parsed.hostname)
+}
+
 export const DOWNLOADS_URL = 'yarc://downloads'
 
 export function isDownloadsUrl(url: string | undefined): boolean {

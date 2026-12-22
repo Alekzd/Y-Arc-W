@@ -108,3 +108,34 @@ test('a video paused before you leave its tab gets no player and no card', async
 
   expect((await state()).media).toEqual({ cards: [], floating: undefined, videos: [] })
 })
+
+test('YouTube keeps playing in the background and floats only on request', async () => {
+  await openTab('/home')
+  await app.evaluate((_electron, origin) => {
+    const session = (globalThis as any).arcBrowser.activeTab().wc.session
+    session.protocol.handle('https', () => fetch(origin + '/video-page'))
+  }, base)
+  const video = await openTab('https://www.youtube.com/watch?v=local')
+  await expect.poll(() => isPlaying(video)).toBe(true)
+  await openTab('/after-video')
+  await expect.poll(async () => (await state()).media.cards).toContain(video)
+  expect(await floatingPlayer()).toBeNull()
+  expect(await isPlaying(video)).toBe(true)
+
+  await dispatch({ type: 'activate', id: video })
+  const button = (await sidebar()).getByRole('button', { name: 'Picture in Picture', exact: true })
+  await button.click()
+  await untilFloating(video)
+  await button.click()
+  await expect.poll(() => floatingPlayer()).toBeNull()
+  expect(await isPlaying(video)).toBe(true)
+  await button.click()
+  await untilFloating(video)
+  await openTab('/another-tab')
+  expect(await floatingPlayer()).not.toBeNull()
+  await app.evaluate(() => (globalThis as any).arcBrowser.media.floating.window.close())
+  await expect.poll(() => floatingPlayer()).toBeNull()
+  expect(await isPlaying(video)).toBe(true)
+  await dispatch({ type: 'activate', id: video })
+  expect(await inTab(video, 'document.querySelector("video").paused')).toBe(false)
+})

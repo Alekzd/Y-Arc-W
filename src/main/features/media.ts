@@ -1,6 +1,7 @@
 import { screen, type View } from 'electron'
 import { setTimeout as sleep } from 'node:timers/promises'
 import type { Action } from '../../shared/actions'
+import { isYouTubeUrl } from '../../shared/url'
 import { findItem } from '../../shared/tree'
 import type { AppState, ID } from '../../shared/types'
 import type { Browser } from '../browser'
@@ -20,6 +21,7 @@ export class Media implements FloatingHost {
   readonly floating: FloatingPlayer
   state: MediaState = mediaState.emptyMedia()
   onScreen = new Set<ID>()
+  private floatingFromVisibleTab: ID | undefined
   private readonly videoTabs = new Set<ID>()
 
   constructor(browser: Browser) {
@@ -36,6 +38,7 @@ export class Media implements FloatingHost {
   }
 
   reset(): void {
+    this.floatingFromVisibleTab = undefined
     this.floating.dispose()
     this.state = mediaState.emptyMedia()
     this.onScreen.clear()
@@ -47,6 +50,10 @@ export class Media implements FloatingHost {
     this.onScreen = nowOnScreen
     for (const id of nowOnScreen) if (!before.has(id)) this.change(mediaState.shown(this.state, id))
     for (const id of before) if (!nowOnScreen.has(id)) void this.tabLeft(id)
+  }
+
+  get detachedVideoView(): View | undefined {
+    return this.floatingFromVisibleTab && this.floating.tabId === this.floatingFromVisibleTab ? this.floating.view : undefined
   }
 
   takeBackFloating(views: View[]): void {
@@ -76,16 +83,21 @@ export class Media implements FloatingHost {
 
   backToTab(id: ID): void {
     if (!findItem(this.browser.state, id)) return
+    if (this.floatingFromVisibleTab === id) this.minimizeFloating()
     this.browser.focusWindow()
     this.browser.activate(id)
   }
 
   minimizeFloating(): void {
-    this.change(mediaState.minimize(this.state))
+    if (this.state.floating && this.onScreen.has(this.state.floating)) {
+      this.change(mediaState.shown(this.state, this.state.floating))
+      this.browser.relayout()
+    } else this.change(mediaState.minimize(this.state))
   }
 
   closeFloating(): void {
     const tab = this.state.floating ? this.browser.live.get(this.state.floating) : undefined
+    if (tab && isYouTubeUrl(tab.wc.getURL())) return this.minimizeFloating()
     if (tab) void pauseMedia(tab.wc)
     this.change(mediaState.closeFloating(this.state))
   }
@@ -99,10 +111,24 @@ export class Media implements FloatingHost {
     }
     if (!tab || tab.destroyed) return this.change(mediaState.closed(this.state, id))
     if (op === 'toggle') return void (await toggleMedia(tab.wc))
+    if (this.onScreen.has(id) && isYouTubeUrl(tab.wc.getURL())) {
+      if (this.floating.tabId === id) return this.minimizeFloating()
+      const wanted = () => this.onScreen.has(id) && !tab.destroyed && isYouTubeUrl(tab.wc.getURL())
+      if (await this.floating.open(tab, this.floatAnchor(), wanted)) {
+        this.floatingFromVisibleTab = id
+        this.change(mediaState.float(this.state, id))
+        this.browser.relayout()
+      } else if (wanted()) this.browser.toast('Play a video to use Picture in Picture')
+      return
+    }
     if (!this.onScreen.has(id)) await this.floatTab(tab, () => this.outOfSight(id, tab))
   }
 
   private async tabLeft(id: ID): Promise<void> {
+    if (this.floatingFromVisibleTab === id) {
+      this.floatingFromVisibleTab = undefined
+      return
+    }
     const tab = this.browser.live.get(id)
     if (!tab || tab.destroyed || (!tab.playing && !tab.wc.isCurrentlyAudible())) return
     const found = await probeMedia(tab.wc)
@@ -112,7 +138,7 @@ export class Media implements FloatingHost {
     const playing: LeftWith = found === null ? (tab.wc.isCurrentlyAudible() ? 'audio' : 'nothing') : found === 'audio' ? 'audio' : 'video'
     if (playing === 'video') this.videoTabs.add(id)
     else this.videoTabs.delete(id)
-    const next = mediaState.left(this.state, id, playing, this.browser.state.settings.floatVideos)
+    const next = mediaState.left(this.state, id, playing, this.browser.state.settings.floatVideos && !isYouTubeUrl(tab.wc.getURL()))
     if (next.floating !== id) return this.change(next)
     await this.floatTab(tab, stillOutOfSight)
   }
@@ -138,6 +164,7 @@ export class Media implements FloatingHost {
     const before = this.state
     if (next === before) return
     this.state = next
+    if (next.floating !== this.floatingFromVisibleTab) this.floatingFromVisibleTab = undefined
     if (before.floating && before.floating !== next.floating && this.floating.tabId === before.floating) this.floating.release()
     this.browser.emitSoon()
   }
