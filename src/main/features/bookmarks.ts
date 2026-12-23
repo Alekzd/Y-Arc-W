@@ -27,7 +27,7 @@ const FAVICON_BACKFILL_CONCURRENCY = 4
 const FAVICON_FETCH_TIMEOUT_MS = 4000
 const FAVICON_HTML_MAX_BYTES = 64 * 1024
 const ORIGIN_CACHE_MAX = 500
-const MAX_AUTO_BACKFILL_ORIGINS = 12
+const MAX_AUTO_BACKFILL_ORIGINS = 40
 const NEGATIVE_TTL_MS = 30 * 60_000
 const BLOCKED_METADATA_HOSTS = new Set(['169.254.169.254', '169.254.170.2', 'metadata.google.internal', 'fd00:ec2::254'])
 
@@ -78,6 +78,14 @@ function extractIconLinks(html: string, baseUrl: string): string[] {
     const isIcon = tokens.includes('icon')
     const isAppleTouch = tokens.includes('apple-touch-icon') || tokens.includes('apple-touch-icon-precomposed')
     if (!isIcon && !isAppleTouch) continue
+    if (/^data:image\//i.test(hrefRaw)) {
+      if (!seen.has(hrefRaw)) {
+        seen.add(hrefRaw)
+        if (isIcon) primary.push(hrefRaw)
+        else fallback.push(hrefRaw)
+      }
+      continue
+    }
     const resolved = URL.parse(hrefRaw, baseUrl)
     if (!resolved || (resolved.protocol !== 'http:' && resolved.protocol !== 'https:')) continue
     if (seen.has(resolved.href)) continue
@@ -277,25 +285,33 @@ export class Bookmarks {
   private async fetchOriginFavicon(session: Session, origin: string, pageUrl: string, force = false): Promise<string | undefined> {
     if (!isAllowedRemoteUrl(origin) || !isAllowedRemoteUrl(pageUrl)) return undefined
     const allowLoopback = isLoopbackHost(pageUrl)
-    const direct = await this.fetchFaviconWithTimeout(session, `${origin}/favicon.ico`, allowLoopback)
-    if (direct || !force) return direct
+    const direct = await this.fetchFaviconWithTimeout(session, `${origin}/favicon.ico`, allowLoopback, pageUrl, force)
+    if (direct) return direct
 
     const htmlHead = await this.fetchHtmlHead(session, pageUrl)
     if (!htmlHead) return undefined
     const candidates = extractIconLinks(htmlHead.html, htmlHead.finalUrl).filter(
-      (candidateUrl) => isAllowedRemoteUrl(candidateUrl) && (allowLoopback || !isLoopbackHost(candidateUrl))
+      (candidateUrl) => /^data:image\//i.test(candidateUrl) || (isAllowedRemoteUrl(candidateUrl) && (allowLoopback || !isLoopbackHost(candidateUrl)))
     )
-    for (const candidateUrl of candidates.slice(0, 3)) {
-      const icon = await this.fetchFaviconWithTimeout(session, candidateUrl, allowLoopback)
+    for (const candidateUrl of candidates.slice(0, 4)) {
+      const icon = await this.fetchFaviconWithTimeout(session, candidateUrl, allowLoopback, htmlHead.finalUrl, force)
       if (icon) return icon
     }
     return undefined
   }
 
-  private async fetchFaviconWithTimeout(session: Session, iconUrl: string, allowLoopback: boolean): Promise<string | undefined> {
-    if (!isAllowedRemoteUrl(iconUrl)) return undefined
-    if (!allowLoopback && isLoopbackHost(iconUrl)) return undefined
-    return await faviconData(session, iconUrl, AbortSignal.timeout(FAVICON_FETCH_TIMEOUT_MS))
+  private async fetchFaviconWithTimeout(
+    session: Session,
+    iconUrl: string,
+    allowLoopback: boolean,
+    referrer?: string,
+    bypassCache = false
+  ): Promise<string | undefined> {
+    if (!/^data:image\//i.test(iconUrl)) {
+      if (!isAllowedRemoteUrl(iconUrl)) return undefined
+      if (!allowLoopback && isLoopbackHost(iconUrl)) return undefined
+    }
+    return await faviconData(session, iconUrl, AbortSignal.timeout(FAVICON_FETCH_TIMEOUT_MS), { referrer, bypassCache })
   }
 
   private async fetchHtmlHead(session: Session, pageUrl: string): Promise<{ html: string; finalUrl: string } | undefined> {
@@ -382,6 +398,7 @@ export class Bookmarks {
     if (!insertBookmark(nodes, item, folderId)) return
     this.browser.changed()
     this.browser.toast('Bookmarked')
+    if (!resolvedFavicon) void this.backfillFavicons(profileId)
   }
 
   addFolder(profileId: ID, title: string, section: BookmarkSection = 'bar', folderId?: ID): void {
