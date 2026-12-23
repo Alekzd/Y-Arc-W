@@ -111,9 +111,9 @@ export class Media implements FloatingHost {
     }
     if (!tab || tab.destroyed) return this.change(mediaState.closed(this.state, id))
     if (op === 'toggle') return void (await toggleMedia(tab.wc))
-    if (this.onScreen.has(id) && isYouTubeUrl(tab.wc.getURL())) {
+    if (this.onScreen.has(id)) {
       if (this.floating.tabId === id) return this.minimizeFloating()
-      const wanted = () => this.onScreen.has(id) && !tab.destroyed && isYouTubeUrl(tab.wc.getURL())
+      const wanted = () => this.onScreen.has(id) && !tab.destroyed
       if (await this.floating.open(tab, this.floatAnchor(), wanted)) {
         this.floatingFromVisibleTab = id
         this.change(mediaState.float(this.state, id))

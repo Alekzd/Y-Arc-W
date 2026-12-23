@@ -317,6 +317,12 @@ body.sea-space .top-toolbar-overlay-layer:not(.sidebar-hidden) .floating-top-chr
   color: var(--accent);
 }
 
+.top-url-pip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
 .top-url-zoom:active,
 .top-url-split:active {
   transform: scale(0.95);

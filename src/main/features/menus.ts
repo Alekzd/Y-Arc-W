@@ -7,7 +7,7 @@ import { COMPACT_MODE_POLICIES, normalizeCompactModePolicy } from '../../shared/
 import { paneIds, splitMenuModel } from '../../shared/split'
 import { findCanvas, findFolder, findItem, isAwayFromSaved, spaceCanvases, spaceItems, walkPinned } from '../../shared/tree'
 import { THEMES } from '../../shared/settings'
-import { hostOf, SEARCH_ENGINES, searchUrl, withoutTracking } from '../../shared/url'
+import { hostOf, isYouTubeUrl, SEARCH_ENGINES, searchUrl, withoutTracking } from '../../shared/url'
 import { bindingLabel, commandTitle, type CommandId } from '../../shared/keymap'
 import type { Browser } from '../browser'
 import { chromeInstalled } from '../core/chrome'
@@ -182,7 +182,13 @@ export function buildContextMenu(browser: Browser, tab: LiveTab, p: ContextMenuP
       { label: 'Loop', type: 'checkbox', checked: p.mediaFlags.isLooping, click: () => void controlMediaAt(wc, p.x, p.y, 'toggleLoop', mediaOpts) }
     )
     if (p.mediaType === 'video') {
-      items.push({ label: 'Picture in Picture', click: () => void controlMediaAt(wc, p.x, p.y, 'pip', mediaOpts) })
+      items.push({
+        label: browser.media.state.floating === tab.itemId ? 'Exit Picture in Picture' : 'Picture in Picture',
+        click: () => {
+          if (browser.live.has(tab.itemId)) void browser.dispatch({ type: 'media', id: tab.itemId, op: 'float' })
+          else void controlMediaAt(wc, p.x, p.y, 'pip', mediaOpts)
+        }
+      })
     }
     if (p.srcURL && isHttp(p.srcURL)) {
       items.push(
@@ -540,7 +546,15 @@ export function buildItemMenu(browser: Browser, id: string, selectedIds?: ID[]):
     const move = moveToSpaceItem(browser, id, loc.spaceId)
     if (move) items.push(move)
   }
-  if (live) items.push({ label: live.wc.isAudioMuted() ? 'Unmute Tab' : 'Mute Tab', click: d({ type: 'mute', id }) })
+  if (live) {
+    items.push({ label: live.wc.isAudioMuted() ? 'Unmute Tab' : 'Mute Tab', click: d({ type: 'mute', id }) })
+    if (live.playing || isYouTubeUrl(url) || browser.media.state.floating === id) {
+      items.push({
+        label: browser.media.state.floating === id ? 'Exit Picture in Picture' : 'Picture in Picture',
+        click: d({ type: 'media', id, op: 'float' })
+      })
+    }
+  }
   if (chromeInstalled()) items.push({ label: 'Open in Chrome', click: d({ type: 'openInChrome', id }) })
   const showClose = loc.kind === 'today' || !!live || inSplit || !!(item.savedUrl && isAwayFromSaved(item, url))
   if (live || showClose) items.push({ type: 'separator' })

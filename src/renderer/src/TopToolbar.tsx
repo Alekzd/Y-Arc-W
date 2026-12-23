@@ -242,12 +242,14 @@ export function TopToolbar({ state, floating }: { state: AppState; floating?: bo
             {live && !state.peek && space.activeItemId && isYouTubeUrl(url) && (
               <button
                 type="button"
-                className="icon-btn"
+                className={cx('top-url-split top-url-pip', state.media.floating === space.activeItemId && 'active')}
                 title="Picture in Picture"
+                aria-label="Picture in Picture"
                 aria-pressed={state.media.floating === space.activeItemId}
                 onClick={() => dispatch({ type: 'media', id: space.activeItemId!, op: 'float' })}
               >
-                <Icon name="pip" size={15} />
+                <Icon name="pip" size={13} />
+                <span>PiP</span>
               </button>
             )}
 
