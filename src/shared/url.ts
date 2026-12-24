@@ -14,7 +14,20 @@ export function searchUrl(query: string, engine: SearchEngine): string {
 
 export function isYouTubeUrl(url: string): boolean {
   const parsed = URL.parse(url)
-  return !!parsed && /^https?:$/.test(parsed.protocol) && /(^|\.)(youtube\.com|youtu\.be)$/.test(parsed.hostname)
+  return !!parsed && /^https?:$/.test(parsed.protocol) && /(^|\.)(youtube\.com|youtu\.be|youtube-nocookie\.com)$/i.test(parsed.hostname)
+}
+
+export function isShortFormVideoUrl(url: string): boolean {
+  const parsed = URL.parse(url)
+  if (!parsed || !/^https?:$/.test(parsed.protocol)) return false
+  const host = parsed.hostname.toLowerCase()
+  const path = parsed.pathname.toLowerCase()
+  if (/(^|\.)(youtube\.com|youtu\.be|youtube-nocookie\.com)$/.test(host) && path.startsWith('/shorts')) return true
+  if (/(^|\.)tiktok\.com$/.test(host)) return true
+  if (/(^|\.)instagram\.com$/.test(host) && (path.startsWith('/reel') || path.startsWith('/reels'))) return true
+  if (/(^|\.)(facebook\.com|fb\.watch)$/.test(host) && (host.endsWith('fb.watch') || path.startsWith('/reel'))) return true
+  if (/(^|\.)google\.[a-z.]+$/.test(host) && path.startsWith('/search')) return true
+  return false
 }
 
 export const DOWNLOADS_URL = 'yarc://downloads'

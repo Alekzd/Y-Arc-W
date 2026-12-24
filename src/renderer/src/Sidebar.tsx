@@ -518,17 +518,20 @@ export function Sidebar({ state, floating }: { state: AppState; floating?: boole
             ) : null}
           </div>
 
-          <div ref={newTabRow} className={cx('row newtab', state.newTabOpen && 'active')} onClick={() => dispatch({ type: 'overlay', mode: { kind: 'command', target: 'tab' } })}>
-            <Icon name="plus" size={15} />
-            <span className="title">New Tab</span>
-          </div>
-
           <div
             className={cx('today-drop-zone', hint && 'section' in hint && hint.section === 'today' && 'drop-into')}
             data-testid="sidebar-blank-drop-zone"
             {...blankDropHandlers('today', space.today.length, { stopPropagation: true })}
           >
             <SidebarList list={space.today} ctx={ctx} section="today" onDrop={onDrop} />
+            <div
+              ref={newTabRow}
+              className={cx('row newtab', state.newTabOpen && 'active')}
+              onClick={() => dispatch({ type: 'overlay', mode: { kind: 'command', target: 'tab' } })}
+            >
+              <Icon name="plus" size={15} />
+              <span className="title">New Tab</span>
+            </div>
           </div>
         </div>
       </div>

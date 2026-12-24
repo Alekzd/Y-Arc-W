@@ -138,4 +138,11 @@ test('YouTube keeps playing in the background and floats only on request', async
   expect(await isPlaying(video)).toBe(true)
   await dispatch({ type: 'activate', id: video })
   expect(await inTab(video, 'document.querySelector("video").paused')).toBe(false)
+
+  // YouTube Shorts must also never auto-float when switching tabs.
+  const shorts = await openTab('https://www.youtube.com/shorts/local-short')
+  await expect.poll(() => isPlaying(shorts)).toBe(true)
+  await openTab('/after-shorts')
+  await expect.poll(async () => (await state()).media.cards).toContain(shorts)
+  expect(await floatingPlayer()).toBeNull()
 })

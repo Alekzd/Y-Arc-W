@@ -23,6 +23,8 @@ if (app.isPackaged && ['remote-debugging-port', 'remote-debugging-pipe'].some((s
 
 // Chromium offers pages FedCM, but Electron has no sign-in prompt for it: Google's library asks it, gets "dismissed" and never opens its popup.
 app.commandLine.appendSwitch('disable-blink-features', 'FedCm')
+// Prevent Chromium from auto-entering Picture-in-Picture on YouTube Shorts / video tabs without explicit user action.
+app.commandLine.appendSwitch('disable-features', 'AutoPictureInPictureForVideoPlayback')
 
 if (process.env.YARC_USER_DATA) app.setPath('userData', process.env.YARC_USER_DATA)
 else app.setPath('userData', profileDir(app.getPath('appData'), app.isPackaged ? 'YARC Work' : 'YARC Work (dev)'))

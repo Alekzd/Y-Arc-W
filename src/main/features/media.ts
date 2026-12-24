@@ -1,7 +1,7 @@
 import { screen, type View } from 'electron'
 import { setTimeout as sleep } from 'node:timers/promises'
 import type { Action } from '../../shared/actions'
-import { isYouTubeUrl } from '../../shared/url'
+import { isShortFormVideoUrl, isYouTubeUrl } from '../../shared/url'
 import { findItem } from '../../shared/tree'
 import type { AppState, ID } from '../../shared/types'
 import type { Browser } from '../browser'
@@ -97,7 +97,8 @@ export class Media implements FloatingHost {
 
   closeFloating(): void {
     const tab = this.state.floating ? this.browser.live.get(this.state.floating) : undefined
-    if (tab && isYouTubeUrl(tab.wc.getURL())) return this.minimizeFloating()
+    const itemUrl = tab ? findItem(this.browser.state, tab.itemId)?.item.url ?? '' : ''
+    if (tab && (isYouTubeUrl(tab.wc.getURL()) || isYouTubeUrl(itemUrl))) return this.minimizeFloating()
     if (tab) void pauseMedia(tab.wc)
     this.change(mediaState.closeFloating(this.state))
   }
@@ -138,9 +139,27 @@ export class Media implements FloatingHost {
     const playing: LeftWith = found === null ? (tab.wc.isCurrentlyAudible() ? 'audio' : 'nothing') : found === 'audio' ? 'audio' : 'video'
     if (playing === 'video') this.videoTabs.add(id)
     else this.videoTabs.delete(id)
-    const next = mediaState.left(this.state, id, playing, this.browser.state.settings.floatVideos && !isYouTubeUrl(tab.wc.getURL()))
+    const allowAutoFloat = this.browser.state.settings.floatVideos && !this.suppressAutoFloat(tab, id, found)
+    const next = mediaState.left(this.state, id, playing, allowAutoFloat)
     if (next.floating !== id) return this.change(next)
     await this.floatTab(tab, stillOutOfSight)
+  }
+
+  private suppressAutoFloat(tab: LiveTab, id: ID, found: Awaited<ReturnType<typeof probeMedia>>): boolean {
+    const liveUrl = tab.wc.getURL()
+    const itemUrl = findItem(this.browser.state, id)?.item.url ?? ''
+    if (isYouTubeUrl(liveUrl) || isYouTubeUrl(itemUrl) || isShortFormVideoUrl(liveUrl) || isShortFormVideoUrl(itemUrl)) return true
+    // Portrait / vertical short-form videos (e.g. 9:16 YouTube Shorts, Reels, TikTok embeds) never auto-float without user request.
+    if (found && typeof found === 'object' && found.height > found.width) return true
+    try {
+      const frames = tab.wc.mainFrame?.framesInSubtree ?? []
+      for (const frame of frames) {
+        if (frame.url && (isYouTubeUrl(frame.url) || isShortFormVideoUrl(frame.url))) return true
+      }
+    } catch {
+      // ignore destroyed frame access
+    }
+    return false
   }
 
   private outOfSight(id: ID, tab: LiveTab): boolean {
