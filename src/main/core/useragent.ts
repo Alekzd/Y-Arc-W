@@ -1,33 +1,19 @@
-/** Drops only the app-name token: Google sign-in rejects a Chrome UA without Chrome's client hints (docs/electron-notes.md). */
+/** Drops only the app-name token: sites checking UA/client-hint consistency reject forged Chrome headers without Chrome's navigator.userAgentData (docs/electron-notes.md). */
 export function browserUserAgent(fallback: string): string {
   return fallback.replace(/\(KHTML, like Gecko\) .*?Chrome\//, '(KHTML, like Gecko) Chrome/')
 }
 
 /**
- * Hosts that MUST keep the Electron token and receive NO forged Sec-CH-UA headers.
- * accounts.google.com compares UA against navigator.userAgentData.brands (which only contains Chromium in Electron)
- * and rejects login with /v3/signin/rejected if Electron/ is stripped.
+ * Only hosts whose web app misdetects "Electron/" as their own native desktop client
+ * (e.g. Microsoft Teams/M365 redirecting meeting/web routes to desktop-only assets, or
+ * Electron-based web apps like Notion/Figma/Slack/Discord/Linear gating browser features).
+ * Never add sites protected by strict UA/Client-Hints consistency checks (Google sign-in,
+ * SoundCloud/DataDome, Cloudflare, social/e-commerce WAFs), where partial spoofing breaks
+ * consistency between first-party and third-party requests.
  */
 const EXCLUDED_IDENTITY_HOSTS = new Set(['accounts.google.com'])
 
-/** Exact hostnames (e.g. Google Workspace web apps, keeping accounts.google.com untouched). */
 const CHROME_IDENTITY_EXACT_HOSTS = [
-  // Google Workspace & AI web apps (excludes accounts.google.com)
-  'mail.google.com',
-  'drive.google.com',
-  'docs.google.com',
-  'sheets.google.com',
-  'slides.google.com',
-  'meet.google.com',
-  'calendar.google.com',
-  'classroom.google.com',
-  'chat.google.com',
-  'gemini.google.com',
-  'aistudio.google.com',
-  'colab.research.google.com',
-  'console.cloud.google.com',
-  'cloud.google.com',
-  // Microsoft Teams / Outlook / OneDrive direct hosts
   'teams.microsoft.com',
   'teams.live.com',
   'teams.cloud.microsoft',
@@ -38,51 +24,19 @@ const CHROME_IDENTITY_EXACT_HOSTS = [
   'onedrive.live.com'
 ]
 
-/** Root domains (exact + all subdomains) that require Chrome UA + Sec-CH-UA Client Hints. */
 const CHROME_IDENTITY_DOMAINS = [
-  // Microsoft 365, Office, SharePoint, Entra/Azure
+  // Microsoft 365 / Office web apps
   'cloud.microsoft',
   'office.com',
   'office365.com',
   'sharepoint.com',
-  'microsoft.com',
-  'microsoftonline.com',
-  'live.com',
-  'azure.com',
-  // Meta / Social
-  'facebook.com',
-  'messenger.com',
-  'instagram.com',
-  'threads.net',
-  'whatsapp.com',
-  // Media & Audio
-  'soundcloud.com',
-  'spotify.com',
-  'zingmp3.vn',
-  // AI, Dev & Productivity Workflow
-  'chatgpt.com',
-  'openai.com',
-  'claude.ai',
-  'anthropic.com',
-  'perplexity.ai',
-  'github.com',
+  // Web apps that ship an Electron desktop client and branch on "Electron/" in UA
   'figma.com',
   'notion.so',
   'notion.site',
   'discord.com',
   'slack.com',
-  'linear.app',
-  'canva.com',
-  'coursera.org',
-  'vercel.com',
-  'cloudflare.com',
-  // Vietnam Daily Workflow
-  'zalo.me',
-  'shopee.vn',
-  'lazada.vn',
-  'tiki.vn',
-  'tiktok.com',
-  'momo.vn'
+  'linear.app'
 ]
 
 const CHROME_IDENTITY_EXACT_SET = new Set(CHROME_IDENTITY_EXACT_HOSTS)
@@ -115,7 +69,7 @@ export function chromeBrands(major: number): string {
   return major % 2 === 0 ? `${grease}, ${chromium}` : `${chromium}, ${grease}`
 }
 
-/** Electron sends none of Chrome's client hints; the sites that want Chrome's identity get them, as Chrome sends them. */
+/** Electron sends none of Chrome's client hints; only Electron-app web hosts that branch on UA get them. */
 export function clientHintsFor(url: string, chromeVersion: string, platform: string): Record<string, string> {
   if (!wantsChromeIdentity(url)) return {}
   return { 'sec-ch-ua': chromeBrands(Number.parseInt(chromeVersion, 10)), 'sec-ch-ua-mobile': '?0', 'sec-ch-ua-platform': `"${PLATFORM_NAMES[platform] ?? platform}"` }
