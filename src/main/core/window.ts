@@ -14,6 +14,7 @@ import {
 } from '../../shared/sidebar-geometry'
 import type { OverlayMode } from '../../shared/types'
 import type { AgentBarView } from './agent-bar-view'
+import type { DownloadToastView } from './download-toast-view'
 import type { PromptView } from './prompt-view'
 import { uiView, uiWindow } from './ui-view'
 import { startNativeWindowsDrag, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE } from './win32-drag'
@@ -52,6 +53,7 @@ export class MainWindow {
   private top: WebContentsView | undefined
   prompt: PromptView | undefined
   agentBar: AgentBarView | undefined
+  downloadToast: DownloadToastView | undefined
   /** Unset follows the system. */
   private appearance: 'light' | 'dark' | undefined
   private captionDark: boolean | undefined
@@ -432,6 +434,7 @@ export class MainWindow {
       this.prompt?.raise()
     }
     this.agentBar?.raise()
+    this.downloadToast?.raise()
     this.listenForPointer()
   }
 
@@ -446,6 +449,7 @@ export class MainWindow {
     this.win.contentView.addChildView(view)
     this.prompt?.raise()
     this.agentBar?.raise()
+    this.downloadToast?.raise()
     this.listenForPointer()
   }
 
@@ -587,6 +591,7 @@ export class MainWindow {
     if (this.top) this.win.contentView.addChildView(this.top)
     this.prompt?.raise()
     this.agentBar?.raise()
+    this.downloadToast?.raise()
     this.listenForPointer()
   }
 }

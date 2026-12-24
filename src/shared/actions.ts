@@ -113,6 +113,8 @@ export type Action =
   | { type: 'openDownloads' }
   | { type: 'downloadOpen'; id: ID; reveal?: boolean }
   | { type: 'downloadOp'; id: ID; op: 'pause' | 'resume' | 'cancel' }
+  | { type: 'downloadRemove'; id: ID }
+  | { type: 'downloadRetry'; id: ID }
   | { type: 'downloadsClear' }
   | { type: 'archiveRestore'; id: ID }
   | { type: 'archiveClear' }

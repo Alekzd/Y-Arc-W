@@ -1,6 +1,7 @@
 import { app, dialog, shell, type BaseWindow, type DownloadItem, type NativeImage, type Session, type WebContents } from 'electron'
 import { existsSync } from 'node:fs'
 import { basename, join } from 'node:path'
+import type { DownloadToastItem, DownloadToastItemState } from '../../shared/download-toast'
 import type { DownloadItemInfo, ID } from '../../shared/types'
 import { hostOf } from '../../shared/url'
 import { DownloadBurst, isDangerous, markFromInternet } from './downloads'
@@ -8,6 +9,7 @@ import { newId } from './store'
 
 export interface DownloadHost {
   toast(text: string): void
+  onNotice?(item: DownloadToastItem, wc?: WebContents): void
   startedByPage(page: WebContents): boolean
   changed(): void
   progressed(): void
@@ -17,6 +19,11 @@ export interface DownloadHost {
 }
 
 const SAVE_AS_TTL_MS = 15_000
+const NOTICE_PROGRESS_THROTTLE_MS = 200
+
+function isRetryableUrl(url: string): boolean {
+  return /^https?:\/\//i.test(url)
+}
 
 export class DownloadList {
   items: DownloadItemInfo[] = []
@@ -24,8 +31,38 @@ export class DownloadList {
   private icons = new Map<ID, NativeImage>()
   private readonly active = new Map<ID, DownloadItem>()
   private readonly pendingSaveAs = new WeakMap<WebContents, Map<string, number>>()
+  private readonly watchedSessions = new WeakSet<Session>()
+  private readonly lastNoticeAt = new Map<ID, number>()
 
   constructor(private host: DownloadHost) {}
+
+  private emitNotice(
+    info: DownloadItemInfo,
+    state: DownloadToastItemState,
+    message: string,
+    wc?: WebContents
+  ): void {
+    const canOpen = info.state === 'completed' && !info.missing
+    const canReveal = Boolean(info.path) && !info.missing && (info.state === 'completed' || info.state === 'progressing')
+    const canRetry = !info.active && (state === 'interrupted' || state === 'cancelled' || state === 'error') && isRetryableUrl(info.url)
+    this.host.onNotice?.(
+      {
+        id: info.id,
+        filename: info.filename,
+        state,
+        message,
+        received: info.received,
+        total: info.total,
+        paused: info.paused,
+        canResume: info.canResume,
+        canOpen,
+        canReveal,
+        canRetry,
+        updatedAt: Date.now()
+      },
+      wc
+    )
+  }
 
   expectSaveAs(wc: WebContents, url: string): void {
     if (!url || wc.isDestroyed()) return
@@ -60,13 +97,28 @@ export class DownloadList {
   }
 
   watch(session: Session, profileId: ID): void {
+    if (this.watchedSessions.has(session)) return
+    this.watchedSessions.add(session)
     session.on('will-download', (e, item, wc) => {
       const site = hostOf(wc && !wc.isDestroyed() ? wc.getURL() : item.getURL())
       const isSaveAs = this.consumeSaveAs(wc, item)
       const unasked = !!wc && this.host.startedByPage(wc)
       if (!isSaveAs && unasked && !this.burst.allow(`${profileId}|${site}`)) {
         e.preventDefault()
-        this.host.toast(`Blocked more downloads from ${site || 'this page'}`)
+        const msg = `Blocked more downloads from ${site || 'this page'}`
+        this.host.toast(msg)
+        this.host.onNotice?.(
+          {
+            id: newId(),
+            filename: basename(item.getFilename()) || 'download',
+            state: 'blocked',
+            message: msg,
+            received: 0,
+            total: 0,
+            updatedAt: Date.now()
+          },
+          wc
+        )
         return
       }
       const filename = basename(item.getFilename()) || 'download'
@@ -93,6 +145,7 @@ export class DownloadList {
           if (!toastedStart) {
             toastedStart = true
             this.host.toast(`Downloading ${info.filename}`)
+            this.emitNotice(info, 'progressing', 'Downloading...', wc)
           }
         }
       }
@@ -105,10 +158,24 @@ export class DownloadList {
         info.state = state === 'interrupted' ? 'interrupted' : 'progressing'
         info.paused = item.isPaused()
         info.canResume = item.canResume()
+        if (state === 'interrupted') {
+          info.error = 'Download interrupted'
+          this.emitNotice(info, 'interrupted', 'Download interrupted', wc)
+          this.host.changed()
+          return
+        }
+        info.error = undefined
+        const now = Date.now()
+        const prev = this.lastNoticeAt.get(info.id) ?? 0
+        if (now - prev >= NOTICE_PROGRESS_THROTTLE_MS) {
+          this.lastNoticeAt.set(info.id, now)
+          this.emitNotice(info, 'progressing', info.paused ? 'Paused' : 'Downloading...', wc)
+        }
         this.host.progressed()
       })
       item.once('done', (_ev, state) => {
         this.active.delete(info.id)
+        this.lastNoticeAt.delete(info.id)
         if (!this.items.includes(info)) return
         syncSavePath()
         info.state = state
@@ -124,8 +191,11 @@ export class DownloadList {
           return
         }
         if (state === 'completed') {
+          info.error = undefined
+          info.missing = false
           markFromInternet(info.path, info.url)
           this.host.toast(`Downloaded ${info.filename}`)
+          this.emitNotice(info, 'completed', 'Download complete', wc)
           this.host.finished?.(info.path, unasked && !isSaveAs)
           void app.getFileIcon(info.path).then(
             (icon) => {
@@ -134,7 +204,13 @@ export class DownloadList {
             () => undefined
           )
         } else if (state === 'interrupted') {
+          info.error = 'Download failed'
           this.host.toast(`Download failed: ${info.filename}`)
+          this.emitNotice(info, 'interrupted', 'Download failed', wc)
+        } else if (state === 'cancelled') {
+          info.error = 'Cancelled'
+          this.host.toast(`Cancelled ${info.filename}`)
+          this.emitNotice(info, 'cancelled', 'Download cancelled', wc)
         }
         this.host.changed()
       })
@@ -155,11 +231,21 @@ export class DownloadList {
   async open(id: ID, reveal: boolean | undefined, win: BaseWindow): Promise<void> {
     const d = this.items.find((x) => x.id === id)
     if (!d) return
-    if (!existsSync(d.path)) {
+    if (!d.path || !existsSync(d.path)) {
+      d.missing = true
+      d.error = 'File no longer exists'
       this.host.toast('File no longer exists')
+      this.emitNotice(d, 'error', 'File no longer exists')
+      this.host.changed()
       return
     }
-    if (reveal) return shell.showItemInFolder(d.path)
+    if (reveal) {
+      d.missing = false
+      d.error = undefined
+      shell.showItemInFolder(d.path)
+      this.host.changed()
+      return
+    }
     if (d.state !== 'completed') return
     if (isDangerous(d.filename)) {
       const from = hostOf(d.url)
@@ -174,16 +260,42 @@ export class DownloadList {
         cancelId: 0
       })
       if (response !== 1) return
+      if (!existsSync(d.path)) {
+        d.missing = true
+        d.error = 'File no longer exists'
+        this.host.toast('File no longer exists')
+        this.emitNotice(d, 'error', 'File no longer exists')
+        this.host.changed()
+        return
+      }
     }
     const error = await shell.openPath(d.path)
-    if (error) this.host.toast(error)
+    if (error) {
+      d.error = error
+      this.host.toast(error)
+      this.emitNotice(d, 'error', error)
+      this.host.changed()
+      return
+    }
+    d.missing = false
+    d.error = undefined
+    this.host.changed()
   }
 
   /** Synchronous, so the drag starts while the button is still down; the icon was fetched when the download finished. */
   drag(id: ID, page: WebContents): void {
     const d = this.items.find((x) => x.id === id)
+    if (!d || d.state !== 'completed') return
+    if (!d.path || !existsSync(d.path)) {
+      d.missing = true
+      d.error = 'File no longer exists'
+      this.host.toast('File no longer exists')
+      this.emitNotice(d, 'error', 'File no longer exists')
+      this.host.changed()
+      return
+    }
     const icon = this.icons.get(id)
-    if (d?.state !== 'completed' || !icon || !existsSync(d.path)) return
+    if (!icon) return
     page.startDrag({ file: d.path, icon })
   }
 
@@ -193,14 +305,60 @@ export class DownloadList {
     if (!item || !info) return
     if (op === 'pause') {
       if (!item.isPaused()) item.pause()
-      info.paused = true
-    } else if (op === 'resume') {
-      if (item.canResume()) item.resume()
       info.paused = item.isPaused()
+      info.canResume = item.canResume()
+      this.emitNotice(info, 'progressing', 'Paused')
+    } else if (op === 'resume') {
+      if (item.canResume()) {
+        item.resume()
+        info.paused = item.isPaused()
+        info.canResume = item.canResume()
+        info.error = undefined
+        this.emitNotice(info, 'progressing', 'Downloading...')
+      } else {
+        info.error = 'Cannot resume download'
+        this.host.toast('Cannot resume download')
+        this.emitNotice(info, 'error', 'Cannot resume download')
+      }
     } else if (op === 'cancel') {
       item.cancel()
       info.paused = false
+      info.canResume = false
     }
+    this.host.changed()
+  }
+
+  remove(id: ID): void {
+    if (this.active.has(id)) return
+    const idx = this.items.findIndex((d) => d.id === id)
+    if (idx === -1) return
+    this.items.splice(idx, 1)
+    this.icons.delete(id)
+    this.lastNoticeAt.delete(id)
+    this.host.changed()
+  }
+
+  retry(id: ID, session?: Session, wc?: WebContents): void {
+    const d = this.items.find((x) => x.id === id)
+    if (!d || d.active) return
+    if (!isRetryableUrl(d.url)) {
+      d.error = 'Cannot retry temporary download'
+      this.host.toast('Cannot retry temporary download')
+      this.emitNotice(d, 'error', 'Cannot retry temporary download')
+      this.host.changed()
+      return
+    }
+    if (wc && !wc.isDestroyed()) {
+      wc.downloadURL(d.url)
+      return
+    }
+    if (session) {
+      session.downloadURL(d.url)
+      return
+    }
+    d.error = 'Cannot retry download right now'
+    this.host.toast('Cannot retry download right now')
+    this.emitNotice(d, 'error', 'Cannot retry download right now')
     this.host.changed()
   }
 

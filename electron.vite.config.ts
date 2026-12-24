@@ -43,7 +43,8 @@ export default defineConfig({
           work: resolve('src/renderer/work.html'),
           'agent-bar': resolve('src/renderer/agent-bar.html'),
           practice: resolve('src/renderer/practice.html'),
-          downloads: resolve('src/renderer/downloads.html')
+          downloads: resolve('src/renderer/downloads.html'),
+          'download-toast': resolve('src/renderer/download-toast.html')
         }
       }
     }

@@ -213,6 +213,11 @@ body,
   opacity: 0.7;
 }
 
+.dl-status.error {
+  color: var(--danger);
+  opacity: 1;
+}
+
 .dl-progress-wrap {
   display: flex;
   align-items: center;
@@ -276,6 +281,20 @@ body,
 .dl-btn.primary {
   border-color: var(--accent);
   color: var(--accent);
+}
+
+.dl-btn.icon-only {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.dl-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
 }
 
 .dl-btn:disabled {

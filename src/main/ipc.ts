@@ -529,6 +529,8 @@ export function registerIpc(browsers: Iterable<Browser>): void {
   const canvasOrWorkOrUiBrowser = (event: Sent) =>
     findBrowser(event, (b) => Boolean(b.ownsUi(event.sender) || b.workPages.pageOf(event.sender) || b.canvases.pageOf(event.sender)), 'provider IPC from a view that isn’t UI, a canvas page, or a work canvas page')
   const uiOrThrow = (event: Sent) => findBrowser(event, (b) => b.ownsUi(event.sender), 'IPC from a view that isn’t YARC’s shell UI')
+  const downloadUiOrThrow = (event: Sent) =>
+    findBrowser(event, (b) => b.ownsUi(event.sender) || b.ownsDownloadsView(event.sender), 'IPC from a view that isn’t YARC’s downloads UI')
   const workOrUiBrowser = (event: Sent) =>
     findBrowser(event, (b) => Boolean(b.ownsUi(event.sender) || b.workPages.pageOf(event.sender)), 'provider IPC from a view that isn’t UI or a work canvas page')
   const historyOf = (browser: Browser) => browser.profiles.get(browser.space.profileId).history
@@ -572,7 +574,7 @@ export function registerIpc(browsers: Iterable<Browser>): void {
   handleUi(IPC.historyDelete, (event, url: string) => historyOf(uiOrThrow(event)).deleteUrl(assertStr(url, 'url', true)))
   handleUi(IPC.focus, (event) => event.sender.focus())
   onUi(IPC.downloadDrag, (event, id: string) => {
-    if (typeof id === 'string' && id) uiOrThrow(event).downloads.drag(id, event.sender)
+    if (typeof id === 'string' && id) downloadUiOrThrow(event).downloads.drag(id, event.sender)
   })
   handleUi(IPC.capturePick, (event, x: number, y: number, depth: number) => {
     assertFinite('capturePick', x, y, depth)

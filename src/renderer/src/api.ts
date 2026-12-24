@@ -289,7 +289,8 @@ export function faviconFor(favicon?: string): string | undefined {
 }
 
 export function displayHost(url: string): string {
-  const u = URL.parse(url)
+  const normalized = url.startsWith('blob:') ? url.slice(5) : url
+  const u = URL.parse(normalized)
   if (!u || u.protocol === 'about:') return url
   return u.hostname.replace(/^www\./, '') || url
 }

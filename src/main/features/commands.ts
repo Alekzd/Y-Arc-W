@@ -665,17 +665,31 @@ export async function dispatch(browser: Browser, action: Action): Promise<void> 
       tab?.wc.stopFindInPage('keepSelection')
       return browser.setOverlay({ kind: 'none' })
     case 'openDownloads':
+      browser.setOverlay({ kind: 'none' }, false)
       browser.tabs.openDownloads()
       return
-    case 'downloadOpen':
-      return browser.downloads.open(action.id, action.reveal, browser.window.win)
+    case 'downloadOpen': {
+      const win = browser.window?.win
+      if (!win || win.isDestroyed()) return
+      return browser.downloads.open(action.id, action.reveal, win)
+    }
     case 'downloadOp':
       return browser.downloads.op(action.id, action.op)
+    case 'downloadRemove':
+      return browser.downloads.remove(action.id)
+    case 'downloadRetry': {
+      const ses = browser.profiles.get(browser.space.profileId).session
+      return browser.downloads.retry(action.id, ses, browser.activeTab()?.wc)
+    }
     case 'sharePick':
       if (browser.sharePicker.answer(action.id, action.sourceId, action.systemAudio === true) && browser.window.overlayMode.kind === 'share-picker') browser.setOverlay({ kind: 'none' })
       return
     case 'downloadsClear':
-      return browser.downloads.clearFinished()
+      browser.downloads.clearFinished()
+      for (const w of browser.wins) {
+        if (w.open) w.main.downloadToast?.dismissFinished()
+      }
+      return
     case 'archiveRestore':
       return browser.tabs.restoreArchived(action.id)
     case 'syncPickFolder':

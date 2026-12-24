@@ -71,7 +71,9 @@ import { buildContextMenu, buildSidebarMenu } from './features/menus'
 import { credentialStorage, Profiles, type ProfileRuntime } from './core/profiles'
 import { overlayRect, peekRects, promptAnchor, trafficLightsAt, type WindowFrame } from './features/overlay-layout'
 import { PageSwipe, type SwipeTarget } from './features/page-swipe'
+import type { DownloadToastItem, DownloadToastOp } from '../shared/download-toast'
 import { AgentBarView } from './core/agent-bar-view'
+import { DownloadToastView } from './core/download-toast-view'
 import { PromptView } from './core/prompt-view'
 import { SharePicker } from './core/share-picker'
 import { abortSwipe, isPinchZoomActive, setSwipeStage } from './core/swipe-nav'
@@ -256,6 +258,7 @@ export class Browser implements TabHost {
   recordingShortcut = false
   readonly downloads = new DownloadList({
     toast: (text) => this.toast(text),
+    onNotice: (item, wc) => this.showDownloadNotice(item, wc),
     startedByPage: (page) => {
       const tab = this.tabByWc.get(page)
       return !!tab && !tab.userActivated
@@ -651,6 +654,11 @@ export class Browser implements TabHost {
         this.inWin(window, () => this.focusWhatIsShown())
       }
     )
+    window.main.downloadToast = new DownloadToastView(win, (op) => {
+      if (!window.open) return
+      this.use(window)
+      this.handleDownloadToastOp(window, op)
+    })
     window.main.prompt = new PromptView(
       win,
       (id, answer) => {
@@ -1216,6 +1224,7 @@ export class Browser implements TabHost {
       }
       const { content } = window.layout
       window.main.agentBar?.show((this.main ?? this).agent?.barState(), content)
+      window.main.downloadToast?.setLayout(content, resolved.appearance)
       const themeKey = `${snap.activeSpaceId}|${snap.settings.theme}|${snap.settings.chromeStyle ?? ''}|${resolved.appearance}|${resolved.backdrop}|${resolved.fallbackColor}|${resolved.gradientCss}|${resolved.grainOpacity}|${resolved.glassOpacity}|${resolved.lightness}|${resolved.contrast}|${resolved.cssVars['--sg-c0']}|${resolved.cssVars['--sg-c2']}`
       if (mode.kind !== 'none') {
         window.lastOverlayThemeKey = themeKey
@@ -1251,20 +1260,52 @@ export class Browser implements TabHost {
   toast(text: string): void {
     const win = this.window?.win
     if (!win || win.isDestroyed()) return
+    const mode = this.window.overlayMode
+    // When an overlay covers the window (even with sidebar visible), send the toast to the overlay so it isn't hidden beneath.
+    if (mode.kind !== 'none' && mode.kind !== 'notice') {
+      if (mode.kind === 'sidebar') {
+        if (this.cur.sidebarReveal || !!this.cur.tabDrag) return this.toasts.send(this.window.overlay.webContents, text)
+        if (!this.state.settings.sidebarVisible || this.cur.fullscreenTab) return this.showNotice(text, TOAST_MS)
+      } else {
+        const frame = this.frame()
+        const overlay = overlayRect(mode, frame, !!this.cur.tabDrag)
+        if (overlay && overlay.height >= frame.content.height) return this.toasts.send(this.window.overlay.webContents, text)
+      }
+    }
     // The sidebar draws toasts under the page, which covers them while the sidebar is hidden or a page is fullscreen.
     if (!this.state.settings.sidebarVisible || this.cur.fullscreenTab) {
-      const mode = this.window.overlayMode
       if (mode.kind === 'none' || mode.kind === 'notice') return this.showNotice(text, TOAST_MS)
-      if (mode.kind === 'sidebar') {
-        return this.cur.sidebarReveal || this.cur.topToolbarRevealed || !!this.cur.tabDrag
-          ? this.toasts.send(this.window.overlay.webContents, text)
-          : this.showNotice(text, TOAST_MS)
-      }
-      const frame = this.frame()
-      const overlay = overlayRect(mode, frame, !!this.cur.tabDrag)
-      if (overlay && overlay.height >= frame.content.height) return this.toasts.send(this.window.overlay.webContents, text)
     }
     this.toasts.send(win.webContents, text)
+  }
+
+  private showDownloadNotice(item: DownloadToastItem, wc?: WebContents): void {
+    const ownerWin = wc && !wc.isDestroyed() ? BrowserWindow.fromWebContents(wc) : undefined
+    const target = (ownerWin ? this.wins.find((w) => w.open && w.main.win === ownerWin) : undefined) ?? (this.cur?.open ? this.cur : this.wins.find((w) => w.open))
+    if (!target || target.main.win.isDestroyed()) return
+    const appearance = this.syncChromeTheme(target, this.baseStateOf(target)).resolved.appearance
+    target.main.downloadToast?.setLayout(target.layout.content, appearance)
+    target.main.downloadToast?.upsert(item)
+  }
+
+  private handleDownloadToastOp(window: WindowSession, op: DownloadToastOp): void {
+    if (op.kind === 'open') {
+      if (!window.main.win.isDestroyed()) void this.downloads.open(op.id, op.reveal, window.main.win)
+      return
+    }
+    if (op.kind === 'op') {
+      this.downloads.op(op.id, op.op)
+      return
+    }
+    if (op.kind === 'retry') {
+      const ses = this.profiles.get(this.space.profileId).session
+      this.downloads.retry(op.id, ses, this.activeTab()?.wc)
+      return
+    }
+    if (op.kind === 'openDownloads') {
+      this.setOverlay({ kind: 'none' }, false)
+      this.tabs.openDownloads()
+    }
   }
 
   private showNotice(text: string, closeAfterMs: number): void {
@@ -2796,6 +2837,10 @@ export class Browser implements TabHost {
     return !!this.winFor(wc)
   }
 
+  ownsDownloadsView(wc: WebContents): boolean {
+    return Boolean(this.downloadsView && !this.downloadsView.webContents.isDestroyed() && this.downloadsView.webContents === wc)
+  }
+
   private ownsLittle(wc: WebContents): boolean {
     return this.openLittles().some((little) => little.win.webContents === wc)
   }
@@ -2804,6 +2849,11 @@ export class Browser implements TabHost {
   takes(sender: WebContents): boolean {
     const window = this.winFor(sender)
     if (window) this.use(window)
+    const isDownloads = this.ownsDownloadsView(sender)
+    if (isDownloads && this.downloadsView) {
+      const dlWin = this.wins.find((candidate) => candidate.open && candidate.main.isShown(this.downloadsView!))
+      if (dlWin) this.use(dlWin)
+    }
     const workEntry = this.workPages.pageOf(sender)
     if (workEntry) {
       const workWin = this.wins.find((candidate) => candidate.open && candidate.main.isShown(workEntry.page.view))
@@ -2814,7 +2864,7 @@ export class Browser implements TabHost {
       const canvasWin = this.wins.find((candidate) => candidate.open && candidate.main.isShown(canvasPage.stage))
       if (canvasWin) this.use(canvasWin)
     }
-    return !!window || this.ownsLittle(sender) || !!workEntry || !!canvasPage
+    return !!window || isDownloads || this.ownsLittle(sender) || !!workEntry || !!canvasPage
   }
 
   makeDefaultBrowser(): void {

@@ -8,6 +8,7 @@ import './tokens.css'
 import './downloads.css'
 
 function downloadStatus(download: DownloadItemInfo): string {
+  if (download.error) return download.error
   switch (download.state) {
     case 'progressing': {
       const progress = download.total > 0 ? `${formatBytes(download.received)} of ${formatBytes(download.total)}` : formatBytes(download.received)
@@ -22,13 +23,20 @@ function downloadStatus(download: DownloadItemInfo): string {
   }
 }
 
+function canRetryDownload(download: DownloadItemInfo): boolean {
+  return !download.active && (download.state === 'interrupted' || download.state === 'cancelled') && /^https?:\/\//i.test(download.url)
+}
+
 function DownloadsPage() {
   const [state, setState] = useState<AppState>()
   const [query, setQuery] = useState('')
 
   useEffect(() => {
     let alive = true
-    void arc.getState().then((snap) => alive && setState(snap))
+    void arc
+      .getState()
+      .then((snap) => alive && setState(snap))
+      .catch(() => {})
     const off = arc.onState((snap) => alive && setState(snap))
     return () => {
       alive = false
@@ -41,7 +49,7 @@ function DownloadsPage() {
     const media = window.matchMedia('(prefers-color-scheme: dark)')
     const apply = () => {
       const dark = theme === 'dark' || (theme === 'system' && media.matches)
-      document.documentElement.dataset.theme = dark ? 'dark' : 'light'
+      document.documentElement.dataset.appearance = dark ? 'dark' : 'light'
     }
     apply()
     media.addEventListener('change', apply)
@@ -57,12 +65,13 @@ function DownloadsPage() {
       (d) =>
         d.filename.toLowerCase().includes(q) ||
         d.url.toLowerCase().includes(q) ||
-        (d.path && d.path.toLowerCase().includes(q))
+        (d.path && d.path.toLowerCase().includes(q)) ||
+        (d.error && d.error.toLowerCase().includes(q))
     )
   }, [downloads, query])
 
   const days = useMemo(() => groupByDay(filtered, (d) => d.startedAt), [filtered])
-  const anyDone = downloads.some((d) => d.state !== 'progressing')
+  const anyClearable = downloads.some((d) => !d.active)
 
   return (
     <div className="dl-page">
@@ -86,7 +95,7 @@ function DownloadsPage() {
             <button
               type="button"
               className="dl-btn"
-              disabled={!anyDone}
+              disabled={!anyClearable}
               onClick={() => dispatch({ type: 'downloadsClear' })}
             >
               Clear all
@@ -109,21 +118,24 @@ function DownloadsPage() {
               <div className="dl-list">
                 {day.items.map((download) => {
                   const done = download.state === 'completed'
-                  const failed = download.state === 'interrupted' || download.state === 'cancelled'
+                  const failed = download.state === 'interrupted' || download.state === 'cancelled' || !!download.missing
+                  const hasErr = !!download.error || download.state === 'interrupted'
                   const percent = download.total > 0 ? Math.min(100, (download.received / download.total) * 100) : 0
                   const open = () => done && dispatch({ type: 'downloadOpen', id: download.id })
                   return (
                     <div
                       key={download.id}
-                      className={cx('dl-card', done && 'clickable', failed && 'muted')}
+                      className={cx('dl-card', done && !download.missing && 'clickable', failed && 'muted')}
+                      data-download-id={download.id}
+                      data-state={download.state}
                       title={download.path || download.url}
-                      draggable={done}
+                      draggable={done && !download.missing}
                       onDragStart={(event) => {
                         event.preventDefault()
                         arc.dragDownload(download.id)
                       }}
                     >
-                      <div className={cx('dl-icon', download.state === 'interrupted' && 'failed')}>
+                      <div className={cx('dl-icon', hasErr && 'failed')}>
                         <Icon name="download" size={18} stroke={2} />
                       </div>
                       <div className="dl-info">
@@ -138,15 +150,15 @@ function DownloadsPage() {
                           <span className="dl-time">{timeLabel(download.startedAt)}</span>
                         </div>
                         <div className="dl-url">{displayHost(download.url) || download.url}</div>
-                        {download.state === 'progressing' ? (
+                        {download.active && (download.state === 'progressing' || download.canResume) ? (
                           <div className="dl-progress-wrap">
                             <div className={cx('dl-progress', download.total <= 0 && 'indeterminate')}>
                               <span style={download.total > 0 ? { width: `${percent}%` } : undefined} />
                             </div>
-                            <span className="dl-status">{downloadStatus(download)}</span>
+                            <span className={cx('dl-status', hasErr && 'error')}>{downloadStatus(download)}</span>
                           </div>
                         ) : (
-                          <div className="dl-status">{downloadStatus(download)}</div>
+                          <div className={cx('dl-status', hasErr && 'error')}>{downloadStatus(download)}</div>
                         )}
                       </div>
                       <div className="dl-actions">
@@ -191,6 +203,26 @@ function DownloadsPage() {
                               Show in folder
                             </button>
                           </>
+                        )}
+                        {canRetryDownload(download) && (
+                          <button
+                            type="button"
+                            className="dl-btn primary"
+                            onClick={() => dispatch({ type: 'downloadRetry', id: download.id })}
+                          >
+                            Retry
+                          </button>
+                        )}
+                        {!download.active && (
+                          <button
+                            type="button"
+                            className="dl-btn icon-only"
+                            aria-label={`Remove ${download.filename}`}
+                            title="Remove from list"
+                            onClick={() => dispatch({ type: 'downloadRemove', id: download.id })}
+                          >
+                            <Icon name="close" size={13} />
+                          </button>
                         )}
                       </div>
                     </div>

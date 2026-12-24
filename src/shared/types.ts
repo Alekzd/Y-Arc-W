@@ -312,6 +312,8 @@ export interface DownloadItemInfo {
   active?: boolean
   paused?: boolean
   canResume?: boolean
+  error?: string
+  missing?: boolean
   received: number
   total: number
   startedAt: number
