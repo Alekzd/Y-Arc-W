@@ -101,6 +101,10 @@ export class LiveTab {
   closingForDownload = false
   private lastClick = 0
   private lastShiftInputAt = 0
+  private lastBackgroundClickAt = 0
+  private accelKeyDown = false
+  private shiftKeyDown = false
+  private altKeyDown = false
   private isUserActivated: () => boolean = () => false
 
   get userActivated(): boolean {
@@ -309,7 +313,12 @@ export class LiveTab {
       else this.host.onTabChanged(this, {})
     })
     wc.on('update-target-url', (_event, url) => this.sendTargetUrl(url))
-    wc.on('blur', () => this.sendTargetUrl(''))
+    wc.on('blur', () => {
+      this.accelKeyDown = false
+      this.shiftKeyDown = false
+      this.altKeyDown = false
+      this.sendTargetUrl('')
+    })
     wc.on('media-started-playing', () => this.setPlaying(true))
     wc.on('media-paused', () => this.setPlaying(false))
     wc.on('did-start-navigation', (details) => {
@@ -336,7 +345,16 @@ export class LiveTab {
       if (response === 0) event.preventDefault()
       else this.host.onBeforeUnloadCanceled?.(this)
     })
-    wc.on('before-input-event', (e, input) => this.host.onTabInput(this, e, input))
+    wc.on('before-input-event', (e, input) => {
+      const accel = process.platform === 'darwin' ? input.meta : input.control
+      if (input.type === 'keyDown' || input.type === 'keyUp') {
+        this.accelKeyDown = accel
+        this.shiftKeyDown = input.shift
+        this.altKeyDown = input.alt
+        if (input.type === 'keyDown' && input.shift && !accel && !input.alt) this.lastShiftInputAt = Date.now()
+      }
+      this.host.onTabInput(this, e, input)
+    })
     wc.on('focus', () => this.host.onTabFocus(this))
     wc.on('context-menu', (_e, params) => this.host.showContextMenu(this, params))
     wc.on('found-in-page', (_e, result) => this.host.onFoundInPage(this, result))
@@ -371,15 +389,30 @@ export class LiveTab {
       if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return
       this.host.peekLink?.(this, parsed.href)
     })
-    const { userActivated } = wireExternalAndPopups(wc, this.session, {
+    const { userActivated, consumeActivation } = wireExternalAndPopups(wc, this.session, {
       onInput: (input) => {
         if (input.type === 'mouseDown') this.host.onPageMouseDown?.(this)
         if (input.type === 'mouseUp') this.lastClick = Date.now()
-        if (
-          (input.type === 'mouseDown' || input.type === 'mouseUp' || input.type === 'keyDown' || input.type === 'rawKeyDown') &&
-          Array.isArray((input as { modifiers?: string[] }).modifiers) &&
-          (input as { modifiers: string[] }).modifiers.includes('shift')
-        ) {
+        const mods = Array.isArray((input as { modifiers?: string[] }).modifiers) ? (input as { modifiers: string[] }).modifiers : []
+        const accel = this.accelKeyDown || mods.includes(process.platform === 'darwin' ? 'meta' : 'control')
+        const shift = this.shiftKeyDown || mods.includes('shift')
+        const alt = this.altKeyDown || mods.includes('alt')
+        const middle = (input as { button?: string }).button === 'middle' || mods.includes('middleButtonDown')
+        if (input.type === 'mouseDown') {
+          if ((middle || (accel && !alt)) && !shift) {
+            this.lastBackgroundClickAt = Date.now()
+            this.lastShiftInputAt = 0
+          } else if (shift && !accel && !alt) {
+            this.lastShiftInputAt = Date.now()
+            this.lastBackgroundClickAt = 0
+          } else {
+            this.lastBackgroundClickAt = 0
+            this.lastShiftInputAt = 0
+          }
+        } else if (input.type === 'mouseUp') {
+          if ((middle || (accel && !alt)) && !shift) this.lastBackgroundClickAt = Date.now()
+          else if (shift && !accel && !alt) this.lastShiftInputAt = Date.now()
+        } else if ((input.type === 'keyDown' || input.type === 'rawKeyDown') && shift && !accel && !alt) {
           this.lastShiftInputAt = Date.now()
         }
       },
@@ -390,28 +423,40 @@ export class LiveTab {
       onPopupBlocked: (url) => this.host.onPopupBlocked?.(this, url),
       onWindowOpen: ({ url, disposition, features, postBody }) => {
         if (this.host.openedByApp?.(this, url, postBody)) return { action: 'deny' }
+        const now = Date.now()
+        const backgroundClicked = now - this.lastBackgroundClickAt < LINK_CLICK_MS
         const shiftClicked =
           disposition === 'new-window' &&
           !features &&
-          (Date.now() - this.lastShiftInputAt < LINK_CLICK_MS || Date.now() - this.lastClick < LINK_CLICK_MS)
-        if (shiftClicked && this.host.peekLink?.(this, url)) return { action: 'deny' }
+          !backgroundClicked &&
+          (now - this.lastShiftInputAt < LINK_CLICK_MS || now - this.lastClick < LINK_CLICK_MS)
+        if (shiftClicked && this.host.peekLink?.(this, url)) {
+          this.lastShiftInputAt = 0
+          return { action: 'deny' }
+        }
         // Sized windows (OAuth/SSO/compose) stay popups so window.opener works, respecting requested dimensions.
         if (disposition === 'new-window' && features) {
           const parent = BrowserWindow.fromWebContents(wc) ?? undefined
           return { action: 'allow', overrideBrowserWindowOptions: popupOptions(this.session, features, parent) }
         }
+        let effectiveDisposition = disposition as OpenDisposition
+        if (backgroundClicked && (effectiveDisposition === 'foreground-tab' || (effectiveDisposition === 'new-window' && !features))) {
+          effectiveDisposition = 'background-tab'
+          this.lastBackgroundClickAt = 0
+        }
         // A window.open page keeps the session's UA in navigator.userAgent whatever setUserAgent says, so Teams opens with loadURL.
         const ua = this.session.getUserAgent()
         if (userAgentFor(url, ua) !== ua) {
-          this.host.adoptOpenedPage(this, undefined, disposition as OpenDisposition, url)
+          this.host.adoptOpenedPage(this, undefined, effectiveDisposition, url)
           return { action: 'deny' }
         }
         return {
           action: 'allow',
-          createWindow: (options) => this.host.adoptOpenedPage(this, options, disposition as OpenDisposition, url)
+          createWindow: (options) => this.host.adoptOpenedPage(this, options, effectiveDisposition, url)
         }
       }
     })
+    void consumeActivation
     this.isUserActivated = userActivated
   }
 }
@@ -484,10 +529,15 @@ function wireExternalAndPopups(
     onWindowOpen?: WindowOpenHandler
     onPopupBlocked?: (url: string) => void
   }
-): { userActivated: () => boolean } {
+): { userActivated: () => boolean; consumeActivation: () => boolean } {
   let lastActivation = 0
   let lastUnrequestedPopup = 0
   const userActivated = () => Date.now() - lastActivation < USER_ACTIVATION_MS
+  const consumeActivation = () => {
+    const active = userActivated()
+    if (active) lastActivation = 0
+    return active
+  }
   wc.on('dom-ready', () => void wc.insertCSS(IGNORE_APP_REGIONS, { cssOrigin: 'user' }).catch(() => {}))
   wc.on('input-event', (_e, input) => {
     if (isActivationInput(input)) lastActivation = Date.now()
@@ -496,14 +546,29 @@ function wireExternalAndPopups(
   wc.on('will-navigate', (e, url) => {
     if (!WEB_SCHEMES.test(url)) {
       e.preventDefault()
-      void openExternalLink(wc, url, userActivated(), frameUrl(e.initiator) ?? frameUrl(e.frame))
+      void openExternalLink(wc, url, consumeActivation(), frameUrl(e.initiator) ?? frameUrl(e.frame))
       return
     }
     opts?.onNavigate?.(e, url)
   })
+  // Teams, Office 365, Zoom, Slack, and Figma launch desktop apps via hidden <iframe> navigations (will-frame-navigate).
+  wc.on('will-frame-navigate', (details) => {
+    if (details.isMainFrame || WEB_SCHEMES.test(details.url)) return
+    details.preventDefault()
+    const sourceUrl = frameUrl(details.initiator) ?? frameUrl(details.frame?.parent) ?? frameUrl(details.frame)
+    void openExternalLink(wc, details.url, consumeActivation(), sourceUrl)
+  })
+  // Launcher endpoints (Teams /dl/launcher, Zoom /j/, Slack /ssb/redirect) also emit HTTP 302 redirects to custom schemes.
+  wc.on('will-redirect', (details) => {
+    if (WEB_SCHEMES.test(details.url)) return
+    details.preventDefault()
+    const sourceUrl = frameUrl(details.frame?.parent) ?? frameUrl(details.frame)
+    void openExternalLink(wc, details.url, consumeActivation(), sourceUrl)
+  })
   wc.setWindowOpenHandler((details) => {
     if (!WEB_SCHEMES.test(details.url)) {
-      void openExternalLink(wc, details.url, userActivated(), details.referrer?.url || undefined)
+      const sourceUrl = details.referrer?.url || undefined
+      void openExternalLink(wc, details.url, consumeActivation(), sourceUrl)
       return { action: 'deny' }
     }
     if (!userActivated()) {
@@ -519,7 +584,7 @@ function wireExternalAndPopups(
     }
   })
   wc.on('did-create-window', (child) => wirePopup(child, session))
-  return { userActivated }
+  return { userActivated, consumeActivation }
 }
 
 function wirePopup(win: BrowserWindow, session: Session): void {

@@ -3,10 +3,14 @@ import { execFile } from 'node:child_process'
 import { externalLinkInfo } from './external-link-info'
 
 const alwaysAllowed = new WeakMap<Session, Set<string>>()
-/** A page can't stack dialogs by launching links in a loop. */
-const asking = new Set<number>()
+/** A page can't stack dialogs by launching links in a loop or spawning popups. */
+const askingTabs = new Set<number>()
+const askingWindows = new Set<number>()
 const cancelledAt = new Map<string, number>()
+const cancelledScopeAt = new Map<string, number>()
+const lastPromptAt = new Map<number, number>()
 const CANCEL_QUIET_MS = 30_000
+const PROMPT_COOLDOWN_MS = 1500
 
 export interface OpenedForEditing {
   shownInFolder: boolean
@@ -26,14 +30,25 @@ export function openForEditing(file: string): Promise<OpenedForEditing> {
 export async function openExternalLink(from: WebContents, url: string, userActivated = false, initiatorUrl?: string): Promise<void> {
   const sourceUrl = initiatorUrl || (from.isDestroyed() ? '' : from.getURL())
   const info = externalLinkInfo(url, sourceUrl)
-  if (info.blocked) return console.warn('[external] refused', info.scheme)
+  if (info.blocked) return console.warn('[external] refused', info.scheme || 'invalid')
   if (from.isDestroyed()) return
   const session = from.session
   const key = `${info.origin}|${info.scheme}`
-  if (!alwaysAllowed.get(session)?.has(key)) {
-    if (asking.has(from.id)) return
-    if (!userActivated && Date.now() - (cancelledAt.get(key) ?? 0) < CANCEL_QUIET_MS) return
+  const scopeKey = info.origin || `wc:${from.id}`
+  const now = Date.now()
+
+  // Always-allow only skips the confirmation prompt when backed by a real user gesture, preventing silent drive-by launches.
+  const canAutoOpen = userActivated && info.allowRemember && Boolean(alwaysAllowed.get(session)?.has(key))
+  if (!canAutoOpen) {
     const win = BrowserWindow.fromWebContents(from) ?? BrowserWindow.getFocusedWindow()
+    const winId = win?.id
+    if (askingTabs.has(from.id) || (winId !== undefined && askingWindows.has(winId))) return
+    if (!userActivated) {
+      if (now - (cancelledAt.get(key) ?? 0) < CANCEL_QUIET_MS) return
+      if (now - (cancelledScopeAt.get(scopeKey) ?? 0) < CANCEL_QUIET_MS) return
+      if (now - (lastPromptAt.get(from.id) ?? 0) < PROMPT_COOLDOWN_MS) return
+    }
+    const callerLabel = info.site || 'An unknown or sandboxed page'
     const options = {
       type: 'question' as const,
       title: 'YARC',
@@ -43,23 +58,28 @@ export async function openExternalLink(from: WebContents, url: string, userActiv
       defaultId: 0,
       cancelId: 1,
       message: `Open ${info.app}?`,
-      detail: `${info.site || 'This page'} wants to open this link in another app:\n${url.length > 160 ? `${url.slice(0, 160)}…` : url}`,
-      checkboxLabel: info.site ? `Always allow ${info.site} to open ${info.scheme}: links` : undefined
+      detail: `${callerLabel} wants to open this link in another app:\n${info.displayUrl}`,
+      checkboxLabel: info.allowRemember && info.site ? `Always allow ${info.site} to open ${info.scheme}: links` : undefined
     }
     const id = from.id
-    asking.add(id)
+    askingTabs.add(id)
+    if (winId !== undefined) askingWindows.add(winId)
+    lastPromptAt.set(id, Date.now())
     let answer: Electron.MessageBoxReturnValue
     try {
-      answer = await (win ? dialog.showMessageBox(win, options) : dialog.showMessageBox(options))
+      answer = await (win && !win.isDestroyed() ? dialog.showMessageBox(win, options) : dialog.showMessageBox(options))
     } finally {
-      asking.delete(id)
+      askingTabs.delete(id)
+      if (winId !== undefined) askingWindows.delete(winId)
     }
     const { response, checkboxChecked } = answer
     if (response !== 0) {
-      cancelledAt.set(key, Date.now())
+      const cancelledNow = Date.now()
+      cancelledAt.set(key, cancelledNow)
+      cancelledScopeAt.set(scopeKey, cancelledNow)
       return
     }
-    if (checkboxChecked && info.origin) {
+    if (checkboxChecked && info.allowRemember && info.origin) {
       let allowed = alwaysAllowed.get(session)
       if (!allowed) {
         allowed = new Set<string>()
@@ -68,5 +88,7 @@ export async function openExternalLink(from: WebContents, url: string, userActiv
       allowed.add(key)
     }
   }
-  await shell.openExternal(url).catch((err: unknown) => console.warn('[external] no app for', info.scheme, err))
+  // Percent-encode raw ASCII spaces only when present so handlers on Windows never split arguments on whitespace.
+  const launchUrl = url.includes(' ') ? url.replace(/ /g, '%20') : url
+  await shell.openExternal(launchUrl).catch((err: unknown) => console.warn('[external] no app for', info.scheme, err))
 }

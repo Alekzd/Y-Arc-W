@@ -70,12 +70,12 @@ test('shift-clicking a link opens it in Peek instead of in the tab, Open as a Ta
 
   await (await overlay()).getByTitle(/^Open as a tab/).click()
 
-  await expect.poll(async () => (await space()).today[0]?.url).toBe(`${base}/next-shiftpeek`)
+  await expect.poll(async () => (await space()).today.at(-1)?.url).toBe(`${base}/next-shiftpeek`)
   const current = await space()
-  expect(current.activeItemId).toBe(current.today[0].id)
+  expect(current.activeItemId).toBe(current.today.at(-1)!.id)
   expect(await peekUrl()).toBeUndefined()
 
-  const opened = current.today[0].id
+  const opened = current.today.at(-1)!.id
   tabCount = current.today.length
   await captureNextMenu('tabLinkMenu')
   await clickInPage(opened, '#blank', { button: 'right' })
