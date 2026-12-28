@@ -76,7 +76,7 @@ import { AgentBarView } from './core/agent-bar-view'
 import { DownloadToastView } from './core/download-toast-view'
 import { PromptView } from './core/prompt-view'
 import { SharePicker } from './core/share-picker'
-import { abortSwipe, isPinchZoomActive, setSwipeStage } from './core/swipe-nav'
+import { abortSwipe, isPinchZoomActive, setSwipeStage, stepHistory, type SwipeStep } from './core/swipe-nav'
 import { MouseNavDedupe } from './core/nav-dedupe'
 import { onMouseNav, onPageKey, onWheelZoom } from './core/page-ipc'
 import { hasBendZoom, setFallbackZoom } from './core/page-bends'
@@ -496,6 +496,13 @@ export class Browser implements TabHost {
     if (Browser.all.size === 1) {
       registerIpc(Browser.all)
       setSwipeStage({
+        historyAction: (page, step) => {
+          for (const browser of Browser.all) {
+            const action = browser.swipeHistoryAction(page, step)
+            if (action) return action
+          }
+          return undefined
+        },
         show: (page, step, offset, progress) => [...Browser.all].some((browser) => browser.swipe.show(page, step, offset, progress)),
         hide: (page, opts) => {
           for (const browser of Browser.all) if (browser.swipe.hide(page, opts)) return true
@@ -522,22 +529,18 @@ export class Browser implements TabHost {
           }
         }
       })
-      onMouseNav((wc, dir, fromUrl) => {
+      onMouseNav((wc, dir, fromUrl, occurredAt) => {
         for (const browser of Browser.all) {
           const tab = browser.findTabByWc(wc)
           if (tab) {
             const win = browser.winOf(tab)
-            if (!win?.open) return
-            if (!win.navDedupe.accept({ source: 'mouse-nav', dir, fromUrl, currentUrl: wc.isDestroyed() ? undefined : wc.getURL() })) return
-            browser.inWin(win, () => {
-              const kind = browser.window.overlayMode.kind
-              if (!browser.pageInFront() && kind !== 'peek' && kind !== 'sidebar') return
-              void browser.dispatch({ type: dir, id: browser.live.has(tab.itemId) ? tab.itemId : undefined })
-            })
+            if (!win?.open || !browser.canReceiveHistory(win, tab)) return
+            if (!win.navDedupe.accept({ source: 'mouse-nav', dir, fromUrl, occurredAt, currentUrl: wc.getURL() })) return
+            browser.inWin(win, () => browser.stepHistory(tab, dir))
             return
           }
           for (const little of browser.openLittles()) {
-            if (little.navigateIfWc(wc, dir, fromUrl)) return
+            if (little.navigateIfWc(wc, dir, fromUrl, occurredAt)) return
           }
         }
       })
@@ -707,25 +710,19 @@ export class Browser implements TabHost {
     win.on('move', () => {
       if (!window.main.isDraggingWindow()) this.scheduleSaveBounds(window)
     })
-    const stepHistory = (step: 'back' | 'forward') =>
+    const nativeHistory = (dir: SwipeStep, source: 'native-swipe' | 'app-command') =>
       this.inWin(window, () => {
-        const kind = this.window.overlayMode.kind
-        if (!this.pageInFront() && kind !== 'peek' && kind !== 'sidebar') return
-        void this.dispatch({ type: step })
+        const tab = this.activeTab()
+        if (!tab || !this.canReceiveHistory(window, tab)) return
+        if (window.navDedupe.accept({ source, dir, currentUrl: tab.wc.getURL() })) this.stepHistory(tab, dir)
       })
     win.on('swipe', (_event, direction) => {
-      if (direction === 'left') stepHistory('back')
-      if (direction === 'right') stepHistory('forward')
+      if (direction === 'left') nativeHistory('back', 'native-swipe')
+      if (direction === 'right') nativeHistory('forward', 'native-swipe')
     })
     win.on('app-command', (_event, command) => {
       if (command === 'browser-backward' || command === 'browser-forward') {
-        const step = command === 'browser-backward' ? 'back' : 'forward'
-        this.inWin(window, () => {
-          const target = this.activeTab()
-          const currentUrl = target && !target.destroyed ? target.wc.getURL() : undefined
-          if (!window.navDedupe.accept({ source: 'app-command', dir: step, currentUrl })) return
-          stepHistory(step)
-        })
+        nativeHistory(command === 'browser-backward' ? 'back' : 'forward', 'app-command')
       } else if (command === 'browser-refresh') {
         this.inWin(window, () => this.runCommand('reload'))
       } else if (command === 'browser-stop') {
@@ -1071,6 +1068,7 @@ export class Browser implements TabHost {
     for (const [id, tab] of this.live) {
       if (tab.destroyed) continue
       const info = tab.info()
+      if (!info.canGoBack && tab.adoptedFrom) info.canGoBack = !!this.tabs.backOpener(tab)
       info.blocked = this.adblock.count(tab.wc)
       info.shielded = this.adblock.enabled && !this.adblock.isAllowed(info.url)
       Object.assign(info, this.bends.summaryOf(tab.wc))
@@ -1353,6 +1351,7 @@ export class Browser implements TabHost {
     const profileId = profileOfItem(this.state, item.id) ?? this.space.profileId
     const runtime = this.profiles.get(profileId)
     const tab = new LiveTab(this, item.id, profileId, runtime.session, item.url)
+    tab.adoptedFrom = this.tabs.linkOpener(item)
     tab.favicon = item.favicon
     this.live.set(item.id, tab)
     this.tabByWc.set(tab.wc, tab)
@@ -2302,6 +2301,38 @@ export class Browser implements TabHost {
   private inWinPanel(window: WindowSession): boolean {
     const kind = window.main.overlayMode.kind
     return kind !== 'none' && kind !== 'notice' && kind !== 'tour' && kind !== 'sidebar'
+  }
+
+  canStepHistory(tab: LiveTab, step: SwipeStep): boolean {
+    if (tab.destroyed) return false
+    const history = tab.wc.navigationHistory
+    return step === 'forward' ? history.canGoForward() : history.canGoBack() || !!this.tabs.backOpener(tab)
+  }
+
+  stepHistory(tab: LiveTab, step: SwipeStep): Promise<void> | void {
+    if (tab.destroyed) return
+    if (step === 'back' && !tab.wc.navigationHistory.canGoBack()) {
+      abortSwipe(tab.wc)
+      const opener = this.tabs.backOpener(tab)
+      if (opener) return this.tabs.close(tab.itemId, opener)
+      return
+    }
+    stepHistory(tab.wc, step)
+  }
+
+  private canReceiveHistory(window: WindowSession, tab: LiveTab): boolean {
+    if (window.peek) return window.peek.tab === tab
+    return window.main.isShown(tab.view) && !this.inWinPanel(window)
+  }
+
+  private swipeHistoryAction(page: WebContents, step: SwipeStep): (() => void) | undefined {
+    const tab = this.findTabByWc(page)
+    if (!tab) return this.openLittles().find((little) => little.pageId === page.id)?.swipeHistoryAction(step)
+    const win = this.winOf(tab)
+    if (!win?.open || !this.canReceiveHistory(win, tab) || !this.canStepHistory(tab, step)) return
+    return () => {
+      if (win.navDedupe.accept({ source: 'wheel-swipe', dir: step })) this.inWin(win, () => this.stepHistory(tab, step))
+    }
   }
 
   private swipeTarget(page: WebContents): SwipeTarget | undefined {

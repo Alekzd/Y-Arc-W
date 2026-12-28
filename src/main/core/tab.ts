@@ -143,7 +143,7 @@ export class LiveTab {
     } catch (err) {
       const code = (err as { errno?: number }).errno
       // The origin only: a URL can hold tokens, and an incognito tab's shouldn't reach any log.
-      console.warn('[tab] load failed', originOf(url), code, (err as Error).message)
+      console.warn('Failed to load URL: %s with error: %s', originOf(url), code ?? 'unknown')
       // Right after waking or unlocking, the Mac's network is often still coming back and the first load fails.
       if (this.neverLoaded && this.loadAttempts++ < LOAD_RETRIES) setTimeout(() => this.loadIfEmpty(), LOAD_RETRY_MS * this.loadAttempts)
     }
@@ -452,6 +452,7 @@ export class LiveTab {
         }
         return {
           action: 'allow',
+          outlivesOpener: true,
           createWindow: (options) => this.host.adoptOpenedPage(this, options, effectiveDisposition, url)
         }
       }

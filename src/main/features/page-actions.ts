@@ -5,14 +5,10 @@ import type { Action } from '../../shared/actions'
 import { withoutTracking } from '../../shared/url'
 import { stepZoomFactor, zoomFactorToPercent } from '../../shared/zoom'
 
-export type PageAction = Extract<Action, { type: 'back' | 'forward' | 'reload' | 'stop' | 'zoom' | 'copyUrl' | 'devtools' | 'find' }>
+export type PageAction = Extract<Action, { type: 'reload' | 'stop' | 'zoom' | 'copyUrl' | 'devtools' | 'find' }>
 
 export function runPageAction(wc: WebContents, a: PageAction): string | undefined {
   switch (a.type) {
-    case 'back':
-      return void (wc.navigationHistory.canGoBack() && wc.navigationHistory.goBack())
-    case 'forward':
-      return void (wc.navigationHistory.canGoForward() && wc.navigationHistory.goForward())
     case 'reload':
       return void (a.hard ? wc.reloadIgnoringCache() : wc.reload())
     case 'stop':

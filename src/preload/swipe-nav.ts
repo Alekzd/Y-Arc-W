@@ -41,7 +41,7 @@ let gesture = newGesture(performance.now(), true, MOMENTUM_GAP_MS)
 let lastWheelAt = 0
 
 if (window === window.top) {
-  addEventListener('wheel', onWheel, { passive: true })
+  addEventListener('wheel', onWheel, { capture: true, passive: true })
   ipcRenderer.on(PAGE_IPC.swipeEnd, () => {
     if (gesture.frame) {
       cancelAnimationFrame(gesture.frame)
@@ -102,9 +102,10 @@ function onMouseSideButton(e: MouseEvent): void {
   if (!e.isTrusted || e.defaultPrevented || (e.button !== 3 && e.button !== 4)) return
   const direction: 'back' | 'forward' = e.button === 3 ? 'back' : 'forward'
   const fromUrl = location.href
+  const occurredAt = performance.timeOrigin + e.timeStamp
   window.setTimeout(() => {
     if (e.defaultPrevented || location.href !== fromUrl) return
-    ipcRenderer.send(PAGE_IPC.mouseNav, { dir: direction, fromUrl: window === window.top ? fromUrl : undefined })
+    ipcRenderer.send(PAGE_IPC.mouseNav, { dir: direction, occurredAt, fromUrl: window === window.top ? fromUrl : undefined })
   }, 0)
 }
 
@@ -270,7 +271,11 @@ function onAltClick(event: MouseEvent): void {
 }
 
 function onWheel(e: WheelEvent): void {
-  if (!e.isTrusted || e.ctrlKey || e.shiftKey || e.deltaMode !== WheelEvent.DOM_DELTA_PIXEL) return
+  if (!e.isTrusted) return
+  if (e.ctrlKey || e.shiftKey || e.altKey || e.metaKey || e.deltaMode !== WheelEvent.DOM_DELTA_PIXEL) {
+    if (gesture.step) cancel(gesture)
+    return
+  }
   lastWheelAt = e.timeStamp
   const shouldReset =
     gesture.over ||
@@ -279,26 +284,27 @@ function onWheel(e: WheelEvent): void {
   if (shouldReset) gesture = newGesture(e.timeStamp, false, MOMENTUM_GAP_MS)
   const g = gesture
   g.at = e.timeStamp
+  if (!g.decided && e.deltaX && canScroll(e.composedPath()[0], Math.sign(e.deltaX))) g.decided = true
   g.x += e.deltaX
   g.y += e.deltaY
   if (!g.decided && Math.abs(g.x) + Math.abs(g.y) >= DECIDE_PX) {
     g.decided = true
     const toward = Math.sign(g.x)
-    if (Math.abs(g.x) > Math.abs(g.y) && !canScroll(e.target, toward)) g.step = toward < 0 ? 'back' : 'forward'
+    if (Math.abs(g.x) > 1.5 * Math.abs(g.y)) g.step = toward < 0 ? 'back' : 'forward'
   }
-  if (!g.step) return
-  // Chrome's rule for scroll-wheel swipes: one that turns mostly vertical is a scroll after all.
-  if (Math.abs(g.y) > 1.5 * Math.abs(g.x) && Math.abs(g.y) > 30) return cancel(g)
-  // After the page's own handlers: one that cancels the scroll keeps the gesture for itself.
-  queueMicrotask(() => {
-    if (g.over || !g.step || g !== gesture) return
+  if (g.decided && !g.step) return
+  if (Math.abs(g.y) > Math.abs(g.x) && Math.abs(g.y) > 30) return cancel(g)
+  // A window listener registered after preload can still preventDefault during bubbling.
+  window.setTimeout(() => {
+    if (g.over || g !== gesture) return
     if (e.defaultPrevented) return cancel(g)
+    if (!g.step) return
     g.frame ||= requestAnimationFrame(() => {
       g.frame = 0
       if (g.over || !g.step || g !== gesture) return
       report(g)
     })
-  })
+  }, 0)
 }
 
 let lastSent: { id: number; step: 'back' | 'forward'; dx: number; cancelled: boolean } | undefined
@@ -325,6 +331,7 @@ function cancel(g: Gesture): void {
   g.over = true
   if (g.reported && g.step) sendSwipe(g.id, g.step, 0, true)
   g.step = undefined
+  gesture = newGesture(g.at, true, MOMENTUM_GAP_MS)
 }
 
 /** Whether what's under the pointer, or anything around it, can still scroll that way: then the swipe scrolls it. */
@@ -334,8 +341,9 @@ function canScroll(target: EventTarget | null, toward: number): boolean {
   if (!el) el = root
   for (; el; el = el.parentElement ?? (el.getRootNode() instanceof ShadowRoot ? (el.getRootNode() as ShadowRoot).host : null)) {
     const max = el.scrollWidth - el.clientWidth
-    if (max < 1) continue
     const style = getComputedStyle(el)
+    if ((el === root || /auto|scroll|hidden|overlay/.test(style.overflowX)) && style.overscrollBehaviorX !== 'auto') return true
+    if (max < 1) continue
     const overflowX = style.overflowX
     const scrollable = el === root ? !/hidden|clip/.test(overflowX) : /auto|scroll|overlay/.test(overflowX)
     if (scrollable && scrollsToward(el, toward, max, style)) return true

@@ -36,7 +36,7 @@ export function onWheelZoom(handler: (wc: WebContents, dir: 'in' | 'out', preven
   })
 }
 
-export function onMouseNav(handler: (wc: WebContents, dir: 'back' | 'forward', fromUrl?: string) => void): void {
+export function onMouseNav(handler: (wc: WebContents, dir: 'back' | 'forward', fromUrl?: string, occurredAt?: number) => void): void {
   onPage(PAGE_IPC.mouseNav, (event, payload: unknown) => {
     if (!isValidPageSender(event)) return
     if (payload === 'back' || payload === 'forward') {
@@ -44,10 +44,11 @@ export function onMouseNav(handler: (wc: WebContents, dir: 'back' | 'forward', f
       return
     }
     if (!payload || typeof payload !== 'object') return
-    const { dir, fromUrl } = payload as Record<string, unknown>
+    const { dir, fromUrl, occurredAt } = payload as Record<string, unknown>
     if (dir !== 'back' && dir !== 'forward') return
     const cleanUrl = typeof fromUrl === 'string' && fromUrl.length > 0 && fromUrl.length <= 8192 ? fromUrl : undefined
-    handler(event.sender, dir, cleanUrl)
+    const timestamp = typeof occurredAt === 'number' && Number.isFinite(occurredAt) && occurredAt <= Date.now() + 10 ? occurredAt : undefined
+    handler(event.sender, dir, cleanUrl, timestamp)
   })
 }
 

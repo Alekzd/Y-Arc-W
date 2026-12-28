@@ -124,7 +124,7 @@ export function buildContextMenu(browser: Browser, tab: LiveTab, p: ContextMenuP
   if (p.linkURL) {
     // Loaded from main, which Chromium doesn't stop from opening local URLs a web page could never navigate to itself.
     if (WEB_LINK.test(p.linkURL) || (/^file:/i.test(p.linkURL) && /^file:/i.test(p.pageURL))) {
-      items.push({ label: 'Open Link in New Tab', click: () => browser.tabs.open(p.linkURL, 'background') })
+      items.push({ label: 'Open Link in New Tab', click: () => browser.tabs.openLinkInBackground(p.linkURL, tab) })
       if (isHttp(p.linkURL) && !browser.incognito) {
         items.push({
           label: 'Open Link in New Window',
@@ -155,7 +155,7 @@ export function buildContextMenu(browser: Browser, tab: LiveTab, p: ContextMenuP
   }
   if (p.mediaType === 'image' && p.srcURL) {
     if (WEB_LINK.test(p.srcURL) || /^(data:image\/|blob:https?:)/i.test(p.srcURL)) {
-      items.push({ label: 'Open Image in New Tab', click: () => browser.tabs.open(p.srcURL, 'background') })
+      items.push({ label: 'Open Image in New Tab', click: () => browser.tabs.openLinkInBackground(p.srcURL, tab) })
     }
     if (!browser.incognito && (WEB_LINK.test(p.srcURL) || /^data:image\//i.test(p.srcURL))) {
       items.push(addToCanvasItem(browser, 'Add Image to Canvas', (canvasId) => void browser.canvases.addImage(tab, p.srcURL, canvasId)))
@@ -192,7 +192,7 @@ export function buildContextMenu(browser: Browser, tab: LiveTab, p: ContextMenuP
     }
     if (p.srcURL && isHttp(p.srcURL)) {
       items.push(
-        { label: `Open ${label} in New Tab`, click: () => browser.tabs.open(p.srcURL, 'background') },
+        { label: `Open ${label} in New Tab`, click: () => browser.tabs.openLinkInBackground(p.srcURL, tab) },
         {
           label: `Save ${label} As…`,
           click: () => {
@@ -243,8 +243,8 @@ export function buildContextMenu(browser: Browser, tab: LiveTab, p: ContextMenuP
     const profile = browser.store.profile(tab.profileId)
     const isWebPage = WEB_LINK.test(pageUrl)
     items.push(
-      { label: 'Back', enabled: wc.navigationHistory.canGoBack(), click: () => wc.navigationHistory.goBack() },
-      { label: 'Forward', enabled: wc.navigationHistory.canGoForward(), click: () => wc.navigationHistory.goForward() },
+      { label: 'Back', enabled: browser.canStepHistory(tab, 'back'), click: () => browser.stepHistory(tab, 'back') },
+      { label: 'Forward', enabled: browser.canStepHistory(tab, 'forward'), click: () => browser.stepHistory(tab, 'forward') },
       { label: 'Reload', click: () => wc.reload() },
       { type: 'separator' },
       { label: 'Save Page As…', click: () => void savePageAs(wc, browser.window.win, (msg) => browser.toast(msg)) },

@@ -31,6 +31,7 @@ interface DetachedSpace {
 export class Tabs {
   /** Most recently used first. */
   mru: ID[] = []
+  private readonly linkOpeners = new WeakMap<TabItem, ID>()
   private closedTabs: ClosedTab[] = []
   private hiddenSince = new Map<ID, number>()
   private tidyUndoBySpace = new Map<ID, ID[]>()
@@ -120,7 +121,28 @@ export class Tabs {
     return space.today.find((item) => item.id !== closedId)?.id
   }
 
-  async close(id: ID): Promise<void> {
+  openLinkInBackground(url: string, opener: LiveTab): void {
+    const item = this.newTab(resolveInput(url, this.browser.state.settings.searchEngine), { activate: false })
+    this.linkOpeners.set(item, opener.itemId)
+  }
+
+  linkOpener(item: TabItem): ID | undefined {
+    return this.linkOpeners.get(item)
+  }
+
+  backOpener(tab: LiveTab): ID | undefined {
+    if (!tab.adoptedFrom || tab.destroyed || !tab.committedNavigation || tab.wc.navigationHistory.getActiveIndex() !== 0) return
+    const child = findItem(this.browser.state, tab.itemId)
+    if (child?.loc.kind !== 'today') return
+    const id = tab.adoptedFrom
+    if (id === tab.itemId) return
+    const parent = findItem(this.browser.state, id)
+    if (!parent) return
+    if (parent.loc.kind === 'favorite' ? parent.loc.profileId !== tab.profileId : parent.loc.spaceId !== child.loc.spaceId) return
+    return id
+  }
+
+  async close(id: ID, returnTo?: ID): Promise<void> {
     const canvas = findCanvas(this.browser.state, id)
     if (canvas) {
       // Closing a canvas only deselects it; Delete Canvas is in its menu.
@@ -139,7 +161,7 @@ export class Tabs {
       if (!ok) return
     }
     const fresh = findItem(this.browser.state, id)
-    if (fresh) this.removeTabItem(fresh, fresh.loc.kind === 'today')
+    if (fresh) this.removeTabItem(fresh, fresh.loc.kind === 'today', { returnTo })
   }
 
   async removePinned(id: ID): Promise<void> {
@@ -164,13 +186,20 @@ export class Tabs {
     return true
   }
 
-  private removeTabItem(found: FoundItem, removeFromList: boolean, opts: { archive?: boolean } = {}): void {
+  private removeTabItem(found: FoundItem, removeFromList: boolean, opts: { archive?: boolean; returnTo?: ID } = {}): void {
     const { item, loc } = found
     const spaces = this.spacesForFound(found)
     if (spaces.length === 0) return
     const splitCanvasId = this.browser.workPages.clearSplitForTab(item.id)
     const workCanvasByTab = splitCanvasId ? new Map([[item.id, splitCanvasId]]) : undefined
     const affected = spaces.map((space) => this.detachFromSpace(space, new Set([item.id]), { workCanvasByTab }))
+    if (opts.returnTo) {
+      for (const detached of affected) {
+        if (detached.wasActive && spaceItems(this.browser.state, detached.space).some((candidate) => candidate.id === opts.returnTo)) {
+          detached.partner = opts.returnTo
+        }
+      }
+    }
     this.browser.dropLive(item.id)
     this.mru = this.mru.filter((recent) => recent !== item.id)
     if (removeFromList) {

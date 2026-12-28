@@ -89,3 +89,16 @@ test('MouseNavDedupe blocks delayed cross-source duplicate even after >500ms SPA
   assert.equal(d4.accept({ source: 'app-command', dir: 'back', currentUrl: p1, now: 4200 }), true)
   assert.equal(d4.accept({ source: 'app-command', dir: 'forward', currentUrl: p0, now: 4230 }), true)
 })
+
+test('history echoes use the original input time for identical URLs and allow a later independent gesture', () => {
+  const dedupe = new MouseNavDedupe()
+  const url = 'https://shop.example/search'
+  assert.equal(dedupe.accept({ source: 'app-command', dir: 'back', currentUrl: url, now: 1000 }), true)
+  assert.equal(dedupe.accept({ source: 'mouse-nav', dir: 'back', fromUrl: url, currentUrl: url, occurredAt: 1002, now: 1900 }), false)
+  assert.equal(dedupe.accept({ source: 'mouse-nav', dir: 'back', fromUrl: url, currentUrl: url, occurredAt: 2000, now: 2002 }), true)
+  assert.equal(dedupe.accept({ source: 'wheel-swipe', dir: 'forward', now: 2500 }), true)
+  assert.equal(dedupe.accept({ source: 'native-swipe', dir: 'forward', now: 2550 }), false)
+  assert.equal(dedupe.accept({ source: 'keyboard', dir: 'forward', now: 2700 }), true)
+  assert.equal(dedupe.accept({ source: 'app-command', dir: 'forward', now: 2710 }), false)
+  assert.equal(dedupe.accept({ source: 'keyboard', dir: 'forward', now: 2760 }), true)
+})

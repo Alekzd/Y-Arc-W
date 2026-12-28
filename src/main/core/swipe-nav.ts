@@ -9,11 +9,16 @@ const COMMIT_PX = 200
 /** At the commit point the page has uncovered half of the 140-point shield behind it, as far as Chrome's comes in. */
 const SLIDE = 70 / COMMIT_PX
 const COMMIT_SETTLE_MS = 110
+// Windows can emit a scroll end per wheel packet, even before its renderer IPC arrives.
+const END_GAP_MS = 85
+const WHEEL_IDLE_MS = 210
+const STALE_SCROLL_MS = 4000
 
 export type SwipeStep = 'back' | 'forward'
 
 /** Draws a swipe in progress; a page it doesn't show (Peek, a Little Window) still goes, just without the slide. */
 export interface SwipeStage {
+  historyAction(page: WebContents, step: SwipeStep): (() => void) | undefined
   /** `progress` reaches 1 where letting go goes. */
   show(page: WebContents, step: SwipeStep, offset: number, progress: number): void
   /** Returns true if a visible settle animation will run and invoke `onDone` when finished; false if nothing is sliding. */
@@ -28,12 +33,18 @@ interface SwipeReport {
   cancelled: boolean
 }
 
+interface Scroll {
+  timer?: ReturnType<typeof setTimeout>
+  native: boolean
+}
+
 let stage: SwipeStage | undefined
 const swiping = new WeakMap<WebContents, SwipeReport>()
 const ended = new WeakMap<WebContents, number>()
 const watched = new WeakSet<WebContents>()
 const watchedSessions = new WeakSet<Session>()
-const scrolling = new WeakSet<WebContents>()
+const scrolling = new WeakMap<WebContents, Scroll>()
+const settling = new WeakMap<WebContents, SwipeReport>()
 const nonPrecise = new WeakSet<WebContents>()
 const pinching = new WeakSet<WebContents>()
 const pinchEndedAt = new WeakMap<WebContents, number>()
@@ -55,12 +66,26 @@ export function setSwipeStage(s: SwipeStage): void {
 }
 
 export function abortSwipe(page: WebContents): void {
-  const r = swiping.get(page)
-  if (!r) return
+  const scroll = scrolling.get(page)
+  clearTimeout(scroll?.timer)
+  scrolling.delete(page)
+  const r = swiping.get(page) ?? settling.get(page)
+  if (!r && !scroll) return
   swiping.delete(page)
-  ended.set(page, r.id)
-  stage?.hide(page)
+  settling.delete(page)
+  if (r) {
+    ended.set(page, r.id)
+    stage?.hide(page, { durationMs: 0 })
+  }
   if (!page.isDestroyed()) page.send(PAGE_IPC.swipeEnd)
+}
+
+export function stepHistory(page: WebContents, step: SwipeStep): void {
+  if (page.isDestroyed()) return
+  abortSwipe(page)
+  const history = page.navigationHistory
+  if (step === 'back' && history.canGoBack()) history.goBack()
+  if (step === 'forward' && history.canGoForward()) history.goForward()
 }
 
 function slideOffset(dx: number): number {
@@ -71,6 +96,7 @@ function slideOffset(dx: number): number {
 
 /** Two-finger page swipes go back and forward where the system says so: macOS's "Swipe between pages", always elsewhere. */
 export function swipeToNavigate(ses: Session): void {
+  if (watchedSessions.has(ses)) return
   ses.registerPreloadScript({ type: 'frame', filePath: PRELOAD })
   watchedSessions.add(ses)
   if (listening) return
@@ -80,10 +106,10 @@ export function swipeToNavigate(ses: Session): void {
   })
   onPage(PAGE_IPC.swipe, (e, r) => {
     const page = e.sender
-    if (e.senderFrame !== page.mainFrame || !isReport(r) || ended.get(page) === r.id) return
+    if (page.isDestroyed() || e.senderFrame !== page.mainFrame || !isReport(r) || ended.get(page) === r.id) return
     watchLift(page)
-    if (nonPrecise.has(page) || !scrolling.has(page)) return
-    if (r.cancelled || !canStep(page, r.step)) return release(page, { ...r, dx: 0 })
+    if (nonPrecise.has(page) || pinching.has(page) || !scrolling.has(page) || settling.has(page)) return
+    if (r.cancelled || !canStep(page, r.step)) return abortSwipe(page)
     swiping.set(page, r)
     stage?.show(page, r.step, slideOffset(r.dx), Math.min(1, Math.max(0, r.dx / COMMIT_PX)))
   })
@@ -93,9 +119,17 @@ export function swipeToNavigate(ses: Session): void {
 function watchLift(page: WebContents): void {
   if (watched.has(page)) return
   watched.add(page)
-  // The page can't tell when the fingers leave the trackpad; Chromium ends the scroll gesture then.
+  const finish = () => {
+    scrolling.delete(page)
+    nonPrecise.delete(page)
+    const report = swiping.get(page)
+    if (report) release(page, report)
+    else if (!page.isDestroyed()) page.send(PAGE_IPC.swipeEnd)
+  }
+
   page.on('input-event', (_e, input) => {
     if (input.type === 'gesturePinchBegin') {
+      abortSwipe(page)
       pinching.add(page)
       return
     }
@@ -104,44 +138,51 @@ function watchLift(page: WebContents): void {
       pinchEndedAt.set(page, Date.now())
       return
     }
+    if (input.type === 'gestureScrollEnd') {
+      const scroll = scrolling.get(page)
+      if (!scroll) return
+      clearTimeout(scroll.timer)
+      scroll.native = false
+      scroll.timer = setTimeout(finish, END_GAP_MS)
+      return
+    }
+    if (input.type !== 'mouseWheel' && input.type !== 'gestureScrollBegin') return
+    const scroll = scrolling.get(page) ?? { native: false }
+    clearTimeout(scroll.timer)
+    scrolling.set(page, scroll)
     if (input.type === 'gestureScrollBegin') {
-      scrolling.add(page)
-      nonPrecise.delete(page)
+      scroll.native = true
+      scroll.timer = setTimeout(() => abortSwipe(page), STALE_SCROLL_MS)
       return
     }
-    if (input.type === 'mouseWheel') {
-      const precise = (input as { hasPreciseScrollingDeltas?: boolean }).hasPreciseScrollingDeltas
-      if (precise === true) lastPreciseWheelAt.set(page, Date.now())
-      else lastDiscreteWheelAt.set(page, Date.now())
-      if (precise === false) {
-        nonPrecise.add(page)
-      } else {
-        nonPrecise.delete(page)
-        scrolling.add(page)
-      }
+    const precise = (input as { hasPreciseScrollingDeltas?: boolean }).hasPreciseScrollingDeltas
+    if (precise === true) lastPreciseWheelAt.set(page, Date.now())
+    else lastDiscreteWheelAt.set(page, Date.now())
+    if (precise === false) {
+      nonPrecise.add(page)
+      abortSwipe(page)
       return
     }
-    if (input.type !== 'gestureScrollEnd') return
-    scrolling.delete(page)
     nonPrecise.delete(page)
-    const r = swiping.get(page)
-    if (r) {
-      release(page, r)
-    } else if (!page.isDestroyed()) {
-      page.send(PAGE_IPC.swipeEnd)
-    }
+    // Some devices emit only wheel packets. A real gesture stays open while the fingers rest.
+    scroll.timer = scroll.native ? setTimeout(() => abortSwipe(page), STALE_SCROLL_MS) : setTimeout(finish, WHEEL_IDLE_MS)
   })
-  page.on('blur', () => abortSwipe(page))
+  page.on('blur', () => {
+    pinching.delete(page)
+    abortSwipe(page)
+  })
   page.on('did-start-navigation', (details) => {
-    if (details.isMainFrame && !details.isSameDocument) abortSwipe(page)
+    if (details.isMainFrame) abortSwipe(page)
   })
   page.on('render-process-gone', () => abortSwipe(page))
   page.once('destroyed', () => {
+    clearTimeout(scrolling.get(page)?.timer)
+    settling.delete(page)
     swiping.delete(page)
     scrolling.delete(page)
     nonPrecise.delete(page)
     pinching.delete(page)
-    stage?.hide(page)
+    stage?.hide(page, { durationMs: 0 })
   })
 }
 
@@ -149,28 +190,29 @@ function release(page: WebContents, r: SwipeReport): void {
   swiping.delete(page)
   ended.set(page, r.id)
   if (!page.isDestroyed()) page.send(PAGE_IPC.swipeEnd)
-  const commit = r.dx >= COMMIT_PX && canStep(page, r.step)
-  const go = () => {
-    if (page.isDestroyed() || !canStep(page, r.step)) return
-    if (r.step === 'back') page.navigationHistory.goBack()
-    else page.navigationHistory.goForward()
-  }
-  if (!commit) {
+  if (r.dx < COMMIT_PX || !canStep(page, r.step)) {
     stage?.hide(page)
     return
+  }
+  const index = page.navigationHistory.getActiveIndex()
+  settling.set(page, r)
+  const go = () => {
+    if (settling.get(page) !== r) return
+    settling.delete(page)
+    if (page.isDestroyed() || page.navigationHistory.getActiveIndex() !== index) return
+    stage?.historyAction(page, r.step)?.()
   }
   const animated = stage?.hide(page, { durationMs: COMMIT_SETTLE_MS, onDone: go }) ?? false
   if (!animated) go()
 }
 
 function canStep(page: WebContents, step: SwipeStep): boolean {
-  const history = page.navigationHistory
-  return twoFingerSwipeOn() && (step === 'back' ? history.canGoBack() : history.canGoForward())
+  return twoFingerSwipeOn() && !!stage?.historyAction(page, step)
 }
 
 function isReport(r: unknown): r is SwipeReport {
   const o = r as Partial<SwipeReport> | null
-  return typeof o?.id === 'number' && (o.step === 'back' || o.step === 'forward') && Number.isFinite(o.dx) && typeof o.cancelled === 'boolean'
+  return typeof o?.id === 'number' && Number.isFinite(o.id) && (o.step === 'back' || o.step === 'forward') && Number.isFinite(o.dx) && typeof o.cancelled === 'boolean'
 }
 
 function twoFingerSwipeOn(): boolean {

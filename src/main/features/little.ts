@@ -24,7 +24,7 @@ import type { PermissionQueue } from '../core/permission-queue'
 import type { ProfileRuntime } from '../core/profiles'
 import { PromptView } from '../core/prompt-view'
 import { MouseNavDedupe } from '../core/nav-dedupe'
-import { isPinchZoomActive } from '../core/swipe-nav'
+import { isPinchZoomActive, stepHistory, type SwipeStep } from '../core/swipe-nav'
 import { LiveTab, type OpenDisposition, type TabHost } from '../core/tab'
 import { uiWindow } from '../core/ui-view'
 
@@ -93,8 +93,9 @@ export class LittleWindow implements TabHost {
     this.win.on('focus', () => (this.lastActive = Date.now()))
     this.win.on('blur', () => (this.lastActive = Date.now()))
     this.win.on('swipe', (_e, direction) => {
-      if (direction === 'left') this.op('back')
-      if (direction === 'right') this.op('forward')
+      if (direction !== 'left' && direction !== 'right') return
+      const dir = direction === 'left' ? 'back' : 'forward'
+      if (this.navDedupe.accept({ source: 'native-swipe', dir })) this.op(dir)
     })
     this.win.on('app-command', (_e, command) => {
       if (command === 'browser-backward' || command === 'browser-forward') {
@@ -222,9 +223,9 @@ export class LittleWindow implements TabHost {
         if (wc) clipboard.writeText(withoutTracking(wc.getURL()))
         return
       case 'back':
-        return void (wc?.navigationHistory.canGoBack() && wc.navigationHistory.goBack())
       case 'forward':
-        return void (wc?.navigationHistory.canGoForward() && wc.navigationHistory.goForward())
+        if (wc) stepHistory(wc, op)
+        return
       case 'reload':
         return wc?.reload()
       case 'profileMenu':
@@ -270,6 +271,9 @@ export class LittleWindow implements TabHost {
     const mod = isMac ? 'Cmd' : 'Ctrl'
     const run = (op: LittleOp) => {
       e.preventDefault()
+      if (op === 'back' || op === 'forward') {
+        if (input.isAutoRepeat || !this.navDedupe.accept({ source: 'keyboard', dir: op })) return
+      }
       this.op(op)
     }
     if (matches(input, `${mod}+W`)) return run('close')
@@ -363,9 +367,16 @@ export class LittleWindow implements TabHost {
     return true
   }
 
-  navigateIfWc(wc: WebContents, dir: 'back' | 'forward', fromUrl?: string): boolean {
+  swipeHistoryAction(dir: SwipeStep): (() => void) | undefined {
+    if (!this.tab || !this.browser.canStepHistory(this.tab, dir)) return
+    return () => {
+      if (this.navDedupe.accept({ source: 'wheel-swipe', dir })) this.op(dir)
+    }
+  }
+
+  navigateIfWc(wc: WebContents, dir: 'back' | 'forward', fromUrl?: string, occurredAt?: number): boolean {
     if (!this.tab || this.tab.destroyed || this.tab.wc !== wc) return false
-    if (!this.navDedupe.accept({ source: 'mouse-nav', dir, fromUrl, currentUrl: wc.getURL() })) return true
+    if (!this.navDedupe.accept({ source: 'mouse-nav', dir, fromUrl, occurredAt, currentUrl: wc.getURL() })) return true
     this.op(dir)
     return true
   }

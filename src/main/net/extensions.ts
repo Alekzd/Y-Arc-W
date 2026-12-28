@@ -101,6 +101,8 @@ export class Extensions {
         if (id) b.activate(id)
       },
       removeTab: (wc) => {
+        // The extension store also echoes WebContents destruction during our own tab close.
+        if (wc.isDestroyed()) return
         const id = b.itemIdFor(wc)
         if (id) b.tabs.close(id)
       },

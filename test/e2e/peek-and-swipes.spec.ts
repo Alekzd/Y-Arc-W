@@ -11,6 +11,8 @@ import {
   otherSite,
   overlay,
   pageWithUrl,
+  pressInActiveTab,
+  sidebar,
   space,
   state,
   useApp
@@ -96,6 +98,28 @@ async function tabThatCanGoBack(name: string): Promise<string> {
 }
 
 const urlOf = async (id: string) => (await state()).live[id]?.url
+
+test('a burst of precise wheel events goes back and forward once with native scroll ends', async () => {
+  const id = await tabThatCanGoBack('native-swipe')
+  await clickInPage(id, '#same')
+  await expect.poll(() => urlOf(id)).toBe(`${base}/next-next-native-swipe`)
+  await waitPastMomentum()
+  await wheelBurst(32)
+  await expect.poll(() => urlOf(id)).toBe(`${base}/next-native-swipe`)
+  await waitPastMomentum()
+  await wheelBurst(-32)
+  await expect.poll(() => urlOf(id)).toBe(`${base}/next-next-native-swipe`)
+})
+
+// Keep Electron's actual gestureScrollBegin/End sequence, including ends arriving before renderer IPC.
+const wheelBurst = (deltaX: number, deltaY = 0) =>
+  app.evaluate(async (_electron, delta) => {
+    const wc = (globalThis as any).arcBrowser.activeTab().wc
+    for (let i = 0; i < 10; i++) {
+      wc.sendInputEvent({ type: 'mouseWheel', x: 200, y: 200, ...delta, hasPreciseScrollingDeltas: true, canScroll: true })
+      await new Promise((resolve) => setTimeout(resolve, 12))
+    }
+  }, { deltaX, deltaY })
 
 const emitOnWindow = (eventName: string, argument: string) =>
   app.evaluate((_electron, [name, sent]) => (globalThis as any).arcBrowser.window.win.emit(name, {}, sent), [eventName, argument] as const)
@@ -270,4 +294,153 @@ test('committed two-finger back swipe finishes its settle animation immediately 
   await expect.poll(() => urlOf(id), { timeout: 5000 }).toBe(`${base}/slow-back-page`)
   await expect.poll(async () => (await state()).live[id], { timeout: 5000 }).toMatchObject({ url: `${base}/slow-back-page`, loading: false })
   expect(await pageX(id)).toBe(restingX)
+})
+
+test('a Windows history command during swipe settle cannot repeat the same back step', async () => {
+  const id = await tabThatCanGoBack('overlap')
+  await clickInPage(id, '#same')
+  await expect.poll(() => urlOf(id)).toBe(`${base}/next-next-overlap`)
+  await waitPastMomentum()
+  await slideFingers(id, 40, 8)
+  await liftFingers(id)
+  await emitOnWindow('app-command', 'browser-backward')
+  await expect.poll(() => urlOf(id)).toBe(`${base}/next-overlap`)
+  await waitPastMomentum()
+  expect(await urlOf(id)).toBe(`${base}/next-overlap`)
+})
+
+test('leaving a tab during swipe settle cancels its pending back step', async () => {
+  const other = await openTab('/other')
+  const id = await tabThatCanGoBack('leave')
+  await waitPastMomentum()
+  await slideFingers(id, 40, 8)
+  await liftFingers(id)
+  await dispatch({ type: 'activate', id: other })
+  await new Promise((resolve) => setTimeout(resolve, 400))
+  expect(await urlOf(id)).toBe(`${base}/next-leave`)
+})
+
+test('a page that owns horizontal scrolling can cancel a wheel at the window or contain overscroll', async () => {
+  const id = await tabThatCanGoBack('contained')
+  const x = await pageX(id)
+  await waitPastMomentum()
+  await inActiveTab('document.documentElement.style.overscrollBehaviorX = "contain"')
+  await wheelBurst(32)
+  await new Promise((resolve) => setTimeout(resolve, 400))
+  await restsOn(id, `${base}/next-contained`, x)
+  await inActiveTab('document.documentElement.style.overscrollBehaviorX = "auto"; window.addEventListener("wheel", e => e.preventDefault(), { passive: false })')
+  await wheelBurst(32)
+  await new Promise((resolve) => setTimeout(resolve, 400))
+  await restsOn(id, `${base}/next-contained`, x)
+})
+
+test('Back traverses a child first, then closes it to its actual opener even after visiting another tab', async () => {
+  const parent = await openTab('/owner')
+  await clickInPage(parent, '#blank')
+  await expect.poll(async () => (await space()).activeItemId).not.toBe(parent)
+  const child = (await space()).activeItemId!
+  await expect.poll(() => urlOf(child)).toBe(`${base}/child-of-owner`)
+  await clickInPage(child, '#same')
+  await expect.poll(() => urlOf(child)).toBe(`${base}/next-child-of-owner`)
+  const ui = await sidebar()
+  const back = ui.locator('.top-toolbar-nav [title="Back"]')
+  await back.click()
+  await expect.poll(() => urlOf(child)).toBe(`${base}/child-of-owner`)
+  await ui.locator('.top-toolbar-nav [title="Forward"]').click()
+  await expect.poll(() => urlOf(child)).toBe(`${base}/next-child-of-owner`)
+  await back.click()
+  await expect.poll(() => urlOf(child)).toBe(`${base}/child-of-owner`)
+  await openTab('/unrelated')
+  await dispatch({ type: 'activate', id: child })
+  await back.click()
+  await expect.poll(async () => (await space()).activeItemId).toBe(parent)
+  expect((await space()).today.some((t) => t.id === child)).toBe(false)
+  await expect(back).toBeDisabled()
+})
+
+test('Back protects pinned children, missing parents and unsaved edits', async () => {
+  const parent = await openTab('/form-owner')
+  await clickInPage(parent, '#blank')
+  await expect.poll(async () => (await space()).activeItemId).not.toBe(parent)
+  const child = (await space()).activeItemId!
+  await expect.poll(async () => (await state()).live[child]?.canGoBack).toBe(true)
+  await dispatch({ type: 'togglePin', id: child })
+  expect((await state()).live[child]?.canGoBack).toBe(false)
+  await dispatch({ type: 'back' })
+  expect((await space()).activeItemId).toBe(child)
+  await dispatch({ type: 'togglePin', id: child })
+  await inActiveTab(`document.body.insertAdjacentHTML('beforeend', '<button id="dirty">edit</button>')
+    window.onbeforeunload = (event) => { event.preventDefault(); event.returnValue = '' }`)
+  await clickInPage(child, '#dirty')
+  await app.evaluate(({ dialog }) => {
+    ;(globalThis as any).__yarcTestBeforeUnload = true
+    dialog.showMessageBoxSync = () => {
+      ;(globalThis as any).prompted = true
+      return 1
+    }
+  })
+  await dispatch({ type: 'back' })
+  expect(await app.evaluate(() => (globalThis as any).prompted)).toBe(true)
+  expect((await space()).activeItemId).toBe(child)
+  await inActiveTab('window.onbeforeunload = null')
+  expect((await state()).live[child]?.canGoBack).toBe(true)
+  await dispatch({ type: 'close', id: parent })
+  expect((await state()).live[child]?.canGoBack).toBe(false)
+  await dispatch({ type: 'back' })
+  expect((await space()).activeItemId).toBe(child)
+})
+
+test('a wheel swipe can return a context-menu child to its opener and Alt+arrows traverse the parent', async () => {
+  const parent = await tabThatCanGoBack('menu-owner')
+  await captureNextMenu('childMenu')
+  await clickInPage(parent, '#same', { button: 'right' })
+  await chooseFromCapturedMenu('childMenu', 'Open Link in New Tab')
+  const child = (await space()).today.at(-1)!.id
+  await dispatch({ type: 'activate', id: child })
+  await expect.poll(async () => (await state()).live[child]?.canGoBack).toBe(true)
+  await waitPastMomentum()
+  await wheelBurst(32)
+  await expect.poll(async () => (await space()).activeItemId).toBe(parent)
+  if (process.platform === 'darwin') return
+  await pressInActiveTab('Left', ['alt'])
+  await expect.poll(() => urlOf(parent)).toBe(`${base}/menu-owner`)
+  await pressInActiveTab('Right', ['alt'])
+  await expect.poll(() => urlOf(parent)).toBe(`${base}/next-menu-owner`)
+})
+
+test('a same-URL SPA ignores a delayed side-button echo, repeated keydown and IPC from an inactive tab', async () => {
+  const id = await openTab('/same-url-history')
+  await inActiveTab(`history.replaceState(0, '', location.href)
+    document.body.insertAdjacentHTML('beforeend','<button id="next">Next</button>')
+    document.querySelector('#next').onclick = () => history.pushState(history.state + 1, '', location.href)`)
+  for (let i = 1; i <= 3; i++) {
+    await clickInPage(id, '#next')
+    await expect.poll(() => inActiveTab('history.state')).toBe(i)
+  }
+  const time = await app.evaluate(() => {
+    const at = Date.now()
+    ;(globalThis as any).arcBrowser.window.win.emit('app-command', {}, 'browser-backward')
+    return at
+  })
+  await expect.poll(() => inActiveTab('history.state')).toBe(2)
+  const mouseUp = (at?: number) => app.evaluate(({ ipcMain }, args) => {
+    const wc = (globalThis as any).arcBrowser.live.get(args.id).wc
+    ipcMain.emit('yarc:mouse-nav', { sender: wc, senderFrame: wc.mainFrame }, { dir: 'back', fromUrl: wc.getURL(), occurredAt: args.at })
+  }, { id, at })
+  await new Promise((resolve) => setTimeout(resolve, 550))
+  await mouseUp(time)
+  if (process.platform !== 'darwin') {
+    await app.evaluate(() => {
+      const wc = (globalThis as any).arcBrowser.activeTab().wc
+      wc.emit('before-input-event', { preventDefault() {} }, {
+        type: 'keyDown', key: 'ArrowLeft', code: 'ArrowLeft', alt: true, shift: false, control: false, meta: false, isAutoRepeat: true
+      })
+    })
+  }
+  await openTab('/elsewhere')
+  await mouseUp()
+  await dispatch({ type: 'activate', id })
+  expect(await inActiveTab('history.state')).toBe(2)
+  await dispatch({ type: 'forward' })
+  await expect.poll(() => inActiveTab('history.state')).toBe(3)
 })

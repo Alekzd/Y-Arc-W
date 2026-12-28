@@ -166,6 +166,9 @@ export function handleInput(browser: Browser, event: Event, input: Input, fromPa
   }
   const cmd = commandForInput(input, isMac, browser.state.settings.shortcuts)
   if (!cmd) return
+  if (cmd === 'back' || cmd === 'forward') {
+    if (input.isAutoRepeat || !browser.cur.navDedupe.accept({ source: 'keyboard', dir: cmd })) return event.preventDefault()
+  }
   if (fromPage && isPageOverrideableInput(cmd, input)) {
     if (sourceWc && !sourceWc.isDestroyed()) {
       const targetWin = browser.cur
@@ -456,6 +459,7 @@ export async function dispatch(browser: Browser, action: Action): Promise<void> 
     }
     case 'back':
     case 'forward':
+      return tab && browser.stepHistory(tab, action.type)
     case 'reload':
     case 'stop':
     case 'copyUrl':
