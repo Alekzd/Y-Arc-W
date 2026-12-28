@@ -120,6 +120,7 @@ export const IPC = {
 /** What web pages and extensions can send on (src/main/core/page-ipc.ts); Ghostery's preload fixes the names of its two. */
 export const PAGE_IPC = {
   swipe: 'yarc:swipe',
+  swipeBegin: 'yarc:swipe-begin',
   swipeEnd: 'yarc:swipe-end',
   peekLink: 'yarc:peek-link',
   mouseNav: 'yarc:mouse-nav',

@@ -1,6 +1,17 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { MouseNavDedupe } from '../../src/main/core/nav-dedupe.ts'
+import {
+  SWIPE_COMMIT_PX,
+  SWIPE_SUCCESS_THRESHOLD,
+  SWIPE_VELOCITY_CONTRIBUTION,
+  SWIPE_WHOLE_PAGE_PX,
+  computeSwipeSuccess,
+  isDiscreteMouseWheel,
+  isNotchedHorizontalWheelDelta,
+  slideOffset,
+  swipeVisualProgress
+} from '../../src/shared/swipe-math.ts'
 import { ZOOM_STEPS, normalizeZoomFactor, stepZoomFactor, zoomFactorToPercent, zoomOrigin } from '../../src/shared/zoom.ts'
 
 test('ZOOM_STEPS is strictly ascending from 25% to 500% and includes 100%', () => {
@@ -101,4 +112,43 @@ test('history echoes use the original input time for identical URLs and allow a 
   assert.equal(dedupe.accept({ source: 'keyboard', dir: 'forward', now: 2700 }), true)
   assert.equal(dedupe.accept({ source: 'app-command', dir: 'forward', now: 2710 }), false)
   assert.equal(dedupe.accept({ source: 'keyboard', dir: 'forward', now: 2760 }), true)
+})
+
+test('Zen SwipeTracker formula commits fast short flicks, static drags >= 137.5px, and aborts pull-backs', () => {
+  assert.equal(SWIPE_WHOLE_PAGE_PX, 550)
+  assert.equal(SWIPE_SUCCESS_THRESHOLD, 0.25)
+  assert.equal(SWIPE_VELOCITY_CONTRIBUTION, 0.05)
+  assert.equal(SWIPE_COMMIT_PX, 137.5)
+
+  // Slow drag without flicking commits at 137.5 CSS px (0.25 * 550)
+  assert.equal(computeSwipeSuccess(137, 0, 100), false)
+  assert.equal(computeSwipeSuccess(138, 0, 100), true)
+
+  // Fast laptop touchpad flick (~85px at ~1500 px/s -> vel = 2.73/s) commits immediately on lift
+  assert.equal(computeSwipeSuccess(85, 1500 / SWIPE_WHOLE_PAGE_PX, 8), true)
+  // Very light accidental brush (25px at 500 px/s) does not commit
+  assert.equal(computeSwipeSuccess(25, 500 / SWIPE_WHOLE_PAGE_PX, 8), false)
+
+  // If fingers sit still before lifting (dwellMs >= 65ms), flick velocity decays to 0 so short swipe cancels
+  assert.equal(computeSwipeSuccess(90, 2.8, 70), false)
+
+  // Zen twitch-back rule: actively moving away from target at lift aborts even past distance threshold
+  assert.equal(computeSwipeSuccess(240, -0.4, 8), false)
+  assert.equal(swipeVisualProgress(240, -0.4), 0.999)
+  assert.equal(swipeVisualProgress(240, 0), 1)
+  assert.equal(slideOffset(SWIPE_COMMIT_PX), 70)
+})
+
+test('isDiscreteMouseWheel rejects notched mouse wheels while allowing Windows Precision Touchpad WM_MOUSEHWHEEL', () => {
+  assert.equal(isDiscreteMouseWheel({ hasPreciseScrollingDeltas: true, deltaX: 120, wheelTicksX: 1 }), false)
+  assert.equal(isDiscreteMouseWheel({ hasPreciseScrollingDeltas: false, deltaX: 100, wheelTicksX: 1 }), true)
+  assert.equal(isDiscreteMouseWheel({ hasPreciseScrollingDeltas: false, deltaY: -120, wheelTicksY: -1 }), true)
+  assert.equal(isDiscreteMouseWheel({ hasPreciseScrollingDeltas: false, deltaX: 120, wheelTicksX: 0 }), true)
+  // High-res Windows touchpad WM_MOUSEHWHEEL sends fractional ticks & small deltas
+  assert.equal(isDiscreteMouseWheel({ hasPreciseScrollingDeltas: false, deltaX: 18, wheelTicksX: 0.15 }), false)
+  assert.equal(isDiscreteMouseWheel({ hasPreciseScrollingDeltas: false, deltaX: 32, wheelTicksX: 0.27 }), false)
+  assert.equal(isNotchedHorizontalWheelDelta(120, 0), true)
+  assert.equal(isNotchedHorizontalWheelDelta(-100, 0), true)
+  assert.equal(isNotchedHorizontalWheelDelta(-24, 0), false)
+  assert.equal(isNotchedHorizontalWheelDelta(120, 4), false)
 })

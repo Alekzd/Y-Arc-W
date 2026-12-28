@@ -444,3 +444,104 @@ test('a same-URL SPA ignores a delayed side-button echo, repeated keydown and IP
   await dispatch({ type: 'forward' })
   await expect.poll(() => inActiveTab('history.state')).toBe(3)
 })
+
+test('Zen-matched touchpad swipe commits fast short flicks, works right after vertical scroll, tolerates diagonal wobble and overflow-x:hidden wrappers, and aborts pull-back twitch while ignoring notched tilt wheels', async () => {
+  const id = await tabThatCanGoBack('zen-swipe')
+  await clickInPage(id, '#same')
+  await expect.poll(() => urlOf(id)).toBe(`${base}/next-next-zen-swipe`)
+  await waitPastMomentum()
+
+  // 1. Fast short Zen-like flick: 5 x 18px = 90px over ~48ms (~1875 px/s) -> velocity + distance commits (< 137.5px static threshold)
+  await app.evaluate(async () => {
+    const wc = (globalThis as any).arcBrowser.activeTab().wc
+    for (let i = 0; i < 5; i++) {
+      wc.sendInputEvent({ type: 'mouseWheel', x: 200, y: 200, deltaX: 18, deltaY: 0, hasPreciseScrollingDeltas: true, canScroll: true })
+      await new Promise((r) => setTimeout(r, 12))
+    }
+  })
+  await expect.poll(() => urlOf(id)).toBe(`${base}/next-zen-swipe`)
+  await waitPastMomentum()
+
+  // 2. Vertical scroll followed 55ms later by horizontal back swipe (used to be swallowed by 200ms vertical lockout)
+  await app.evaluate(async () => {
+    const wc = (globalThis as any).arcBrowser.activeTab().wc
+    for (let i = 0; i < 4; i++) {
+      wc.sendInputEvent({ type: 'mouseWheel', x: 200, y: 200, deltaX: 0, deltaY: -40, hasPreciseScrollingDeltas: true, canScroll: true })
+      await new Promise((r) => setTimeout(r, 10))
+    }
+    await new Promise((r) => setTimeout(r, 55))
+    for (let i = 0; i < 6; i++) {
+      wc.sendInputEvent({ type: 'mouseWheel', x: 200, y: 200, deltaX: 22, deltaY: 0, hasPreciseScrollingDeltas: true, canScroll: true })
+      await new Promise((r) => setTimeout(r, 12))
+    }
+  })
+  await expect.poll(() => urlOf(id)).toBe(`${base}/zen-swipe`)
+  await waitPastMomentum()
+
+  // 3. Notched discrete mouse tilt-wheel must NOT navigate, while Windows high-res fractional WM_MOUSEHWHEEL DOES navigate forward
+  await app.evaluate(async () => {
+    const wc = (globalThis as any).arcBrowser.activeTab().wc
+    for (let i = 0; i < 3; i++) {
+      wc.sendInputEvent({ type: 'mouseWheel', x: 200, y: 200, deltaX: -120, deltaY: 0, wheelTicksX: -1, hasPreciseScrollingDeltas: false, canScroll: true })
+      await new Promise((r) => setTimeout(r, 15))
+    }
+  })
+  await new Promise((r) => setTimeout(r, 250))
+  expect(await urlOf(id)).toBe(`${base}/zen-swipe`)
+
+  await app.evaluate(async () => {
+    const wc = (globalThis as any).arcBrowser.activeTab().wc
+    for (let i = 0; i < 6; i++) {
+      wc.sendInputEvent({ type: 'mouseWheel', x: 200, y: 200, deltaX: -24, deltaY: 0, wheelTicksX: -0.2, hasPreciseScrollingDeltas: false, canScroll: true })
+      await new Promise((r) => setTimeout(r, 12))
+    }
+  })
+  await expect.poll(() => urlOf(id)).toBe(`${base}/next-zen-swipe`)
+  await waitPastMomentum()
+
+  // 4. Non-scrolling overflow-x:hidden + overscroll-behavior:contain wrapper (common in Tailwind apps) must NOT block swipe
+  await inActiveTab(`
+    document.body.innerHTML = '<div id="wrap" style="width:100vw;height:100vh;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain"><div style="height:2000px">ok</div></div>'
+  `)
+  await app.evaluate(async () => {
+    const wc = (globalThis as any).arcBrowser.activeTab().wc
+    for (let i = 0; i < 6; i++) {
+      wc.sendInputEvent({ type: 'mouseWheel', x: 200, y: 200, deltaX: 24, deltaY: 0, hasPreciseScrollingDeltas: true, canScroll: true })
+      await new Promise((r) => setTimeout(r, 12))
+    }
+  })
+  await expect.poll(() => urlOf(id)).toBe(`${base}/zen-swipe`)
+  await waitPastMomentum()
+
+  // 5. Initial opposite 1px wobble on a slightly overflowing page + natural diagonal (~35 deg) swipe still navigates forward
+  await inActiveTab(`
+    document.body.style.margin = '0';
+    document.body.style.width = (window.innerWidth + 40) + 'px';
+    window.scrollTo(9999, 0);
+  `)
+  await app.evaluate(async () => {
+    const wc = (globalThis as any).arcBrowser.activeTab().wc
+    // Tiny opposite wobble (+1px) followed by natural diagonal forward swipe (-26x, -18y -> ~35 deg)
+    wc.sendInputEvent({ type: 'mouseWheel', x: 200, y: 200, deltaX: 1, deltaY: 0, hasPreciseScrollingDeltas: true, canScroll: true })
+    await new Promise((r) => setTimeout(r, 12))
+    for (let i = 0; i < 6; i++) {
+      wc.sendInputEvent({ type: 'mouseWheel', x: 200, y: 200, deltaX: -26, deltaY: -18, hasPreciseScrollingDeltas: true, canScroll: true })
+      await new Promise((r) => setTimeout(r, 12))
+    }
+  })
+  await expect.poll(() => urlOf(id)).toBe(`${base}/next-zen-swipe`)
+  await waitPastMomentum()
+
+  // 6. Zen twitch-back rule: swiping past threshold then actively pulling back right before lift aborts navigation
+  await app.evaluate(async () => {
+    const wc = (globalThis as any).arcBrowser.activeTab().wc
+    for (let i = 0; i < 8; i++) {
+      wc.sendInputEvent({ type: 'mouseWheel', x: 200, y: 200, deltaX: 30, deltaY: 0, hasPreciseScrollingDeltas: true, canScroll: true })
+      await new Promise((r) => setTimeout(r, 12))
+    }
+    // Pull back immediately before lifting (net dx still > 180px, but velocity is negative -> Zen aborts!)
+    wc.sendInputEvent({ type: 'mouseWheel', x: 200, y: 200, deltaX: -25, deltaY: 0, hasPreciseScrollingDeltas: true, canScroll: true })
+  })
+  await new Promise((r) => setTimeout(r, 300))
+  expect(await urlOf(id)).toBe(`${base}/next-zen-swipe`)
+})
