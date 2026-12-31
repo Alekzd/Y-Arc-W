@@ -2,7 +2,7 @@ import { useEffect, useState, type MouseEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { LittleOp, LittleState } from '../../shared/ipc'
 import { arc, cx, displayHost, isMac } from './api'
-import { Icon } from './icons'
+import { Favicon, Icon } from './icons'
 import './styles.css'
 import './little.css'
 
@@ -35,7 +35,10 @@ function App() {
             <Icon name="profile" size={14} stroke={2} />
             {s?.profileName}
           </button>
-          <span className="little-host">{s ? displayHost(s.url) : ''}</span>
+          <span className="little-host">
+            {s?.url ? <Favicon url={s.url} favicon={s.favicon} className="little-fav" /> : null}
+            <span className="little-host-text">{s ? displayHost(s.url) : ''}</span>
+          </span>
           <span style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 4 }}>
             {s?.loading ? <span className="spinner" aria-label="Loading" title="Loading…" /> : null}
             <button className="icon-btn" onClick={() => void arc.little('copyUrl')} title={`Copy URL (${isMac ? '⇧⌘C' : 'Ctrl+Shift+C'})`}>

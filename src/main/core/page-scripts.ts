@@ -363,3 +363,49 @@ export function showDevToolsPanel(dtWc: WebContents | null | undefined, panel: '
   )
 }
 
+const EXTRACT_PAGE_FAVICONS = `(() => {
+  const out = []
+  const seen = new Set()
+  const add = (href, priority) => {
+    if (typeof href !== 'string') return
+    const raw = href.trim()
+    if (!raw) return
+    let resolved = raw
+    if (!/^data:image\\//i.test(raw)) {
+      try { resolved = new URL(raw, document.baseURI).href } catch { return }
+      if (!/^https?:/i.test(resolved)) return
+    }
+    if (seen.has(resolved)) return
+    seen.add(resolved)
+    out.push({ url: resolved, priority })
+  }
+  for (const el of document.querySelectorAll('link[href]')) {
+    const rel = (el.getAttribute('rel') || '').toLowerCase().split(/\\s+/).filter(Boolean)
+    const isIcon = rel.includes('icon')
+    const isTouch = rel.includes('apple-touch-icon') || rel.includes('apple-touch-icon-precomposed')
+    if (!isIcon && !isTouch) continue
+    const type = (el.getAttribute('type') || '').toLowerCase()
+    const sizes = (el.getAttribute('sizes') || '').toLowerCase()
+    let p = isIcon ? 100 : 40
+    if (type.includes('svg')) p += 30
+    else if (type.includes('png')) p += 20
+    if (/(?:^|\\s)(?:32x32|48x48|64x64|any)(?:\\s|$)/.test(sizes)) p += 15
+    add(el.getAttribute('href'), p)
+  }
+  for (const meta of document.querySelectorAll('meta[name="msapplication-TileImage" i][content]')) {
+    add(meta.getAttribute('content'), 30)
+  }
+  out.sort((a, b) => b.priority - a.priority)
+  return out.slice(0, 10).map((x) => x.url)
+})()`
+
+/** Reads icon candidates from the live hydrated DOM (handles SPAs whose /favicon.ico is 404 or a legacy placeholder). */
+export function extractPageFavicons(wc: WebContents): Promise<string[]> {
+  if (wc.isDestroyed()) return Promise.resolve([])
+  return wc.executeJavaScriptInIsolatedWorld(PICK_WORLD, [{ code: EXTRACT_PAGE_FAVICONS }]).then(
+    (r) => (Array.isArray(r) ? r.filter((x): x is string => typeof x === 'string') : []),
+    () => []
+  )
+}
+
+

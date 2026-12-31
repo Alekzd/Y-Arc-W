@@ -47,7 +47,7 @@ import type {
 import { layoutPanes, PANE_BAR, paneIds, SPLIT_GAP, splitOf } from '../shared/split'
 import { afterEvent, startTour, type TourEvent, type TourProgress } from '../shared/tour'
 import { matchingRoute, resolvePeekRoute } from '../shared/link-routes'
-import { addressAfterNavigation, hostOf, isDownloadsUrl } from '../shared/url'
+import { addressAfterNavigation, hostOf, isDownloadsUrl, originOf } from '../shared/url'
 import { stepZoomFactor, zoomFactorToPercent, zoomOrigin } from '../shared/zoom'
 import type { ImportSummary } from '../shared/onboarding'
 import { AdBlock } from './net/adblock'
@@ -56,6 +56,7 @@ import { Bookmarks } from './features/bookmarks'
 import { Canvases } from './features/canvas'
 import { ThemePackStore } from './features/theme-packs'
 import { DownloadList } from './core/download-list'
+import { isAuthLoginHost } from './core/favicon-ico'
 import { Extensions } from './net/extensions'
 import { ImportScan } from './importers'
 import { LittleWindow } from './features/little'
@@ -2515,12 +2516,23 @@ export class Browser implements TabHost {
     }
     const liveUrl = tab.wc.getURL() || item.url
     const isPinned = found.loc.kind === 'pinned' || found.loc.kind === 'favorite'
-    if (change.favicon && change.favicon !== item.favicon && (!isPinned || !isAwayFromSaved(item, liveUrl))) {
+    const savedOrigin = originOf(item.savedUrl || item.url)
+    const liveOrigin = originOf(liveUrl)
+    const isLoginRedirect = liveOrigin !== savedOrigin && isAuthLoginHost(liveUrl)
+    const pinnedNeedsHydrate =
+      isPinned &&
+      savedOrigin !== '' &&
+      liveOrigin === savedOrigin &&
+      (!item.favicon || !/^data:image\//i.test(item.favicon) || item.favicon.length < 350)
+    if (change.favicon && change.favicon !== item.favicon && !isLoginRedirect && (!isPinned || !isAwayFromSaved(item, liveUrl) || pinnedNeedsHydrate)) {
       item.favicon = change.favicon
       persist = true
     }
-    if (change.favicon && !this.incognito && this.bookmarks.updateFaviconForUrl(tab.profileId, tab.wc.getURL(), change.favicon)) {
-      persist = true
+    if (change.favicon && !this.incognito) {
+      this.recordHistory(tab, (history) => history.setFavicon(liveUrl, change.favicon!))
+      if (this.bookmarks.updateFaviconForUrl(tab.profileId, tab.wc.getURL(), change.favicon)) {
+        persist = true
+      }
     }
     if (change.navigated && change.url) {
       this.recordHistory(tab, (history) => history.visit(change.url!, tab.wc.getTitle()))

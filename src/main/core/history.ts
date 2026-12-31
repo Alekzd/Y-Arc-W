@@ -2,6 +2,7 @@ import { chmodSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync, type StatementSync } from 'node:sqlite'
 import type { SyncRecord } from '../../shared/sync'
+import { isAuthLoginHost } from './favicon-ico.ts'
 
 export interface HistoryEntry {
   url: string
@@ -63,6 +64,8 @@ export class History {
   private readonly stmtRecentDeviceIter: StatementSync
   private readonly stmtRecentAll: StatementSync
   private readonly stmtRecentDevice: StatementSync
+  private readonly stmtUpsertFavicon: StatementSync
+  private readonly stmtGetFavicon: StatementSync
 
   /** Without a folder (incognito), it lives in memory. */
   constructor(dir: string | undefined, now = Date.now()) {
@@ -102,6 +105,7 @@ export class History {
       CREATE TABLE IF NOT EXISTS sync_cursors (device TEXT PRIMARY KEY, seq INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS sync_files (name TEXT PRIMARY KEY, last INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS sync_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS favicons (origin TEXT PRIMARY KEY, favicon TEXT NOT NULL, updated_at INTEGER NOT NULL);
     `)
     this.removeDuplicateVisits()
 
@@ -148,6 +152,11 @@ export class History {
        WHERE (? = '' OR v.url LIKE ? ESCAPE '\\' OR u.title LIKE ? ESCAPE '\\') AND v.device = ?
        ORDER BY v.time DESC LIMIT ? OFFSET ?`
     )
+    this.stmtUpsertFavicon = this.db.prepare(
+      `INSERT INTO favicons (origin, favicon, updated_at) VALUES (?, ?, ?)
+       ON CONFLICT(origin) DO UPDATE SET favicon = excluded.favicon, updated_at = excluded.updated_at`
+    )
+    this.stmtGetFavicon = this.db.prepare('SELECT favicon FROM favicons WHERE origin = ?')
 
     if (dir) {
       this.pruneTimer = setImmediate(() => {
@@ -205,6 +214,22 @@ export class History {
     if (!changed || !this.linked) return
     this.stmtDeleteTitleSyncEvent.run(url)
     this.queue('title', url, title, this.now())
+  }
+
+  /** Stores a cached data:image/ favicon per origin in SQLite so History and CommandBar suggestions keep icons after tabs close. */
+  setFavicon(url: string, favicon: string): void {
+    if (this.closed || !favicon || !/^data:image\//i.test(favicon) || isAuthLoginHost(url)) return
+    const parsed = URL.parse(url)
+    if (!parsed || (parsed.protocol !== 'http:' && parsed.protocol !== 'https:')) return
+    this.stmtUpsertFavicon.run(parsed.origin, favicon, Date.now())
+  }
+
+  faviconFor(url: string | undefined): string | undefined {
+    if (this.closed || !url) return undefined
+    const parsed = URL.parse(url)
+    if (!parsed || (parsed.protocol !== 'http:' && parsed.protocol !== 'https:')) return undefined
+    const row = this.stmtGetFavicon.get(parsed.origin) as { favicon?: string } | undefined
+    return row?.favicon
   }
 
   private containingStmt(wordCount: number): StatementSync {
@@ -343,7 +368,7 @@ export class History {
   clear(): void {
     if (this.closed) return
     this.transaction(() => {
-      this.db.exec('DELETE FROM visits; DELETE FROM urls;')
+      this.db.exec('DELETE FROM visits; DELETE FROM urls; DELETE FROM favicons;')
       if (!this.linked) return
       const time = this.now()
       this.tombstone(CLEAR, time)

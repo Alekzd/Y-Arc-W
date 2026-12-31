@@ -18,44 +18,23 @@ import type { CanvasImage, CanvasScene, LiveCard } from '../shared/canvas'
 import { CLI_MAX_PROMPT_CHARS, defaultCliPresetsConfig, type CliPresetsConfig, type CliRunRequest } from '../shared/cli-presets'
 import { IPC, type CanvasAiChatRequest, type CanvasAiChatResponse, type CanvasAiSource, type FloatOp, type HistoryRow, type LittleAnchor, type LittleOp } from '../shared/ipc'
 import type { T3RunRequest, WorkCanvasT3BindingPatch } from '../shared/t3-bridge'
-import { spaceItems } from '../shared/tree'
-import type { ID, PersistedState } from '../shared/types'
+import type { ID } from '../shared/types'
 import type { WorkEdgeCreateInput, WorkNodePosition, WorkNodeUpsertInput } from '../shared/work'
 import type { Browser } from './browser'
 import type { RecentVisit } from './core/history'
 import { credentialStorage } from './core/profiles'
 import { handleUi, onUi } from './core/ui-origin'
 import { isLiveCard } from './features/capture-live'
+import { buildFaviconIndex, lookupStateFavicon } from './features/favicon-index'
 import { floatingPlayerOf } from './features/floating-player'
 import { search, suggest } from './features/search'
 import type { WorkPages } from './features/work-pages'
 
-const FAVICON_CACHE_TTL_MS = 3_000
-const faviconHostCache = new WeakMap<PersistedState, { at: number; map: Map<string, string> }>()
-
-function hostFaviconMap(state: PersistedState): Map<string, string> {
-  const now = Date.now()
-  const cached = faviconHostCache.get(state)
-  if (cached && now - cached.at < FAVICON_CACHE_TTL_MS) return cached.map
-  const map = new Map<string, string>()
-  const record = (url: string, favicon?: string) => {
-    if (!favicon) return
-    const host = URL.parse(url)?.host
-    if (host && !map.has(host)) map.set(host, favicon)
-  }
-  for (const space of state.spaces) for (const item of spaceItems(state, space)) record(item.url, item.favicon)
-  for (const item of state.archive) record(item.url, item.favicon)
-  faviconHostCache.set(state, { at: now, map })
-  return map
-}
-
-/** Icons come from what the sidebar and the archive already hold for the same site: no request is made for them. */
+/** Icons come from tabs, favorites, bookmarks, archive, and per-origin history SQLite cache: no network request is made. */
 function withFavicons(browser: Browser, visits: RecentVisit[]): HistoryRow[] {
-  const iconOfHost = hostFaviconMap(browser.store.state)
-  return visits.map((visit) => {
-    const host = URL.parse(visit.url)?.host
-    return { ...visit, favicon: host ? iconOfHost.get(host) : undefined }
-  })
+  const index = buildFaviconIndex(browser.store.state)
+  const history = browser.profiles.get(browser.space.profileId).history
+  return visits.map((visit) => ({ ...visit, favicon: lookupStateFavicon(index, visit.url) ?? history.faviconFor(visit.url) }))
 }
 
 type Sent = { sender: WebContents }

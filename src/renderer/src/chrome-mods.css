@@ -71,8 +71,8 @@ html[data-chrome-mod-superpins-grid="on"] .favorites-drop {
 
 html[data-chrome-mod-ghost-tabs="on"] .row.unloaded:not(.active) :is(.favicon-wrap, .favicon),
 html[data-chrome-mod-ghost-tabs="on"] .split-row .half.unloaded:not(.focused) :is(.fav-img, .letter, .favicon) {
-  opacity: 0.45;
-  filter: grayscale(0.8);
+  opacity: 0.72;
+  filter: grayscale(0.2);
 }
 
 html[data-chrome-mod-ghost-tabs="on"] .row.unloaded:not(.active) .title,

@@ -24,7 +24,8 @@ import type { ID, LiveInfo } from '../../shared/types'
 import { originOf } from '../../shared/url'
 import { normalizeZoomFactor } from '../../shared/zoom'
 import { openExternalLink } from './external-links'
-import { extractBestIcoEntry, isIcoBuffer } from './favicon-ico'
+import { extractBestIcoEntry, isAuthLoginHost, isIcoBuffer, rankFaviconUrls, sniffImageMime } from './favicon-ico'
+import { extractPageFavicons } from './page-scripts'
 import { userAgentFor } from './useragent'
 import { DARK_WINDOW_BG } from './window'
 
@@ -219,6 +220,68 @@ export class LiveTab {
     this.sendTargetUrl('')
   }
 
+  private resolveFavicons(icons: readonly string[]): void {
+    const wc = this.wc
+    if (wc.isDestroyed()) return
+    this.faviconAbort?.abort()
+    const controller = new AbortController()
+    this.faviconAbort = controller
+    const asked = ++this.latestFaviconRequest
+    const pageUrl = wc.getURL()
+    const pageOrigin = originOf(pageUrl)
+    const candidates = rankFaviconUrls(icons, pageUrl).slice(0, 10)
+    void (async () => {
+      let favicon: string | undefined
+      for (const candidate of candidates) {
+        if (asked !== this.latestFaviconRequest || wc.isDestroyed() || controller.signal.aborted) return
+        const data = await faviconData(this.session, candidate, controller.signal, { referrer: pageUrl || undefined })
+        if (data) {
+          favicon = data
+          break
+        }
+      }
+      if (asked !== this.latestFaviconRequest || wc.isDestroyed() || controller.signal.aborted) return
+      if (favicon) {
+        this.favicon = favicon
+        this.faviconOrigin = pageOrigin || undefined
+        this.host.onTabChanged(this, { favicon })
+      }
+    })()
+  }
+
+  private resolveDomAndRootFavicon(): void {
+    const wc = this.wc
+    if (wc.isDestroyed()) return
+    const currentUrl = wc.getURL()
+    const currentOrigin = originOf(currentUrl)
+    if (!currentOrigin || !/^https?:/i.test(currentOrigin)) return
+    const needsUpgrade = !this.favicon || this.faviconOrigin !== currentOrigin || !/^data:image\//i.test(this.favicon) || this.favicon.length < 350
+    if (!needsUpgrade) return
+    const asked = ++this.latestFaviconRequest
+    this.faviconAbort?.abort()
+    const controller = new AbortController()
+    this.faviconAbort = controller
+    void (async () => {
+      const domIcons = await extractPageFavicons(wc)
+      if (asked !== this.latestFaviconRequest || wc.isDestroyed() || controller.signal.aborted) return
+      if (originOf(wc.getURL()) !== currentOrigin) return
+      const candidates = rankFaviconUrls([...domIcons, `${currentOrigin}/favicon.ico`], currentUrl).slice(0, 10)
+      for (const candidate of candidates) {
+        if (asked !== this.latestFaviconRequest || wc.isDestroyed() || controller.signal.aborted) return
+        const data = await faviconData(this.session, candidate, controller.signal, { referrer: currentUrl })
+        if (!data) continue
+        if (asked !== this.latestFaviconRequest || wc.isDestroyed() || controller.signal.aborted) return
+        if (originOf(wc.getURL()) !== currentOrigin) return
+        if (this.favicon !== data || this.faviconOrigin !== currentOrigin) {
+          this.favicon = data
+          this.faviconOrigin = currentOrigin
+          this.host.onTabChanged(this, { favicon: data })
+        }
+        return
+      }
+    })()
+  }
+
   private sendTargetUrl(url: string): void {
     if (this.wc.isDestroyed()) return
     let right = false
@@ -250,62 +313,31 @@ export class LiveTab {
     const wc = this.wc
     wc.on('page-title-updated', (_e, title) => this.host.onTabChanged(this, { title }))
     wc.on('page-favicon-updated', (_e, icons) => {
-      this.faviconAbort?.abort()
-      const controller = new AbortController()
-      this.faviconAbort = controller
-      const asked = ++this.latestFaviconRequest
-      const pageUrl = wc.getURL()
-      const pageOrigin = originOf(pageUrl)
-      const candidates = icons.slice(0, 6)
-      void (async () => {
-        let favicon: string | undefined
-        for (const candidate of candidates) {
-          if (asked !== this.latestFaviconRequest || wc.isDestroyed() || controller.signal.aborted) return
-          const data = await faviconData(this.session, candidate, controller.signal, { referrer: pageUrl || undefined })
-          if (data) {
-            favicon = data
-            break
-          }
-        }
-        if (asked !== this.latestFaviconRequest || wc.isDestroyed() || controller.signal.aborted) return
-        if (favicon) {
-          this.favicon = favicon
-          this.faviconOrigin = pageOrigin || undefined
-          this.host.onTabChanged(this, { favicon })
-        }
-      })()
+      this.resolveFavicons(icons)
     })
     wc.on('did-start-loading', () => this.host.onTabChanged(this, {}))
     wc.on('did-stop-loading', () => {
       this.host.onTabChanged(this, {})
       if (this.sampledFor !== undefined) this.sampleBarColor(true)
-      const currentUrl = wc.getURL()
-      const currentOrigin = originOf(currentUrl)
-      if (currentOrigin && /^https?:/i.test(currentOrigin) && (!this.favicon || this.faviconOrigin !== currentOrigin)) {
-        const asked = this.latestFaviconRequest
-        const controller = new AbortController()
-        this.faviconAbort?.abort()
-        this.faviconAbort = controller
-        void (async () => {
-          const data = await faviconData(this.session, `${currentOrigin}/favicon.ico`, controller.signal, { referrer: currentUrl })
-          if (!data || asked !== this.latestFaviconRequest || wc.isDestroyed() || controller.signal.aborted) return
-          if (originOf(wc.getURL()) !== currentOrigin) return
-          this.favicon = data
-          this.faviconOrigin = currentOrigin
-          this.host.onTabChanged(this, { favicon: data })
-        })()
-      }
+      this.resolveDomAndRootFavicon()
     })
     wc.on('dom-ready', () => {
       void wc.setVisualZoomLevelLimits(1, 5).catch(() => {})
     })
     wc.on('did-navigate', (_e, url) => {
       if (url && url !== 'about:blank') this.committedNavigation = true
+      const nextOrigin = originOf(url)
+      if (nextOrigin && this.faviconOrigin && nextOrigin !== this.faviconOrigin) {
+        this.faviconOrigin = undefined
+      }
       void wc.setVisualZoomLevelLimits(1, 5).catch(() => {})
       this.host.onTabChanged(this, { url, navigated: true })
     })
     wc.on('did-navigate-in-page', (_e, url, isMainFrame) => {
-      if (isMainFrame) this.host.onTabChanged(this, { url })
+      if (isMainFrame) {
+        this.host.onTabChanged(this, { url })
+        if (!this.favicon) this.resolveDomAndRootFavicon()
+      }
     })
     wc.on('audio-state-changed', () => this.host.onTabChanged(this, {}))
     wc.on('zoom-changed', (_event, direction) => {
@@ -588,15 +620,65 @@ function wireExternalAndPopups(
   return { userActivated, consumeActivation }
 }
 
+/** Sets a BrowserWindow's native titlebar/taskbar icon on Windows/Linux from a validated favicon data URL. */
+export function applyWindowFavicon(win: BrowserWindow, faviconDataUrl: string | undefined): void {
+  if (process.platform === 'darwin' || !faviconDataUrl || win.isDestroyed()) return
+  const match = /^data:(image\/[a-z0-9.+-]+);base64,(.+)$/i.exec(faviconDataUrl)
+  if (!match) return
+  const mime = match[1].toLowerCase()
+  try {
+    const buf = Buffer.from(match[2], 'base64')
+    let img = nativeImage.createFromBuffer(buf)
+    if (img.isEmpty() && (mime === 'image/x-icon' || mime === 'image/vnd.microsoft.icon' || isIcoBuffer(buf))) {
+      const extracted = extractBestIcoEntry(buf, FAVICON_MAX)
+      if (extracted?.kind === 'png') img = nativeImage.createFromBuffer(extracted.data)
+    }
+    if (!img.isEmpty() && !win.isDestroyed()) win.setIcon(img)
+  } catch {
+    // Ignore malformed icon payloads on window chrome
+  }
+}
+
 function wirePopup(win: BrowserWindow, session: Session): void {
   const wc = win.webContents
   const show = () => {
     if (!win.isDestroyed()) win.setTitle(popupTitle(wc.getURL()))
   }
+  let popupIconSeq = 0
+  let popupIconAbort: AbortController | undefined
+  const refreshPopupIcon = (icons: readonly string[]) => {
+    if (process.platform === 'darwin' || win.isDestroyed() || wc.isDestroyed()) return
+    popupIconAbort?.abort()
+    const controller = new AbortController()
+    popupIconAbort = controller
+    const seq = ++popupIconSeq
+    const pageUrl = wc.getURL()
+    const candidates = rankFaviconUrls(icons, pageUrl).slice(0, 6)
+    void (async () => {
+      for (const candidate of candidates) {
+        if (seq !== popupIconSeq || win.isDestroyed() || wc.isDestroyed() || controller.signal.aborted) return
+        const data = await faviconData(session, candidate, controller.signal, { referrer: pageUrl || undefined })
+        if (data && seq === popupIconSeq && !win.isDestroyed()) {
+          applyWindowFavicon(win, data)
+          return
+        }
+      }
+    })()
+  }
   wc.on('page-title-updated', (e) => {
     e.preventDefault()
     show()
   })
+  wc.on('page-favicon-updated', (_e, icons) => refreshPopupIcon(icons))
+  wc.on('did-stop-loading', () => {
+    const pageUrl = wc.getURL()
+    const origin = originOf(pageUrl)
+    if (!origin || !/^https?:/i.test(origin)) return
+    void extractPageFavicons(wc).then((domIcons) => {
+      if (!win.isDestroyed() && !wc.isDestroyed()) refreshPopupIcon([...domIcons, `${origin}/favicon.ico`])
+    })
+  })
+  win.once('closed', () => popupIconAbort?.abort())
   wc.on('did-navigate', show)
   wc.on('did-navigate-in-page', show)
   wc.on('before-input-event', (e, input) => {
@@ -640,7 +722,7 @@ function wirePopup(win: BrowserWindow, session: Session): void {
 }
 
 /** Each data: URL is stored with its tab and sent to the UI with every update. */
-export const FAVICON_MAX = 16_000
+export const FAVICON_MAX = 32_768
 const FAVICON_FETCH_MAX = 512 * 1024
 const SVG_DRAWABLE_RE = /<(?:path|circle|rect|ellipse|polygon|polyline|line|text|image|use)\b/i
 const IMAGE_TYPES: Record<string, string> = { ico: 'image/x-icon', png: 'image/png', svg: 'image/svg+xml', gif: 'image/gif', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp' }
@@ -712,7 +794,7 @@ function looksLikeTextOrHtmlPayload(body: Buffer): boolean {
 }
 
 function isValidSvgPayload(svgText: string): boolean {
-  return /<svg\b/i.test(svgText) && SVG_DRAWABLE_RE.test(svgText)
+  return /<svg\b/i.test(svgText) && /<\/svg\s*>/i.test(svgText) && SVG_DRAWABLE_RE.test(svgText)
 }
 
 const FAVICON_CACHE_MAX = 256
@@ -752,15 +834,19 @@ function encodeResizedNativeImage(buf: Buffer, fallbackMime: string, existingUrl
   return existingUrl ?? `data:${fallbackMime};base64,${buf.toString('base64')}`
 }
 
-function normalizeFaviconImage(buf: Buffer, mime: string, existingUrl?: string): string | undefined {
+function normalizeFaviconImage(buf: Buffer, declaredMime: string, existingUrl?: string): string | undefined {
+  const sniffed = sniffImageMime(buf)
+  const mime = sniffed ?? declaredMime
   const tooLarge = existingUrl ? existingUrl.length > FAVICON_MAX * 1.4 : buf.length > FAVICON_MAX
-  const encode = () => existingUrl ?? `data:${mime};base64,${buf.toString('base64')}`
+  const encode = () => `data:${mime};base64,${buf.toString('base64')}`
   if (mime === 'image/svg+xml') {
-    if (existingUrl && tooLarge) return undefined
-    return isValidSvgPayload(buf.toString('utf8')) ? encode() : undefined
+    const svgText = buf.toString('utf8')
+    if (!isValidSvgPayload(svgText) || buf.length > FAVICON_MAX) return undefined
+    // Always store SVG as base64 so unencoded '#' or '%' inside inline SVG data URLs never truncate <img src>.
+    return `data:image/svg+xml;base64,${buf.toString('base64')}`
   }
   if (mime === 'image/x-icon' || mime === 'image/vnd.microsoft.icon' || isIcoBuffer(buf)) {
-    const extracted = extractBestIcoEntry(buf)
+    const extracted = extractBestIcoEntry(buf, FAVICON_MAX)
     if (extracted) {
       if (extracted.kind === 'png') {
         const pngData = encodeResizedNativeImage(extracted.data, 'image/png')
@@ -770,7 +856,8 @@ function normalizeFaviconImage(buf: Buffer, mime: string, existingUrl?: string):
       }
     }
   }
-  const nativeEncoded = encodeResizedNativeImage(buf, mime, existingUrl)
+  const reusableExisting = existingUrl && sniffed && existingUrl.toLowerCase().startsWith(`data:${sniffed};base64,`) ? existingUrl : undefined
+  const nativeEncoded = encodeResizedNativeImage(buf, mime, reusableExisting)
   if (nativeEncoded) return nativeEncoded
   if (tooLarge || buf.length < 16) return undefined
   if (mime === 'image/png' || mime === 'image/jpeg' || mime === 'image/jpg') return undefined
@@ -792,13 +879,26 @@ function validateDataImageUrl(url: string): string | undefined {
       if (!cleaned) return undefined
       buf = Buffer.from(cleaned, 'base64')
     } else {
-      buf = Buffer.from(decodeURIComponent(payload), 'utf8')
+      try {
+        buf = Buffer.from(decodeURIComponent(payload), 'utf8')
+      } catch {
+        // Inline SVG data URLs frequently mix valid %XX escapes (e.g. %23) with bare '%' (e.g. width="100%").
+        if (mime !== 'image/svg+xml') return undefined
+        const safeDecoded = payload.replace(/%[0-9a-fA-F]{2}/g, (seq) => {
+          try {
+            return decodeURIComponent(seq)
+          } catch {
+            return seq
+          }
+        })
+        buf = Buffer.from(safeDecoded, 'utf8')
+      }
     }
   } catch {
     return undefined
   }
   if (buf.length === 0) return undefined
-  return normalizeFaviconImage(buf, mime, url)
+  return normalizeFaviconImage(buf, mime, isBase64 ? url : undefined)
 }
 
 /** With the tab's own session (in memory for incognito), so YARC's UI never loads anything from the network itself. */
@@ -849,6 +949,11 @@ export async function faviconData(
       await res.body?.cancel().catch(() => {})
       return remember(undefined)
     }
+    // Reject cross-origin redirects to SSO/identity login pages so login icons never poison an app's favicon.
+    if (originOf(finalUrl) !== originOf(url) && isAuthLoginHost(finalUrl)) {
+      await res.body?.cancel().catch(() => {})
+      return remember(undefined)
+    }
     const rawType = (res.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase()
     if (REJECTED_FAVICON_MIMES.has(rawType)) {
       await res.body?.cancel().catch(() => {})
@@ -859,15 +964,14 @@ export async function faviconData(
       const ext = /\.(\w+)$/.exec(new URL(finalUrl).pathname)?.[1]?.toLowerCase() ?? /\.(\w+)$/.exec(new URL(url).pathname)?.[1]?.toLowerCase() ?? ''
       type = IMAGE_TYPES[ext] ?? ''
     }
-    if (!type) {
-      await res.body?.cancel().catch(() => {})
-      return remember(undefined)
-    }
     const maxRead = type === 'image/svg+xml' ? FAVICON_MAX : FAVICON_FETCH_MAX
     const body = await readFaviconBody(res, maxRead)
     if (signal?.aborted) return undefined
     if (!body || body.length === 0) return remember(undefined)
-    if (!EXPLICIT_IMAGE_MIMES.has(rawType) && looksLikeTextOrHtmlPayload(body)) return remember(undefined)
+    const sniffed = sniffImageMime(body)
+    if (sniffed) type = sniffed
+    if (!type) return remember(undefined)
+    if (!EXPLICIT_IMAGE_MIMES.has(rawType) && !sniffed && looksLikeTextOrHtmlPayload(body)) return remember(undefined)
     return remember(normalizeFaviconImage(body, type))
   } catch {
     if (signal?.aborted) return undefined

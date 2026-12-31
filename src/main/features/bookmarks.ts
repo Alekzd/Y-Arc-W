@@ -20,6 +20,7 @@ import { originOf } from '../../shared/url'
 import type { ID, Rect } from '../../shared/types'
 import type { Browser } from '../browser'
 import { newId } from '../core/store'
+import { isAuthLoginHost, rankFaviconUrls } from '../core/favicon-ico'
 import { faviconData } from '../core/tab'
 import { liveSource } from '../net/outbound'
 
@@ -64,9 +65,23 @@ function readAttr(tag: string, name: string): string | undefined {
 }
 
 function extractIconLinks(html: string, baseUrl: string): string[] {
-  const primary: string[] = []
-  const fallback: string[] = []
+  const candidates: string[] = []
   const seen = new Set<string>()
+  const add = (hrefRaw: string | undefined): void => {
+    if (!hrefRaw) return
+    if (/^data:image\//i.test(hrefRaw)) {
+      if (!seen.has(hrefRaw)) {
+        seen.add(hrefRaw)
+        candidates.push(hrefRaw)
+      }
+      return
+    }
+    const resolved = URL.parse(hrefRaw, baseUrl)
+    if (!resolved || (resolved.protocol !== 'http:' && resolved.protocol !== 'https:')) return
+    if (seen.has(resolved.href)) return
+    seen.add(resolved.href)
+    candidates.push(resolved.href)
+  }
   const linkRe = /<link\b[^>]*>/gi
   let match: RegExpExecArray | null
   while ((match = linkRe.exec(html)) !== null) {
@@ -78,22 +93,15 @@ function extractIconLinks(html: string, baseUrl: string): string[] {
     const isIcon = tokens.includes('icon')
     const isAppleTouch = tokens.includes('apple-touch-icon') || tokens.includes('apple-touch-icon-precomposed')
     if (!isIcon && !isAppleTouch) continue
-    if (/^data:image\//i.test(hrefRaw)) {
-      if (!seen.has(hrefRaw)) {
-        seen.add(hrefRaw)
-        if (isIcon) primary.push(hrefRaw)
-        else fallback.push(hrefRaw)
-      }
-      continue
-    }
-    const resolved = URL.parse(hrefRaw, baseUrl)
-    if (!resolved || (resolved.protocol !== 'http:' && resolved.protocol !== 'https:')) continue
-    if (seen.has(resolved.href)) continue
-    seen.add(resolved.href)
-    if (isIcon) primary.push(resolved.href)
-    else fallback.push(resolved.href)
+    add(hrefRaw)
   }
-  return [...primary, ...fallback]
+  const metaRe = /<meta\b[^>]*>/gi
+  while ((match = metaRe.exec(html)) !== null) {
+    const tag = match[0]
+    const nameRaw = readAttr(tag, 'name')?.toLowerCase()
+    if (nameRaw === 'msapplication-tileimage') add(readAttr(tag, 'content'))
+  }
+  return rankFaviconUrls(candidates, baseUrl)
 }
 
 function collectFolderLinks(nodes: BookmarkNode[]): BookmarkLink[] {
@@ -147,6 +155,8 @@ export class Bookmarks {
     if (pageOrigin) this.setOriginCache(profileId, pageOrigin, favicon)
     let changed = false
 
+    const needsIcon = (existing: string | undefined): boolean =>
+      !existing || !/^data:image\//i.test(existing) || (existing.length < 350 && favicon.length > existing.length)
     const walk = (nodes: BookmarkNode[] | undefined): void => {
       if (!nodes) return
       for (const node of nodes) {
@@ -157,7 +167,7 @@ export class Bookmarks {
         const nodeUrl = normalizeBookmarkUrl(node.url)
         if (!nodeUrl) continue
         const exactMatch = nodeUrl === cleanUrl
-        const originMatch = !node.favicon && pageOrigin !== '' && originOf(nodeUrl) === pageOrigin
+        const originMatch = needsIcon(node.favicon) && pageOrigin !== '' && originOf(nodeUrl) === pageOrigin
         if ((exactMatch || originMatch) && node.favicon !== favicon) {
           node.favicon = favicon
           changed = true
@@ -167,6 +177,28 @@ export class Bookmarks {
 
     walk(profile.bookmarks)
     walk(profile.otherBookmarks)
+    if (pageOrigin && !isAuthLoginHost(cleanUrl)) {
+      const hydrateTab = (item: { url?: string; savedUrl?: string; favicon?: string }): void => {
+        if (!needsIcon(item.favicon) || item.favicon === favicon) return
+        const targetOrigin = originOf(item.savedUrl || item.url || '')
+        if (targetOrigin === pageOrigin) {
+          item.favicon = favicon
+          changed = true
+        }
+      }
+      for (const fav of profile.favorites) hydrateTab(fav)
+      for (const space of this.browser.state.spaces) {
+        if (space.profileId !== profileId) continue
+        for (const node of walkPinned(space.pinned)) {
+          if (node.kind === 'tab') hydrateTab(node)
+        }
+        for (const tab of space.today) hydrateTab(tab)
+      }
+      for (const archived of this.browser.state.archive) {
+        const space = this.browser.store.space(archived.spaceId)
+        if (!space || space.profileId === profileId) hydrateTab(archived)
+      }
+    }
     return changed
   }
 
@@ -185,15 +217,19 @@ export class Bookmarks {
       const targets = this.collectFaviconTargets(profileId, force)
       if (!targets.length) return 0
 
-      const byOrigin = new Map<string, { sampleUrl: string; nodes: { favicon?: string }[] }>()
+      const byOrigin = new Map<string, { sampleUrl: string; storedIconUrl?: string; nodes: { favicon?: string }[] }>()
       for (const target of targets) {
         const group = byOrigin.get(target.origin)
-        if (group) group.nodes.push(target.node)
-        else byOrigin.set(target.origin, { sampleUrl: target.url, nodes: [target.node] })
+        if (group) {
+          group.nodes.push(target.node)
+          if (!group.storedIconUrl && target.storedIconUrl) group.storedIconUrl = target.storedIconUrl
+        } else {
+          byOrigin.set(target.origin, { sampleUrl: target.url, storedIconUrl: target.storedIconUrl, nodes: [target.node] })
+        }
       }
 
       const resolvedByOrigin = new Map<string, string | null>()
-      const pendingOrigins: { origin: string; sampleUrl: string }[] = []
+      const pendingOrigins: { origin: string; sampleUrl: string; storedIconUrl?: string }[] = []
       const now = Date.now()
 
       for (const [origin, group] of byOrigin) {
@@ -201,7 +237,7 @@ export class Bookmarks {
         if (cached !== undefined) {
           resolvedByOrigin.set(origin, cached)
         } else {
-          pendingOrigins.push({ origin, sampleUrl: group.sampleUrl })
+          pendingOrigins.push({ origin, sampleUrl: group.sampleUrl, storedIconUrl: group.storedIconUrl })
         }
       }
 
@@ -213,7 +249,7 @@ export class Bookmarks {
           while (nextIndex < batch.length) {
             const current = batch[nextIndex++]
             if (!current) break
-            const icon = await this.fetchOriginFavicon(session, current.origin, current.sampleUrl, force)
+            const icon = await this.fetchOriginFavicon(session, current.origin, current.sampleUrl, force, current.storedIconUrl)
             const cached = icon ?? null
             this.setOriginCache(profileId, current.origin, cached)
             resolvedByOrigin.set(current.origin, cached)
@@ -245,19 +281,27 @@ export class Bookmarks {
     }
   }
 
-  private collectFaviconTargets(profileId: ID, force: boolean): { node: { favicon?: string }; url: string; origin: string }[] {
+  private collectFaviconTargets(
+    profileId: ID,
+    force: boolean
+  ): { node: { favicon?: string }; url: string; origin: string; storedIconUrl?: string }[] {
     const profile = this.browser.store.profile(profileId)
     if (!profile) return []
-    const targets: { node: { favicon?: string }; url: string; origin: string }[] = []
+    const targets: { node: { favicon?: string }; url: string; origin: string; storedIconUrl?: string }[] = []
 
     const maybeAdd = (node: { favicon?: string }, rawUrl: string | undefined): void => {
-      if (!force && node.favicon) return
+      const hasCachedData = typeof node.favicon === 'string' && /^data:image\//i.test(node.favicon)
+      if (!force && hasCachedData) return
       if (!rawUrl) return
       const url = normalizeBookmarkUrl(rawUrl)
       if (!url || !isAllowedRemoteUrl(url)) return
       const origin = originOf(url)
       if (!origin || !isAllowedRemoteUrl(origin)) return
-      targets.push({ node, url, origin })
+      const storedIconUrl =
+        typeof node.favicon === 'string' && /^https?:/i.test(node.favicon) && isAllowedRemoteUrl(node.favicon)
+          ? node.favicon
+          : undefined
+      targets.push({ node, url, origin, storedIconUrl })
     }
 
     const walkBookmarks = (nodes: BookmarkNode[] | undefined): void => {
@@ -271,33 +315,54 @@ export class Bookmarks {
     walkBookmarks(profile.bookmarks)
     walkBookmarks(profile.otherBookmarks)
     for (const fav of profile.favorites) {
-      maybeAdd(fav, fav.url || fav.savedUrl)
+      maybeAdd(fav, fav.savedUrl || fav.url)
     }
     for (const space of this.browser.state.spaces) {
       if (space.profileId !== profileId) continue
       for (const node of walkPinned(space.pinned)) {
-        if (node.kind === 'tab') maybeAdd(node, node.url || node.savedUrl)
+        if (node.kind === 'tab') maybeAdd(node, node.savedUrl || node.url)
       }
+      for (const tab of space.today) {
+        maybeAdd(tab, tab.url)
+      }
+    }
+    for (const archived of this.browser.state.archive) {
+      const space = this.browser.store.space(archived.spaceId)
+      if (!space || space.profileId === profileId) maybeAdd(archived, archived.url)
     }
     return targets
   }
 
-  private async fetchOriginFavicon(session: Session, origin: string, pageUrl: string, force = false): Promise<string | undefined> {
+  private async fetchOriginFavicon(
+    session: Session,
+    origin: string,
+    pageUrl: string,
+    force = false,
+    storedIconUrl?: string
+  ): Promise<string | undefined> {
     if (!isAllowedRemoteUrl(origin) || !isAllowedRemoteUrl(pageUrl)) return undefined
     const allowLoopback = isLoopbackHost(pageUrl)
-    const direct = await this.fetchFaviconWithTimeout(session, `${origin}/favicon.ico`, allowLoopback, pageUrl, force)
-    if (direct) return direct
 
-    const htmlHead = await this.fetchHtmlHead(session, pageUrl)
-    if (!htmlHead) return undefined
-    const candidates = extractIconLinks(htmlHead.html, htmlHead.finalUrl).filter(
-      (candidateUrl) => /^data:image\//i.test(candidateUrl) || (isAllowedRemoteUrl(candidateUrl) && (allowLoopback || !isLoopbackHost(candidateUrl)))
-    )
-    for (const candidateUrl of candidates.slice(0, 4)) {
-      const icon = await this.fetchFaviconWithTimeout(session, candidateUrl, allowLoopback, htmlHead.finalUrl, force)
-      if (icon) return icon
+    // 1. If a raw http(s):// icon URL was already captured/imported, cache that exact URL first.
+    if (storedIconUrl) {
+      const cachedStored = await this.fetchFaviconWithTimeout(session, storedIconUrl, allowLoopback, pageUrl, force)
+      if (cachedStored) return cachedStored
     }
-    return undefined
+
+    // 2. Prefer explicit HTML <link rel="icon"> candidates over root /favicon.ico (which is often a 404 or tiny placeholder).
+    const htmlHead = await this.fetchHtmlHead(session, pageUrl)
+    if (htmlHead && (originOf(htmlHead.finalUrl) === origin || !isAuthLoginHost(htmlHead.finalUrl))) {
+      const candidates = extractIconLinks(htmlHead.html, htmlHead.finalUrl).filter(
+        (candidateUrl) => /^data:image\//i.test(candidateUrl) || (isAllowedRemoteUrl(candidateUrl) && (allowLoopback || !isLoopbackHost(candidateUrl)))
+      )
+      for (const candidateUrl of candidates.slice(0, 6)) {
+        const icon = await this.fetchFaviconWithTimeout(session, candidateUrl, allowLoopback, htmlHead.finalUrl, force)
+        if (icon) return icon
+      }
+    }
+
+    // 3. Fallback to origin /favicon.ico (faviconData itself blocks cross-origin SSO login redirects).
+    return await this.fetchFaviconWithTimeout(session, `${origin}/favicon.ico`, allowLoopback, pageUrl, force)
   }
 
   private async fetchFaviconWithTimeout(

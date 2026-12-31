@@ -73,13 +73,37 @@ body.page-little {
 .little-host {
   flex: 1;
   min-width: 0;
-  text-align: center;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   font-size: var(--type-md);
   font-weight: 500;
   pointer-events: none;
+}
+
+.little-host-text {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.little-fav {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  object-fit: contain;
+}
+
+.little-fav.letter {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-weight: 700;
+  background: rgb(255 255 255 / 0.16);
 }
 
 .little-url .icon-btn {

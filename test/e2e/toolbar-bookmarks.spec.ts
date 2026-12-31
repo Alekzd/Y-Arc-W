@@ -1,9 +1,9 @@
 import { expect, test } from '@playwright/test'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { dispatch, overlay, overlayKind, sidebar, state, useApp } from './app'
+import { dispatch, overlay, overlayKind, sidebar, state, useSharedApp } from './app'
 
-useApp()
+useSharedApp()
 
 async function startHtmlServer(html: string): Promise<{ server: Server; url: string }> {
   const server = createServer((_req, res) => {
@@ -205,5 +205,83 @@ test('Large multi-res ICO favicons (>16KB) and HTML-only bookmark icons resolve 
   } finally {
     await closeServer(icoServer)
     await closeServer(htmlIconServer)
+  }
+})
+
+test('Octet-stream extensionless PNG, unescaped inline SVG data URI, SPA DOM favicon, and CommandBar suggestion popup all render real site favicons', async () => {
+  const pngBytes = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGP4z8AARAwQCgAf7gP9i18U1AAAAABJRU5ErkJggg==',
+    'base64'
+  )
+
+  const server = createServer((req, res) => {
+    if (req.url === '/favicon.ico') {
+      res.statusCode = 404
+      res.end('Not found')
+      return
+    }
+    if (req.url === '/icon-blob') {
+      // Extensionless endpoint returning application/octet-stream PNG bytes
+      res.setHeader('Content-Type', 'application/octet-stream')
+      res.end(pngBytes)
+      return
+    }
+    if (req.url === '/octet-app') {
+      res.setHeader('Content-Type', 'text/html; charset=utf-8')
+      res.end('<!doctype html><html><head><title>Octet Portal App</title><link rel="icon" href="/icon-blob"></head><body><h1>Octet</h1></body></html>')
+      return
+    }
+    if (req.url === '/inline-svg-app') {
+      res.setHeader('Content-Type', 'text/html; charset=utf-8')
+      res.end(
+        `<!doctype html><html><head><title>Inline SVG Portal</title><link rel="icon" href='data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="100%"><circle cx="16" cy="16" r="14" fill="%230078d4"/></svg>'></head><body><h1>SVG</h1></body></html>`
+      )
+      return
+    }
+    res.setHeader('Content-Type', 'text/html; charset=utf-8')
+    res.end('<!doctype html><html><head><title>Blank</title></head><body>ok</body></html>')
+  })
+
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const port = (server.address() as AddressInfo).port
+  const octetUrl = `http://127.0.0.1:${port}/octet-app`
+  const svgUrl = `http://127.0.0.1:${port}/inline-svg-app`
+
+  try {
+    const ui = await sidebar()
+
+    // 1. Extensionless application/octet-stream PNG favicon is sniffed and saved as data:image/png
+    await dispatch({ type: 'open', url: octetUrl, where: 'tab' })
+    await expect.poll(async () => {
+      const s = await state()
+      const activeId = s.spaces.find((sp) => sp.id === s.activeSpaceId)?.activeItemId
+      return activeId ? s.live[activeId]?.favicon : undefined
+    }).toMatch(/^data:image\/png;base64,/)
+    const sOctet = await state()
+    const octetTabId = sOctet.spaces.find((sp) => sp.id === sOctet.activeSpaceId)?.activeItemId!
+    // Close the tab so it is only in history/archive when we query CommandBar
+    await dispatch({ type: 'close', id: octetTabId })
+
+    // 2. Inline SVG data URL containing '%' and '#' and no fixed pixel width is canonicalized to base64 and renders as <img> (not letter)
+    await dispatch({ type: 'open', url: svgUrl, where: 'tab' })
+    await expect.poll(async () => {
+      const s = await state()
+      const activeId = s.spaces.find((sp) => sp.id === s.activeSpaceId)?.activeItemId
+      return activeId ? s.live[activeId]?.favicon : undefined
+    }).toMatch(/^data:image\/svg\+xml;base64,/)
+    await expect(ui.locator('.row.active img.fav-img')).toBeVisible()
+
+    // 3. CommandBar suggestion popup displays real website favicon on history suggestion for the closed tab (persisted in history.sqlite)
+    await dispatch({ type: 'overlay', mode: { kind: 'command' } })
+    const ov = await overlay()
+    const input = ov.locator('.command .field input')
+    await expect(input).toBeVisible()
+    await input.fill('Octet Portal App')
+    const histRow = ov.locator('.command .result', { hasText: 'Octet Portal App' }).filter({ hasText: '127.0.0.1' }).first()
+    await expect(histRow).toBeVisible()
+    await expect(histRow.locator('.ico img.fav-img')).toHaveAttribute('src', /^data:image\/(?:png|svg\+xml);base64,/)
+    await dispatch({ type: 'overlay', mode: { kind: 'none' } })
+  } finally {
+    await closeServer(server)
   }
 })

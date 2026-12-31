@@ -344,6 +344,7 @@ export function Favicon({ url, favicon, className = 'fav-img' }: { url: string; 
   }
   const src = faviconFor(favicon)
   const [failed, setFailed] = useState<string>()
+  const isSvgData = Boolean(src && src.toLowerCase().startsWith('data:image/svg+xml'))
   if (src && failed !== src) {
     return (
       <img
@@ -352,7 +353,7 @@ export function Favicon({ url, favicon, className = 'fav-img' }: { url: string; 
         alt=""
         draggable={false}
         onLoad={(e) => {
-          if (e.currentTarget.naturalWidth <= 1 || e.currentTarget.naturalHeight <= 1) setFailed(src)
+          if (!isSvgData && (e.currentTarget.naturalWidth <= 1 || e.currentTarget.naturalHeight <= 1)) setFailed(src)
         }}
         onError={() => setFailed(src)}
       />

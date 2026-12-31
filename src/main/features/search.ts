@@ -6,6 +6,7 @@ import { matchCustomSiteQuery } from '../../shared/site-search'
 import { SEARCH_ENGINES, toUrl } from '../../shared/url'
 import type { Browser } from '../browser'
 import { searchSuggestions } from '../net/outbound'
+import { buildFaviconIndex, lookupStateFavicon } from './favicon-index'
 import { arrange, historyCandidates, rank, type Candidate } from './search-rank'
 
 export function search(browser: Browser, raw: string): SearchResult[] {
@@ -13,6 +14,12 @@ export function search(browser: Browser, raw: string): SearchResult[] {
   const state = browser.store.state
   const active = browser.store.activeSpace
   const live = browser.live
+  const profileHistory = browser.profiles.get(active.profileId).history
+  const faviconIndex = buildFaviconIndex(state)
+  const resolveFavicon = (targetUrl: string | undefined, existing?: string): string | undefined => {
+    if (existing && /^data:image\//i.test(existing)) return existing
+    return lookupStateFavicon(faviconIndex, targetUrl) ?? profileHistory.faviconFor(targetUrl) ?? existing
+  }
 
   // Only the active space: other spaces usually run other profiles, so a result never pulls you into one.
   const tabs: Candidate[] = []
@@ -26,7 +33,7 @@ export function search(browser: Browser, raw: string): SearchResult[] {
       title,
       subtitle: url,
       url,
-      favicon: item.favicon,
+      favicon: resolveFavicon(url, live.get(item.id)?.favicon ?? item.favicon),
       target: item.id,
       spaceId: active.id
     }
@@ -55,7 +62,7 @@ export function search(browser: Browser, raw: string): SearchResult[] {
   const url = toUrl(query)
   const customHit = !url ? matchCustomSiteQuery(query, state.settings.customSiteSearches) : undefined
   const typed: SearchResult = url
-    ? { kind: 'url', id: `url:${url}`, title: url, subtitle: 'Open URL', url }
+    ? { kind: 'url', id: `url:${url}`, title: url, subtitle: 'Open URL', url, favicon: resolveFavicon(url) }
     : customHit?.direct
       ? {
           kind: 'url',
@@ -63,7 +70,7 @@ export function search(browser: Browser, raw: string): SearchResult[] {
           title: customHit.site.name,
           subtitle: `Open shortcut · ${customHit.url}`,
           url: customHit.url,
-          favicon: customHit.site.favicon
+          favicon: resolveFavicon(customHit.url, customHit.site.favicon)
         }
       : customHit
         ? {
@@ -72,7 +79,7 @@ export function search(browser: Browser, raw: string): SearchResult[] {
             title: customHit.query,
             subtitle: `Search ${customHit.site.name}`,
             url: customHit.url,
-            favicon: customHit.site.favicon
+            favicon: resolveFavicon(customHit.url, customHit.site.favicon)
           }
         : {
             kind: 'suggestion',
@@ -92,14 +99,18 @@ export function search(browser: Browser, raw: string): SearchResult[] {
     result: { kind: 'work', id: `work:${canvas.id}`, title: canvas.title, subtitle: 'Work Canvas', target: canvas.id, spaceId: active.id }
   }))
 
-  const history = historyCandidates(browser.profiles.get(active.profileId).history.search(query), query)
+  const history = historyCandidates(browser.profiles.get(active.profileId).history.search(query), query).map((candidate) => {
+    if (candidate.result.kind !== 'history') return candidate
+    const favicon = resolveFavicon(candidate.result.url)
+    return favicon ? { ...candidate, result: { ...candidate.result, favicon } } : candidate
+  })
 
   const fromHereOrNowhere = (archived: ArchivedTab) => archived.spaceId === active.id || !browser.store.space(archived.spaceId)
   const archive: Candidate[] = state.archive
     .filter(fromHereOrNowhere)
     .map((a): Candidate => ({
       source: 'archive',
-      result: { kind: 'archive', id: `arch:${a.id}`, title: a.title, subtitle: `Archived · ${a.url}`, url: a.url, favicon: a.favicon, target: a.id }
+      result: { kind: 'archive', id: `arch:${a.id}`, title: a.title, subtitle: `Archived · ${a.url}`, url: a.url, favicon: resolveFavicon(a.url, a.favicon), target: a.id }
     }))
 
   const openUrls = new Set([typed.url, ...tabs.map((t) => t.result.url)])

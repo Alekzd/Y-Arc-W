@@ -25,7 +25,7 @@ import type { ProfileRuntime } from '../core/profiles'
 import { PromptView } from '../core/prompt-view'
 import { MouseNavDedupe } from '../core/nav-dedupe'
 import { isPinchZoomActive, stepHistory, type SwipeStep } from '../core/swipe-nav'
-import { LiveTab, type OpenDisposition, type TabHost } from '../core/tab'
+import { applyWindowFavicon, LiveTab, type OpenDisposition, type TabHost } from '../core/tab'
 import { uiWindow } from '../core/ui-view'
 
 const TOOLBAR_HEIGHT = 47
@@ -256,11 +256,12 @@ export class LittleWindow implements TabHost {
     Menu.buildFromTemplate(items).popup({ window: this.win, x: at?.x, y: at?.y })
   }
 
-  onTabChanged = (tab: LiveTab, change: { url?: string; navigated?: boolean }) => {
+  onTabChanged = (tab: LiveTab, change: { url?: string; favicon?: string; navigated?: boolean }) => {
     if (change.navigated && change.url && zoomOrigin(change.url) && !hasBendZoom(tab.wc, change.url)) {
       const desired = this.browser.savedSiteZoom(tab.profileId, change.url) ?? 1
       if (Math.abs(tab.wc.getZoomFactor() - desired) > 0.005) tab.wc.setZoomFactor(desired)
     }
+    if (change.favicon) applyWindowFavicon(this.win, change.favicon)
     this.push()
   }
   adoptOpenedPage = (opener: LiveTab, options: BrowserWindowConstructorOptions | undefined, disposition: OpenDisposition, url: string) =>

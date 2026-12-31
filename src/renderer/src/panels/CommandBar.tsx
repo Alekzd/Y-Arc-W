@@ -3,7 +3,7 @@ import { WORTH_KNOWING } from '../../../shared/get-started'
 import type { CommandId } from '../../../shared/keymap'
 import { matchSiteSearch, siteSearchOrigin, siteSearchUrl, type SiteSearch } from '../../../shared/site-search'
 import type { AppState, OverlayMode, SearchResult } from '../../../shared/types'
-import { arc, cx, dispatch, displayHost, shortcutLabel } from '../api'
+import { arc, cx, dispatch, displayHost, faviconFor, shortcutLabel } from '../api'
 import { Favicon, Icon, type IconName } from '../icons'
 import './command-bar.css'
 
@@ -296,10 +296,15 @@ function ResultRow({
   const icon = KIND_ICON[result.kind]
   const hint = hintFor(result, activeSpaceId)
   const isTab = isTabResult(result)
+  const hasSiteFavicon =
+    (isTab || result.kind === 'history' || result.kind === 'archive' || result.kind === 'url' || result.kind === 'suggestion') &&
+    Boolean(faviconFor(result.favicon))
   const subtitle = isTab ? '' : result.kind === 'history' && result.url ? `— ${displayHost(result.url)}` : result.subtitle
   return (
     <div className={cx('result', selected && 'sel')} onMouseMove={selected ? undefined : onHover} onMouseDown={(event) => event.preventDefault()} onClick={onClick}>
-      <span className="ico">{icon ? <Icon name={icon} /> : <Favicon url={result.url ?? ''} favicon={result.favicon} />}</span>
+      <span className="ico">
+        {isTab || hasSiteFavicon ? <Favicon url={result.url ?? ''} favicon={result.favicon} /> : icon ? <Icon name={icon} /> : <Favicon url={result.url ?? ''} favicon={result.favicon} />}
+      </span>
       <span className="text">
         <span className="t">{result.title}</span>
         {subtitle ? <span className="s">{subtitle}</span> : null}

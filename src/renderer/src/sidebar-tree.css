@@ -589,14 +589,14 @@
 }
 
 .row.unloaded:not(.active) .favicon-wrap {
-  opacity: 0.48;
-  filter: grayscale(0.65);
+  opacity: 0.78;
+  filter: saturate(0.82);
 }
 
 .split-row .half.unloaded:not(.focused) .fav-img,
 .split-row .half.unloaded:not(.focused) .letter {
-  opacity: 0.55;
-  filter: grayscale(0.45);
+  opacity: 0.8;
+  filter: saturate(0.82);
 }
 
 .row.unloaded:not(.active) .title {
