@@ -5,9 +5,9 @@ import { createHeader } from '../../src/main/sync/crypto.ts'
 import { newSyncId, SyncEngine, writeHeader } from '../../src/main/sync/engine.ts'
 import type { SidebarMap } from '../../src/main/sync/sidebar-map.ts'
 import type { HistorySyncStatus } from '../../src/shared/sync'
-import { app, base, dispatch, openTab, overlay, scratchFolder, space, state, useApp, userData } from './app'
+import { app, base, dispatch, openTab, overlay, scratchFolder, space, state, useSharedApp, userData } from './app'
 
-useApp()
+useSharedApp()
 
 const PASSWORD = 'correct horse battery staple'
 const PROFILE_KEY = 'a1b2c3d4e5f60718293a4b5c6d7e8f90'

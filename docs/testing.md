@@ -23,6 +23,7 @@ Pick the cheapest layer that catches the bug:
 
 - `YARC_TEST=1` exposes untyped `globalThis.arcBrowser` (`state()`, `space()`, `dispatch()`) — grep `test/` on `Browser` renames.
 - `useApp(env?)` provides `sidebar()`, `overlay()`, `pageWithUrl()`, `restart()` (same profile), `launchAnotherComputer()`, and a tiny adblock list.
+- `useSharedApp(env?)` keeps one app and one window for the whole spec file; its tests run in order and a failed one skips the rest. Use it only where every test starts from whatever the one before left; a test that needs a new install (onboarding, the untouched first space, an empty history) must stay on `useApp()`.
 - Linux runs 4 parallel Xvfb workers (`xvfb` required); Windows/macOS run serial locally and shard in CI. `warm-up.ts` pre-warms Electron.
 
 ```bash

@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
-import { app, base, dispatch, inActiveTab, mod, openTab, overlayKind, sidebar, space, state, useApp } from './app'
+import { app, base, dispatch, inActiveTab, mod, openTab, overlayKind, sidebar, space, state, useSharedApp } from './app'
 
-useApp()
+useSharedApp()
 
 const dockedLayout = async () => (await state()).layout.devtools?.[0]
 const dockedDevtoolsUrl = (id: string): Promise<string> =>

@@ -223,6 +223,34 @@ export function useApp(env: Record<string, string> = {}): void {
   })
 }
 
+/**
+ * One app for the whole spec file: a single window stays open while its tests run in order, as the steps of one end-to-end case.
+ * Use it for a long flow split into named tests; a failed step skips the rest. Everything else keeps using useApp().
+ */
+export function useSharedApp(env: Record<string, string> = {}): void {
+  test.describe.configure({ mode: 'serial' })
+  test.beforeAll(async () => {
+    await startServer()
+    hits.length = 0
+    feedPosts = []
+    downloads.clear()
+    appOutput = []
+    userData = newUserData()
+    app = await launch(env)
+  })
+  test.afterEach(async ({}, testInfo) => {
+    if (testInfo.status === testInfo.expectedStatus) return
+    const where = await whereTheAppIs().catch((error: Error) => `the app didn't answer: ${error.message}`)
+    await testInfo.attach('app output', { body: appOutput.join('\n'), contentType: 'text/plain' })
+    await testInfo.attach('app state', { body: where, contentType: 'text/plain' })
+  })
+  test.afterAll(async () => {
+    await closeEverything()
+    server?.closeAllConnections()
+    server?.close()
+  })
+}
+
 /** A second YARC with its own profile, as on another computer. It is closed after the test. */
 export const launchAnotherComputer = (env: Record<string, string> = {}): Promise<ElectronApplication> => launch(env, newUserData())
 

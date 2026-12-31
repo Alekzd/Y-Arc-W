@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
-import { app, base, dispatch, inActiveTab, openTab, otherSite, sidebar, space, state, useApp } from './app'
+import { app, base, dispatch, inActiveTab, openTab, otherSite, sidebar, space, state, useSharedApp } from './app'
 
-useApp()
+useSharedApp()
 
 test('collapsed folder keeps open live tab visible after switching away and tucks it back once unloaded (Zen 1:1)', async () => {
   const favId = await openTab('/essential-yt')

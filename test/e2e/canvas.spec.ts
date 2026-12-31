@@ -1,8 +1,8 @@
 import { expect, test, type Page } from '@playwright/test'
 import type { BoardItem } from '../../src/shared/canvas'
-import { app, base, captureNextMenu, capturedMenuLabels, openTab, overlayKind, pageWithUrl, useApp } from './app'
+import { app, base, captureNextMenu, capturedMenuLabels, openTab, overlayKind, pageWithUrl, useSharedApp } from './app'
 
-useApp()
+useSharedApp()
 
 const CLIP_TYPE = 'application/x-yarc-canvas'
 const LONGER_THAN_THE_WINDOW = 'a line that runs on well past the right edge of the window '.repeat(6)

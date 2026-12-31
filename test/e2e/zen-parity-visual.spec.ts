@@ -1,9 +1,9 @@
 import { expect, test, type Page } from '@playwright/test'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { app, dispatch, openTab, overlay, overlayKind, sidebar, space, state, useApp } from './app'
+import { app, dispatch, openTab, overlay, overlayKind, sidebar, space, state, useSharedApp } from './app'
 
-useApp()
+useSharedApp()
 
 async function settleFrames(page: Page, delayMs = 220): Promise<void> {
   await page.evaluate(
