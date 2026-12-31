@@ -56,6 +56,8 @@ const api: ArcApi = {
   dragDownload: (id) => ipcRenderer.send(IPC.downloadDrag, id),
   onDownloadToast: (cb) => listen(IPC.downloadToast, cb),
   downloadToast: (op) => ipcRenderer.invoke(IPC.downloadToastOp, op),
+  onExternalPrompt: (cb) => listen(IPC.externalPrompt, cb),
+  externalPrompt: (op) => ipcRenderer.invoke(IPC.externalPromptOp, op),
   workLoad: () => ipcRenderer.invoke(IPC.workLoad),
   onWorkUpdate: (cb) => listen(IPC.workUpdate, cb),
   workUpsertNode: (input) => ipcRenderer.invoke(IPC.workUpsertNode, input),
@@ -102,6 +104,6 @@ const api: ArcApi = {
 const uiOrigin = process.argv.find((a) => a.startsWith('--yarc-ui-origin='))?.slice('--yarc-ui-origin='.length)
 if (uiOrigin && location.origin === uiOrigin) {
   contextBridge.exposeInMainWorld('arc', api)
-  const showsExtensionButtons = !['little.html', 'prompt.html', 'float.html', 'canvas.html', 'work.html', 'downloads.html', 'download-toast.html'].some((page) => location.pathname.endsWith(page))
+  const showsExtensionButtons = !['little.html', 'prompt.html', 'float.html', 'canvas.html', 'work.html', 'downloads.html', 'download-toast.html', 'external-prompt.html'].some((page) => location.pathname.endsWith(page))
   if (showsExtensionButtons) injectBrowserAction()
 }

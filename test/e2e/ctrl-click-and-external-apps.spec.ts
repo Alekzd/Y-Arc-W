@@ -27,69 +27,19 @@ test('Ctrl/Cmd+Click and middle-click keep focus in background; Teams/Office/Zoo
   })
   expect(initialWin.count).toBe(1)
 
-  // Stub dialog.showMessageBox and shell.openExternal to inspect prompts & launches deterministically.
-  await app.evaluate(({ dialog, shell }) => {
-    const g = globalThis as unknown as {
-      __extStub?: {
-        prompts: Array<{ message: string; detail: string; checkboxLabel?: string }>
-        launched: string[]
-        nextResponse: number
-        nextChecked: boolean
-      }
-    }
-    const stub = {
-      prompts: [] as Array<{ message: string; detail: string; checkboxLabel?: string }>,
-      launched: [] as string[],
-      nextResponse: 0,
-      nextChecked: false
-    }
-    g.__extStub = stub
-    dialog.showMessageBox = (async (...args: unknown[]) => {
-      const opts = (args.length > 1 ? args[1] : args[0]) as { message?: string; detail?: string; checkboxLabel?: string }
-      stub.prompts.push({
-        message: opts.message ?? '',
-        detail: opts.detail ?? '',
-        checkboxLabel: opts.checkboxLabel
-      })
-      const response = stub.nextResponse
-      const checkboxChecked = stub.nextChecked
-      stub.nextResponse = 0
-      stub.nextChecked = false
-      return { response, checkboxChecked }
-    }) as typeof dialog.showMessageBox
-    shell.openExternal = (async (url: string) => {
-      stub.launched.push(url)
-    }) as typeof shell.openExternal
+  // Only stub the OS handoff. The actual prompt, keyboard handling and IPC run in Electron.
+  type TestMain = typeof globalThis & { launches: string[]; arcBrowser: { window: { externalPrompt: { visible: boolean } } } }
+  await app.evaluate(({ shell }) => {
+    const main = globalThis as TestMain
+    main.launches = []
+    shell.openExternal = async (url) => { main.launches.push(url) }
   })
-
-  const readStub = () =>
-    app.evaluate(() => {
-      const s = (globalThis as unknown as {
-        __extStub: { prompts: Array<{ message: string; detail: string; checkboxLabel?: string }>; launched: string[] }
-      }).__extStub
-      return { prompts: [...s.prompts], launched: [...s.launched] }
-    })
-
-  const resetStub = () =>
-    app.evaluate(() => {
-      const s = (globalThis as unknown as {
-        __extStub: { prompts: unknown[]; launched: unknown[]; nextResponse: number; nextChecked: boolean }
-      }).__extStub
-      s.prompts.length = 0
-      s.launched.length = 0
-      s.nextResponse = 0
-      s.nextChecked = false
-    })
-
-  const setNextDialog = (response: number, checked = false) =>
-    app.evaluate(
-      (_e, [r, c]: readonly [number, boolean]) => {
-        const s = (globalThis as unknown as { __extStub: { nextResponse: number; nextChecked: boolean } }).__extStub
-        s.nextResponse = r
-        s.nextChecked = c
-      },
-      [response, checked] as const
-    )
+  const status = () => app.evaluate(() => {
+    const main = globalThis as TestMain
+    return { launched: main.launches, visible: main.arcBrowser.window.externalPrompt.visible }
+  })
+  const launched: string[] = []
+  const longLink = 'msteams:/l/chat?message=' + 'a'.repeat(225) + '&end=visible'
 
   const realClick = (tabId: string, selector: string) =>
     app.evaluate(
@@ -167,47 +117,97 @@ test('Ctrl/Cmd+Click and middle-click keep focus in background; Teams/Office/Zoo
     await expect.poll(async () => (await space()).today.map((t) => t.url)).toContain(`${origin}/dest-4`)
     expect((await space()).activeItemId).toBe(hubId)
 
-    // 5. External app links on the same hub tab (all tested in 1 persistent window):
-    // 5a. Direct msteams: anchor click (use realClick: will-navigate intentionally cancels navigation)
+    const requestFrom = (page: Page, url: string) => page.evaluate((link) => { window.open(link) }, url)
+    await dispatch({ type: 'settings', patch: { sidebarRight: false, chromeStyle: 'charcoal', theme: 'dark' } })
     await realClick(hubId, '#teams-direct')
-    await expect.poll(async () => (await readStub()).launched).toEqual(['msteams:/l/meetup-join/19%3ameeting_direct'])
-    expect((await readStub()).prompts[0].message).toBe('Open Microsoft Teams?')
+    const prompt = await pageWithUrl('external-prompt.html')
+    attachErrors(prompt)
+    const sheet = prompt.getByTestId('external-prompt-sheet')
+    const open = sheet.getByTestId('external-prompt-open')
+    const remember = sheet.getByTestId('external-prompt-remember')
+    const show = async (name: string, side: 'left' | 'right' = 'right') => {
+      await expect(sheet).toHaveAttribute('data-open', 'true')
+      await expect(sheet).toHaveAttribute('data-side', side)
+      await expect(sheet.getByRole('heading')).toHaveText(`Open ${name}?`)
+      await expect(remember).not.toBeChecked()
+    }
+    const closed = async (url?: string) => {
+      if (url) launched.push(url)
+      await expect.poll(status).toEqual({ launched, visible: false })
+      await expect(sheet).toHaveCount(0)
+    }
 
-    // 5b. Hidden iframe Teams launch (will-frame-navigate)
-    await resetStub()
+    await show('Microsoft Teams', 'left')
+    await expect(sheet).toHaveCSS('width', '432px')
+    await expect(prompt.locator('html')).toHaveAttribute('data-appearance', 'dark')
+    // A second tab in the same window cannot replace the pending decision.
+    await requestFrom(await pageWithUrl('/dest-4'), 'zoommtg://zoom.us/join?confno=123456')
+    await dispatch({ type: 'settings', patch: { sidebarRight: true, theme: 'light' } })
+    await expect(sheet).toHaveAttribute('data-side', 'right')
+    await expect(prompt.locator('html')).toHaveAttribute('data-appearance', 'light')
+    await expect(sheet.getByRole('heading')).toHaveText('Open Microsoft Teams?')
+    await expect(open).toBeEnabled()
+    await prompt.keyboard.press('Shift+Tab')
+    await expect(open).toBeFocused()
+    await prompt.keyboard.press('Tab')
+    await expect(sheet.getByRole('button', { name: 'Cancel' }).first()).toBeFocused()
+    await open.click()
+    await closed('msteams:/l/meetup-join/19%3ameeting_direct')
+
     await realClick(hubId, '#teams-iframe')
-    await expect.poll(async () => (await readStub()).launched).toEqual(['msteams:/l/chat/0/0?users=a@b.com'])
-    expect((await readStub()).prompts[0].message).toBe('Open Microsoft Teams?')
+    await show('Microsoft Teams')
+    await expect(open).toBeEnabled()
+    await expect(sheet).toBeFocused()
+    await prompt.keyboard.press('Enter')
+    await closed('msteams:/l/chat/0/0?users=a@b.com')
 
-    // 5c. Hidden iframe Office 365 ms-excel:ofe|u|https://... launch
-    await resetStub()
     await realClick(hubId, '#excel-iframe')
-    await expect.poll(async () => (await readStub()).launched).toEqual(['ms-excel:ofe|u|https://contoso.sharepoint.com/sites/hr/book.xlsx'])
-    expect((await readStub()).prompts[0].message).toBe('Open Microsoft Excel?')
+    await show('Microsoft Excel')
+    await open.click()
+    await closed('ms-excel:ofe|u|https://contoso.sharepoint.com/sites/hr/book.xlsx')
 
-    // 5d. HTTP 302 redirect to zoommtg:// (will-redirect)
-    await resetStub()
     await realClick(hubId, '#zoom-redirect')
-    await expect.poll(async () => (await readStub()).launched).toEqual(['zoommtg://zoom.us/join?confno=123456'])
-    expect((await readStub()).prompts[0].message).toBe('Open Zoom?')
+    await show('Zoom')
+    await open.click()
+    await closed('zoommtg://zoom.us/join?confno=123456')
 
-    // 5e. Security hard-blocks: ms-msdt, Office file:// URI, and powershell: must NEVER prompt or launch
-    await resetStub()
-    await realClick(hubId, '#bad-msdt')
-    await realClick(hubId, '#bad-office')
-    await realClick(hubId, '#bad-ps')
-    // Trigger a safe Slack click with "Always allow" checked right after -> proves the earlier 3 dangerous ones were skipped (0 prompts/launches for them)
-    await setNextDialog(0, true)
+    // A blocked prompt would hold the window lock and prevent Slack from appearing.
+    for (const selector of ['#bad-msdt', '#bad-office', '#bad-ps']) await realClick(hubId, selector)
     await realClick(hubId, '#slack-btn')
-    await expect.poll(async () => (await readStub()).launched).toEqual(['slack://channel?team=T1&id=C1'])
-    expect((await readStub()).prompts).toHaveLength(1)
-    expect((await readStub()).prompts[0].message).toBe('Open Slack?')
+    await show('Slack')
+    expect(await status()).toEqual({ launched, visible: true })
+    await remember.check()
+    await open.click()
+    const slack = 'slack://channel?team=T1&id=C1'
+    await closed(slack)
+    await realClick(hubId, '#slack-btn')
+    await closed(slack)
 
-    // 5f. Always-allow skips prompt on next user click
-    await resetStub()
-    await realClick(hubId, '#slack-btn')
-    await expect.poll(async () => (await readStub()).launched).toEqual(['slack://channel?team=T1&id=C1'])
-    expect((await readStub()).prompts).toHaveLength(0)
+    // Same origin, fresh tab: neither user activation nor the 1.5s per-tab throttle applies.
+    const background = await pageWithUrl('/dest-1')
+    await requestFrom(background, slack)
+    await show('Slack')
+    await prompt.keyboard.press('Escape')
+    await closed()
+    const otherTab = await pageWithUrl('/dest-2')
+    await requestFrom(otherTab, slack)
+    await requestFrom(otherTab, longLink)
+    expect(await status()).toEqual({ launched, visible: false })
+
+    // A fresh click can still ask. Verify expansion and a second cancellation via the button.
+    await hubPage.locator('#teams-direct').evaluate((a, href) => a.setAttribute('href', href), longLink)
+    await realClick(hubId, '#teams-direct')
+    await show('Microsoft Teams')
+    const link = sheet.getByTestId('external-prompt-url')
+    const viewHeight = () => prompt.evaluate(() => window.innerHeight)
+    const collapsed = await viewHeight()
+    await sheet.getByRole('button', { name: 'Show full link' }).click()
+    await expect(link).toHaveText(longLink)
+    await expect.poll(viewHeight).toBeGreaterThan(collapsed)
+    await sheet.getByTestId('external-prompt-cancel').click()
+    await closed()
+    await requestFrom(await pageWithUrl('/dest-3'), longLink)
+    expect(await status()).toEqual({ launched, visible: false })
 
     // 6. Normal left-click on target="_blank" (no Ctrl/Cmd) STILL activates the new foreground tab
     await realClick(hubId, '#fg-blank')

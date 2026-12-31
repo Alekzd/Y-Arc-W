@@ -223,7 +223,6 @@ export function externalLinkInfo(url: string, pageUrl: string): ExternalLinkInfo
   const origin = web ? page.origin : ''
   const site = web ? page.host : ''
   const blocked = !scheme || BLOCKED.has(scheme) || isUnsafeExternalUrl(url, scheme)
-  const cleanUrl = sanitizeExternalDisplay(url)
   return {
     scheme,
     app: APPS[scheme] ?? `the ${scheme}: app`,
@@ -231,6 +230,6 @@ export function externalLinkInfo(url: string, pageUrl: string): ExternalLinkInfo
     site,
     blocked,
     allowRemember: Boolean(origin) && !NEVER_REMEMBER_SCHEMES.has(scheme),
-    displayUrl: cleanUrl.length > 160 ? `${cleanUrl.slice(0, 160)}…` : cleanUrl
+    displayUrl: sanitizeExternalDisplay(url.slice(0, MAX_EXTERNAL_URL_LENGTH))
   }
 }

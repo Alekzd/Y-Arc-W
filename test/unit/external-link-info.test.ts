@@ -95,6 +95,18 @@ test('control chars, bidi overrides, shell quotes, null bytes, embedded blocked 
   assert.equal(sanitizeExternalDisplay('abc\u202edef\r\nghi'), 'abcdefghi')
 })
 
+test('the sheet receives the entire sanitized destination up to the external URL limit', () => {
+  const prefix = 'msteams:/l/chat?pad='
+  const url = prefix + 'a'.repeat(4096 - prefix.length)
+  const info = externalLinkInfo(url, 'https://example.com/')
+  assert.equal(info.blocked, false)
+  assert.equal(info.displayUrl, url)
+  assert.equal(externalLinkInfo(url + 'a', '').blocked, true)
+  const unsafe = externalLinkInfo(prefix + 'a'.repeat(200) + '\u202eend\n', '')
+  assert.equal(unsafe.blocked, true)
+  assert.equal(unsafe.displayUrl, prefix + 'a'.repeat(200) + 'end')
+})
+
 test('ms-settings never permits always-allow remembering', () => {
   const info = externalLinkInfo('ms-settings:defaultapps', 'https://example.com/')
   assert.equal(info.blocked, false)

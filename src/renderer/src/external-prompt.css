@@ -1,0 +1,295 @@
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  background: transparent;
+  overflow: hidden;
+}
+
+html[data-appearance='dark'] {
+  color-scheme: dark;
+}
+
+.external-prompt-viewport {
+  height: 100dvh;
+  padding: var(--external-prompt-margin);
+  overflow: auto;
+  scrollbar-width: thin;
+  font: var(--type-lg) / 1.4 var(--font);
+}
+
+.external-prompt-layout {
+  width: min(var(--external-prompt-width), 100%);
+}
+
+.external-prompt-viewport[data-side='right'] .external-prompt-layout {
+  margin-left: auto;
+}
+
+.external-prompt {
+  --slide-x: -24px;
+  --sheet-edge: color-mix(in oklab, var(--text) 23%, transparent);
+  --sheet-shadow: 0 7px 15px rgb(0 0 0 / 0.17), 0 2px 5px rgb(0 0 0 / 0.12);
+  --action-fill: color-mix(in oklab, var(--accent) 24%, var(--panel));
+  --mono: 'Cascadia Mono', Consolas, ui-monospace, monospace;
+  position: relative;
+  display: grid;
+  gap: 16px;
+  padding: 14px clamp(14px, 5vw, 22px) 20px;
+  border-radius: calc(var(--radius-2xl) + 4px);
+  outline: none;
+  background: color-mix(in srgb, color-mix(in oklab, var(--panel) 97%, var(--space)) 98%, transparent);
+  box-shadow: inset 0 0 0 0.5px var(--sheet-edge), var(--sheet-shadow);
+  color: var(--text);
+  opacity: 0;
+  transform: translateX(var(--slide-x)) scale(0.985);
+  transform-origin: left center;
+  transition: transform 165ms cubic-bezier(0.4, 0, 1, 1), opacity 165ms cubic-bezier(0.4, 0, 1, 1);
+}
+
+[data-appearance='dark'] .external-prompt {
+  --sheet-shadow: 0 7px 15px rgb(0 0 0 / 0.4), 0 2px 5px rgb(0 0 0 / 0.28);
+}
+
+.external-prompt[data-side='right'] {
+  --slide-x: 24px;
+  transform-origin: right center;
+}
+
+.external-prompt[data-open='true'] {
+  opacity: 1;
+  transform: translateX(0) scale(1);
+  transition: transform 220ms var(--ease-smooth), opacity 220ms var(--ease-smooth);
+}
+
+.external-prompt[inert] {
+  pointer-events: none;
+}
+
+.external-prompt::before {
+  content: '';
+  position: absolute;
+  inset: 18px auto 18px 0;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: color-mix(in oklab, var(--accent) 76%, var(--panel));
+  pointer-events: none;
+}
+
+.external-prompt[data-side='right']::before {
+  inset: 18px 0 18px auto;
+  border-radius: 3px 0 0 3px;
+}
+
+.external-prompt button {
+  border: 0;
+  border-radius: var(--radius-lg);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  transition: transform 100ms var(--ease), background-color 100ms var(--ease);
+}
+
+.external-prompt button:active:enabled {
+  transform: scale(0.98);
+}
+
+.external-prompt button:focus-visible,
+.external-prompt-remember input:focus-visible + .external-prompt-check {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.external-prompt-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.external-prompt-eyebrow {
+  color: var(--text-2);
+  font-size: var(--type-xs);
+  font-weight: 650;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+}
+
+.external-prompt-scheme {
+  min-width: 0;
+  padding: 3px 8px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in oklab, var(--accent) 12%, var(--panel));
+  font: 600 var(--type-sm) / 1.2 var(--mono);
+  overflow-wrap: anywhere;
+}
+
+.external-prompt .external-prompt-close {
+  display: grid;
+  flex: 0 0 36px;
+  height: 36px;
+  margin-left: auto;
+  padding: 0;
+  place-items: center;
+  color: var(--text-2);
+}
+
+.external-prompt .external-prompt-close:hover,
+.external-prompt .external-prompt-link-toggle:hover,
+.external-prompt-remember:hover {
+  background: var(--active);
+  color: var(--text);
+}
+
+.external-prompt-handoff {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+  overflow-wrap: anywhere;
+}
+
+.external-prompt-glyph {
+  display: grid;
+  width: 42px;
+  height: 42px;
+  place-items: center;
+  border-radius: var(--radius-xl);
+  background: color-mix(in oklab, var(--accent) 15%, var(--panel));
+}
+
+.external-prompt-handoff h1 {
+  margin: 0;
+  font-size: var(--type-3xl);
+  font-weight: 650;
+  line-height: 1.2;
+}
+
+.external-prompt-handoff p {
+  margin: 5px 0 0;
+  color: var(--text-2);
+}
+
+.external-prompt-destination {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-lg);
+  background: color-mix(in oklab, var(--text) 6%, var(--panel));
+  box-shadow: inset 0 0 0 1px var(--panel-line);
+}
+
+.external-prompt-url {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font: var(--type-md) / 1.45 var(--mono);
+  user-select: text;
+}
+
+.external-prompt-url[data-expanded='true'] {
+  display: block;
+}
+
+.external-prompt .external-prompt-link-toggle {
+  justify-self: start;
+  min-height: 32px;
+  margin-left: -6px;
+  padding: 0 6px;
+  border-radius: var(--radius-sm);
+  color: var(--text-2);
+  font-size: var(--type-sm);
+  font-weight: 600;
+}
+
+.external-prompt-remember {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 9px;
+  min-height: 36px;
+  padding: 6px;
+  margin: -5px -6px;
+  border-radius: var(--radius-lg);
+  color: var(--text-2);
+  font-size: var(--type-md);
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.external-prompt-remember input {
+  position: absolute;
+  top: 50%;
+  left: 6px;
+  width: 17px;
+  height: 17px;
+  margin: 0;
+  opacity: 0;
+  transform: translateY(-50%);
+  cursor: inherit;
+}
+
+.external-prompt-check {
+  display: grid;
+  width: 17px;
+  height: 17px;
+  place-items: center;
+  border: 1px solid var(--text-2);
+  border-radius: var(--radius-xs);
+  color: transparent;
+}
+
+.external-prompt-remember input:checked + .external-prompt-check {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.external-prompt-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.external-prompt-actions button {
+  min-height: 40px;
+  padding: 7px 15px;
+  background: color-mix(in oklab, var(--text) 8%, var(--panel));
+  font-weight: 650;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+
+.external-prompt-actions button:hover {
+  background: color-mix(in oklab, var(--text) 13%, var(--panel));
+}
+
+.external-prompt-actions .external-prompt-primary {
+  background: var(--action-fill);
+  box-shadow: inset 0 0 0 0.5px color-mix(in oklab, var(--accent) 62%, transparent);
+}
+
+.external-prompt-actions .external-prompt-primary:hover:enabled {
+  background: color-mix(in oklab, var(--accent) 33%, var(--panel));
+}
+
+.external-prompt-actions button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .external-prompt,
+  .external-prompt button {
+    transition-duration: 0.01ms !important;
+  }
+}

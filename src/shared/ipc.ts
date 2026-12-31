@@ -1,6 +1,7 @@
 import type { Action } from './actions'
 import type { AgentBarOp, AgentBarState, AgentPick } from './agent'
 import type { DownloadToastOp, DownloadToastState } from './download-toast'
+import type { ExternalPromptOp, ExternalPromptRequest } from './external-prompt'
 import type { ZapPick } from './bend-views'
 import type { ClearBrowsingDataRequest, ClearBrowsingDataResult } from './browsing-data'
 import type { CanvasFindOp } from './canvas-find'
@@ -70,6 +71,8 @@ export const IPC = {
   downloadDrag: 'arc:download-drag',
   downloadToast: 'arc:download-toast',
   downloadToastOp: 'arc:download-toast-op',
+  externalPrompt: 'arc:external-prompt',
+  externalPromptOp: 'arc:external-prompt-op',
   swipe: 'arc:swipe',
   bendPick: 'arc:bend-pick',
   agentPick: 'arc:agent-pick',
@@ -284,6 +287,8 @@ export interface ArcApi {
   dragDownload(id: string): void
   onDownloadToast(cb: (state: DownloadToastState) => void): () => void
   downloadToast(op: DownloadToastOp): Promise<void>
+  onExternalPrompt(cb: (req: ExternalPromptRequest | null) => void): () => void
+  externalPrompt(op: ExternalPromptOp): Promise<void>
   workLoad(): Promise<WorkCanvasSnapshot | undefined>
   onWorkUpdate(cb: (snapshot: WorkCanvasSnapshot) => void): () => void
   workUpsertNode(input: WorkNodeUpsertInput): Promise<WorkNode>

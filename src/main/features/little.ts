@@ -1,6 +1,7 @@
 import {
   clipboard,
   Menu,
+  nativeTheme,
   screen,
   type BrowserWindow,
   type BrowserWindowConstructorOptions,
@@ -10,12 +11,15 @@ import {
   type Rectangle,
   type WebContents
 } from 'electron'
+import { resolveSpaceChromeTheme } from '../../shared/chrome-theme'
 import { IPC, type LittleAnchor, type LittleOp, type LittleState } from '../../shared/ipc'
 import { matches, type KeyInput } from '../../shared/keymap'
 import type { ID, Space } from '../../shared/types'
 import { hostOf, withoutTracking } from '../../shared/url'
 import { stepZoomFactor, zoomOrigin } from '../../shared/zoom'
 import type { Browser } from '../browser'
+import { registerExternalPromptHost, unregisterExternalPromptHost } from '../core/external-links'
+import { ExternalPromptView } from '../core/external-prompt-view'
 import { hasBendZoom } from '../core/page-bends'
 import { littleBarColor, littleBounds, littleExpired } from './little-layout'
 import { buildContextMenu } from './menus'
@@ -37,6 +41,7 @@ const MAIN_WINDOW_TAB_RADIUS = 8
 
 export class LittleWindow implements TabHost {
   readonly win: BrowserWindow
+  readonly externalPrompt: ExternalPromptView
   private tab: LiveTab | undefined
   private released = false
   /** Reopened with another profile, or an incognito window's. */
@@ -79,12 +84,20 @@ export class LittleWindow implements TabHost {
       this.win,
       (id, answer) => {
         browser.profiles.permissionQueue.answer(id, answer)
-        if (!this.prompt.visible) this.tab?.wc.focus()
+        if (!this.prompt.visible && !this.externalPrompt.visible) this.tab?.wc.focus()
       },
       (e, input) => this.onTabInput(undefined, e, input)
     )
+    this.externalPrompt = new ExternalPromptView(this.win, () => {
+      const tab = this.tab
+      if (tab && !tab.destroyed) tab.wc.focus()
+      else this.win.webContents.focus()
+    })
+    registerExternalPromptHost(this.win, this.externalPrompt)
     this.layout()
     this.win.on('resize', () => this.layout())
+    const updateAppearance = () => this.syncExternalPromptAppearance()
+    nativeTheme.on('updated', updateAppearance)
     this.win.on('resized', () => {
       const [width, height] = this.win.getSize()
       browser.state.littleArc.size = { width, height }
@@ -113,6 +126,8 @@ export class LittleWindow implements TabHost {
       this.browser.archiveLittle({ url, title, favicon }, this.targetSpace.id)
     })
     this.win.on('closed', () => {
+      unregisterExternalPromptHost(this.win)
+      nativeTheme.off('updated', updateAppearance)
       if (!this.released) this.tab?.destroy()
     })
     this.tab.wc.focus()
@@ -167,6 +182,10 @@ export class LittleWindow implements TabHost {
     this.prompt.show(queue.next([id]), { arrow: true, x: URL_PILL_SITE_NAME_X, y: URL_PILL_BOTTOM })
   }
 
+  syncExternalPromptAppearance(): void {
+    this.externalPrompt.setAppearance(this.promptAppearance())
+  }
+
   private layout(): void {
     if (!this.tab || this.released) return
     const [w, h] = this.win.getContentSize()
@@ -175,6 +194,17 @@ export class LittleWindow implements TabHost {
     } else {
       this.tab.view.setBounds({ x: 0, y: TOOLBAR_HEIGHT, width: w, height: h - TOOLBAR_HEIGHT })
     }
+    this.externalPrompt.setLayout(
+      { x: 0, y: TOOLBAR_HEIGHT, width: w, height: Math.max(200, h - TOOLBAR_HEIGHT) },
+      'left',
+      this.promptAppearance()
+    )
+  }
+
+  private promptAppearance(): 'dark' | 'light' {
+    const { chromeStyle, theme } = this.browser.state.settings
+    const dark = theme === 'system' ? nativeTheme.shouldUseDarkColors : theme === 'dark'
+    return resolveSpaceChromeTheme(this.targetSpace, chromeStyle, dark).appearance
   }
 
   private push(): void {

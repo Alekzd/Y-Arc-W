@@ -75,6 +75,8 @@ import { PageSwipe, type SwipeTarget } from './features/page-swipe'
 import type { DownloadToastItem, DownloadToastOp } from '../shared/download-toast'
 import { AgentBarView } from './core/agent-bar-view'
 import { DownloadToastView } from './core/download-toast-view'
+import { registerExternalPromptHost, unregisterExternalPromptHost } from './core/external-links'
+import { ExternalPromptView } from './core/external-prompt-view'
 import { PromptView } from './core/prompt-view'
 import { SharePicker } from './core/share-picker'
 import { abortSwipe, isPinchZoomActive, setSwipeStage, stepHistory, type SwipeStep } from './core/swipe-nav'
@@ -663,6 +665,21 @@ export class Browser implements TabHost {
       this.use(window)
       this.handleDownloadToastOp(window, op)
     })
+    window.main.externalPrompt = new ExternalPromptView(
+      win,
+      () =>
+        this.inWin(window, () => {
+          if (this.panelInFront()) this.window.overlay.webContents.focus()
+          else this.focusWhatIsShown()
+        }),
+      () => window.main.downloadToast?.raise()
+    )
+    registerExternalPromptHost(win, window.main.externalPrompt)
+    const updatePromptAppearance = () => {
+      if (window.open) this.syncChromeTheme(window)
+    }
+    nativeTheme.on('updated', updatePromptAppearance)
+    win.once('closed', () => nativeTheme.off('updated', updatePromptAppearance))
     window.main.prompt = new PromptView(
       win,
       (id, answer) => {
@@ -784,7 +801,7 @@ export class Browser implements TabHost {
       if (mode.kind !== 'command' && mode.kind !== 'switcher') return
       // Windows blurs the overlay whenever a page finishes loading: hand the keyboard back; only leaving the window closes these panels.
       setTimeout(() => {
-        if (!window.open || window.main.overlayMode !== mode) return
+        if (!window.open || window.main.overlayMode !== mode || window.main.externalPrompt?.visible) return
         if (win.isFocused()) window.main.overlay.webContents.focus()
         else this.inWin(window, () => this.setOverlay({ kind: 'none' }, false))
       }, 50)
@@ -821,6 +838,7 @@ export class Browser implements TabHost {
   }
 
   private onWindowClosed(window: WindowSession): void {
+    unregisterExternalPromptHost(window.main.win)
     this.wins = this.wins.filter((other) => other !== window)
     logInfo(`${this.incognito ? 'incognito ' : ''}window ${short(window.view.id)} closed, ${this.wins.length} left`)
     clearTimeout(window.sidebarRevealHide)
@@ -1216,6 +1234,7 @@ export class Browser implements TabHost {
       const mode = window.main.overlayMode
       const snap = this.snapshotWith(window, live, mode, baseState, resolved)
       window.main.ui.send(IPC.state, snap)
+      window.main.externalPrompt?.sendState(snap)
       this.workPages.broadcastStateForWindow((view) => window.main.isShown(view), snap)
       this.canvases.broadcastStateForWindow((view) => window.main.isShown(view), snap)
       if (this.downloadsView && !this.downloadsView.webContents.isDestroyed() && this.downloadsReady && window.main.isShown(this.downloadsView)) {
@@ -1233,6 +1252,7 @@ export class Browser implements TabHost {
         window.main.sendToOverlay(IPC.state, snap)
       }
     }
+    for (const little of this.openLittles()) little.syncExternalPromptAppearance()
     this.practice.tell()
   }
 
@@ -1521,7 +1541,7 @@ export class Browser implements TabHost {
   }
 
   focusWhatIsShown(): void {
-    if (!this.cur?.open) return
+    if (!this.cur?.open || this.window.externalPrompt?.visible) return
     const tab = this.activeTab()
     if (tab) return tab.wc.focus()
     const activeId = this.space.activeItemId
@@ -1753,7 +1773,8 @@ export class Browser implements TabHost {
       bookmarkBarDocked
     )
     this.syncTrafficLights()
-    const { backdropChanged } = this.syncChromeTheme(this.cur)
+    const { resolved, backdropChanged } = this.syncChromeTheme(this.cur)
+    mainWindow.externalPrompt?.setLayout(content, settings.sidebarRight ? 'right' : 'left', resolved.appearance)
     const views: AppState['layout']['views'] = []
     let splitId: ID | undefined
     let pageArea: Rectangle | undefined
@@ -2100,7 +2121,7 @@ export class Browser implements TabHost {
 
   private answerPrompt(id: string, answer: 'allow' | 'deny' | 'dismiss'): void {
     this.profiles.permissionQueue.answer(id, answer)
-    if (!this.window.prompt?.visible && this.window.overlayMode.kind === 'none') this.activeTab()?.wc.focus()
+    if (!this.window.prompt?.visible && !this.window.externalPrompt?.visible && this.window.overlayMode.kind === 'none') this.activeTab()?.wc.focus()
   }
 
   private isSidebarAutoHidden(window: WindowSession = this.cur): boolean {
@@ -2869,7 +2890,7 @@ export class Browser implements TabHost {
   }
 
   private winFor(wc: WebContents): WindowSession | undefined {
-    return this.wins.find((window) => window.open && (window.main.ui === wc || window.main.overlay.webContents === wc))
+    return this.wins.find((window) => window.open && (window.main.ui === wc || window.main.overlay.webContents === wc || window.main.externalPrompt?.owns(wc)))
   }
 
   windowOf(wc: WebContents): MainWindow | undefined {
@@ -2885,7 +2906,7 @@ export class Browser implements TabHost {
   }
 
   private ownsLittle(wc: WebContents): boolean {
-    return this.openLittles().some((little) => little.win.webContents === wc)
+    return this.openLittles().some((little) => little.win.webContents === wc || little.externalPrompt.owns(wc))
   }
 
   /** Whether an IPC sender is one of this controller's views; its window becomes the current one. */

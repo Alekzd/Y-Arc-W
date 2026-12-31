@@ -44,7 +44,8 @@ export default defineConfig({
           'agent-bar': resolve('src/renderer/agent-bar.html'),
           practice: resolve('src/renderer/practice.html'),
           downloads: resolve('src/renderer/downloads.html'),
-          'download-toast': resolve('src/renderer/download-toast.html')
+          'download-toast': resolve('src/renderer/download-toast.html'),
+          'external-prompt': resolve('src/renderer/external-prompt.html')
         }
       }
     }
